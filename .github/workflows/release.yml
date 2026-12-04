@@ -46,7 +46,7 @@ jobs:
             ## HexForge Companion v__VERSION__ (macOS)
 
             ### Download
-            - **macOS (Apple Silicon `aarch64`)**: `HexForge-Companion___VERSION___aarch64.dmg`
+            - **macOS (Apple Silicon `aarch64`)**: `HexForge.Companion___VERSION___aarch64.dmg`
 
             ### Quick Start
             1. Open the `.dmg` and drag **HexForge Companion** to `/Applications`.

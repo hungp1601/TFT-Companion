@@ -2,7 +2,7 @@
 
 Ứng dụng đồng hành và overlay toàn màn hình native cho Đấu Trường Chân Lý (TFT) trên macOS, viết bằng Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`) và React 18.
 
-[English](README.md) | **Tiếng Việt** · **[Tải macOS v0.6.1 (.dmg, 9.7 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge-Companion_0.6.1_aarch64.dmg)** · [Tất cả bản phát hành](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Hướng dẫn cài đặt](#cài-đặt-macos)
+[English](README.md) | **Tiếng Việt** · **[Tải macOS v0.6.1 (.dmg, 10.2 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg)** · [Tất cả bản phát hành](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Hướng dẫn cài đặt](#cài-đặt-macos)
 
 ---
 
@@ -80,11 +80,11 @@ Tên tiếng Việt/Anh và icon tướng/trang bị/lõi lấy từ **Riot Data
 
 | Nền tảng | File | Dung lượng | Liên kết |
 |----------|------|------------|----------|
-| macOS (Apple Silicon `aarch64`) | `HexForge-Companion_0.6.1_aarch64.dmg` | `9.7 MB` | [Tải `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge-Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
+| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_0.6.1_aarch64.dmg` | `10.2 MB` | [Tải `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
 
 ### Cài từ bản phát hành
 
-1. Tải file `HexForge-Companion_0.6.1_aarch64.dmg` ở trên, mở `.dmg` và kéo **HexForge Companion** vào `/Applications`.
+1. Tải file `HexForge.Companion_0.6.1_aarch64.dmg` ở trên, mở `.dmg` và kéo **HexForge Companion** vào `/Applications`.
 2. Mở app. Dữ liệu Meta Comps, Trang bị, Lõi nâng cấp tự động đồng bộ; phần tra cứu người chơi chạy mặc định ở Mock mode.
 3. Để dùng OCR quét Lõi / Lò rèn, cấp quyền **Screen Recording** trong **System Settings → Privacy & Security → Screen Recording** ở lần mở đầu tiên.
 
