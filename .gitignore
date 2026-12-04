@@ -1,0 +1,29 @@
+# Secrets
+.env
+*.env.local
+*.env.production
+
+# Rust build artifacts
+src-tauri/target/
+src-tauri/target/debug/
+src-tauri/target/release/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+# Hermes sandbox temp files
+.hermes-tmp.*
+__pycache__/
+.serena/
+.unslop-anything/

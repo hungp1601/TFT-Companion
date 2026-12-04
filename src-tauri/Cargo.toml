@@ -1,0 +1,58 @@
+[package]
+name = "hexforge-companion"
+version = "0.6.1"
+description = "TFT desktop companion overlay — HexForge Companion"
+authors = ["HexForge Team"]
+edition = "2021"
+
+[lib]
+name = "hexforge_companion_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+dotenvy = "0.15"
+image = "0.25"
+tauri-plugin-single-instance = "2.4.2"
+sysinfo = "0.39.3"
+strsim = "0.11"
+
+# Platform-specific — macOS overlay & window detection
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.25"
+core-foundation = "0.10"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSPanel", "NSWorkspace", "NSRunningApplication", "NSResponder", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray"] }
+
+# Platform-specific — Windows process detection
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_Graphics_Gdi",
+] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

@@ -1,0 +1,165 @@
+# HexForge Companion
+
+Ứng dụng đồng hành và overlay toàn màn hình native cho Đấu Trường Chân Lý (TFT) trên macOS, viết bằng Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`) và React 18.
+
+[English](README.md) | **Tiếng Việt**
+
+---
+
+## Tổng quan
+
+Phần lớn công cụ hỗ trợ TFT phụ thuộc vào Overwolf và không chạy native trên macOS. HexForge Companion là ứng dụng độc lập cho Mac với hai cửa sổ:
+
+1. **Dashboard** (`1200x800`) — Đội hình meta, trang bị, lõi nâng cấp, hồ sơ/lịch sử đấu và cài đặt.
+2. **In-game overlay** — Cửa sổ `NSPanel` trong suốt, xuyên chuột, nổi trực tiếp trên TFT chế độ Fullscreen (`TFTClient-Mac-Shipping`) mà không chiếm focus.
+
+### Tính năng chính
+
+- **Overlay nổi trên macOS Fullscreen Space**: Chuyển `NSWindow` của overlay thành `NSPanel` không kích hoạt (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) để hiển thị ổn định trên màn hình game toàn màn hình.
+- **Xuyên chuột có chọn lọc**: Click ngoài khu vực panel đi thẳng xuống game. Khi mở ô tìm kiếm trong drawer overlay, app tạm bật nhập liệu bàn phím rồi trả focus về TFT ngay khi đóng.
+- **Quét Lõi nâng cấp & Lò rèn Trang bị bằng Apple Vision OCR**: `AugmentScannerLib.swift` được link tĩnh qua C FFI (không tạo tiến trình con). Dùng `ScreenCaptureKit` và Apple `Vision` để nhận diện màn hình chọn Lõi và Lò rèn Tạo Tác / Ánh Sáng bằng cả Tiếng Việt và Tiếng Anh.
+  - Chu kỳ quét `1200 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `600 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
+  - Phím tắt toàn cục `Option + A` (`⌥A`) để quét ngay lập tức.
+- **Cache dữ liệu meta & icon cục bộ**: Tự động đồng bộ MetaTFT (Comps, Items, Augment Tiers) và Data Dragon (EN + VI) vào SQLite (WAL mode) mỗi 30 phút, kết hợp snapshot `RwLock` trên RAM. Icon được lưu cục bộ qua giao thức `hexasset://`.
+- **Song ngữ (VI / EN)**: Chuyển nhanh Tiếng Việt / Tiếng Anh, tự đồng bộ giữa Dashboard và Overlay.
+- **Mock mode & quyền riêng tư**: Dùng thử được ngay không cần Riot API key. Không gửi telemetry; hỗ trợ xoá toàn bộ dữ liệu cục bộ bằng 1 click (`request_account_deletion`).
+
+---
+
+## Hiệu năng đo thực tế (v0.6.1, Apple Silicon)
+
+Đo trực tiếp trên macOS (`aarch64`). Xem chi tiết tại [BENCHMARKS.md](BENCHMARKS.md).
+
+| Chỉ số | Kết quả đo | Cách đo |
+|--------|------------|---------|
+| Bộ cài macOS (`.dmg`) | **9.7 MB** | `ls -lh` bản release |
+| Gói ứng dụng (`.app`) | **24 MB** (binary `23 MB`) | `du -sh` (gồm SQLite nhúng + Swift OCR) |
+| Build frontend (`vite build`) | **368 ms** (`62` modules) | `npx vite build` |
+| Dung lượng frontend (`dist/`) | **76.6 KB gzip** (`260.5 KB` gốc) | `npx vite build` |
+| RAM khi chờ (mở Dashboard) | **76 MB** vật lý (`136 MB` RSS) | `top -pid` / `ps` trên `.app` đang chạy |
+| CPU khi chờ (mở Dashboard) | **0.9%** | `top -l 2 -pid` |
+| SQLite cache (`storage.db`) | **268 KB** | `ls -lh` sau khi đồng bộ meta |
+
+*Mức tiêu thụ CPU của OCR khi đang trong trận TFT thực tế và thời gian cold-start chưa được profile định lượng.*
+
+---
+
+## Ảnh chụp màn hình
+
+### Dashboard — Đội hình Meta
+![HexForge Companion — Màn hình Đội hình Meta](docs/images/dashboard-comps.jpg)
+
+### Overlay trong game — Thanh pill nổi & Bảng đội hình
+![HexForge Companion — Overlay Đội hình Meta](docs/images/overlay-comps.jpg)
+
+### Overlay trong game — Quét Lõi nâng cấp tự động (Vision OCR)
+![HexForge Companion — Overlay Xếp hạng Lõi nâng cấp](docs/images/overlay-augments.jpg)
+
+---
+
+## Nguồn dữ liệu (MetaTFT API)
+
+Dữ liệu đội hình meta, trang bị, lõi nâng cấp, hồ sơ và bảng xếp hạng được lấy trực tiếp từ các endpoint công khai của **MetaTFT** và cache cục bộ vào SQLite (WAL mode), tự động đồng bộ nền mỗi 30 phút:
+
+| Dữ liệu | Endpoint MetaTFT |
+|---------|------------------|
+| **Đội hình Meta (Comps)** | `GET https://api-hc.metatft.com/tft-comps-api/comps_data?queue=1100` |
+| **Trang bị Meta (Items)** | `GET https://api-hc.metatft.com/tft-stat-api/items?queue=1100` |
+| **Tướng cầm trang bị phổ biến** | `GET https://api-hc.metatft.com/tft-stat-api/item_detail?itemName={name}&queue=1100` |
+| **Xếp hạng Lõi nâng cấp (Tiers)** | `GET https://api-hc.metatft.com/tft-stat-api/augments_tiers` |
+| **Tra cứu Hồ sơ & Lịch sử đấu** | `GET https://api.metatft.com/public/profile/lookup_by_riotid/{platform}/{gameName}/{tagLine}` |
+| **Bảng xếp hạng & mốc LP máy chủ** | `GET https://api.metatft.com/tft-leaderboard/v2/{platform}?offset=0&limit=100` |
+
+Tên tiếng Việt/Anh và icon tướng/trang bị/lõi lấy từ **Riot Data Dragon** (`ddragon.leagueoflegends.com`) và cache xuống ổ đĩa qua giao thức `hexasset://`. Tuỳ chọn kết nối thêm Riot Official API (`RGAPI_KEY`) nếu muốn gọi trực tiếp.
+
+---
+
+## Cài đặt (macOS)
+
+### Cài từ bản phát hành
+
+1. Tải `HexForge-Companion_0.6.1_aarch64.dmg` tại [GitHub Releases](https://github.com/fyosua/HexForge-Companion/releases) và kéo **HexForge Companion** vào `/Applications`.
+2. Mở app. Dữ liệu Meta Comps, Trang bị, Lõi nâng cấp tự động đồng bộ; phần tra cứu người chơi chạy mặc định ở Mock mode.
+3. Để dùng OCR quét Lõi / Lò rèn, cấp quyền **Screen Recording** trong **System Settings → Privacy & Security → Screen Recording** ở lần mở đầu tiên.
+
+### Dùng Riot API trực tiếp (tuỳ chọn)
+
+Tạo file `~/Library/Application Support/HexForge/.env`:
+
+```env
+RGAPI_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+RIOT_REGION=sea
+RIOT_PLATFORM=vn2
+```
+
+Khởi động lại app để tự chuyển từ Mock mode sang Direct mode.
+
+### Build từ mã nguồn
+
+Yêu cầu macOS 12+, Xcode Command Line Tools (Swift), Rust (stable) và Node.js 18+.
+
+```bash
+git clone https://github.com/fyosua/HexForge-Companion.git
+cd HexForge-Companion
+
+npm install
+npm run tauri dev      # Chế độ phát triển
+npm run tauri build    # Đóng gói .app và .dmg tại src-tauri/target/release/bundle/
+```
+
+---
+
+## Phím tắt & điều khiển
+
+| Thao tác | Cách thực hiện |
+|----------|----------------|
+| Quét Lõi / Lò rèn ngay | `Option + A` (`⌥A`) |
+| Mở Overlay | Nút **Launch Overlay** hoặc nhấp đúp icon trên Menu Bar |
+| Quay lại Dashboard | Nút **Dashboard** trên thanh pill hoặc menu trên Menu Bar |
+| Di chuyển thanh pill | Kéo thả thanh pill nổi trên màn hình |
+| Đổi ngôn ngữ | Nút `VI / EN` trên góc phải Dashboard |
+
+---
+
+## Kiến trúc
+
+```mermaid
+flowchart LR
+    UI["React 18 + TS\nDashboard & Overlay"] <-->|32 IPC commands & events| Rust["Rust Backend (Tauri v2)"]
+    UI -->|hexasset://| Cache["Cache PNG cục bộ"]
+    Rust --> Watcher["process_watcher.rs\nNSWorkspace + CGWindowList"]
+    Rust --> Panel["overlay.rs\nNSPanel FullScreenAuxiliary"]
+    Rust --> OCR["augment_scanner.rs\nSwift Vision C FFI"]
+    Rust --> Meta["meta_data.rs\nMetaTFT + Data Dragon"]
+    Rust --> Riot["api.rs\nMock / Direct / Proxy"]
+    Meta --> DB[("SQLite WAL")]
+    Riot --> DB
+```
+
+Xem chi tiết tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) và [docs/API.md](docs/API.md).
+
+---
+
+## Tuân thủ chính sách Riot Games
+
+- Không soi bài đối thủ trực tiếp (không thu thập hay hiển thị bàn cờ/trang bị đối thủ).
+- Không chỉ đạo quyết định trong trận (chỉ hiển thị dữ liệu tier tham khảo).
+- Chỉ đọc trạng thái cửa sổ qua API chuẩn của macOS (`NSWorkspace`, `CGWindowList`, `ScreenCaptureKit`), không đọc bộ nhớ hay sửa file game.
+- Chỉ lưu cache SQLite cục bộ; hỗ trợ xoá dữ liệu GDPR 1 click.
+
+Báo cáo đầy đủ: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
+
+---
+
+## Yêu cầu hệ thống
+
+- **macOS 12.0+** (khuyến nghị Apple Silicon; hỗ trợ Intel 64-bit)
+- **Quyền Screen Recording** (chỉ cần khi bật OCR trên máy)
+
+## Giấy phép
+
+MIT — xem [LICENSE](LICENSE).
+
+---
+
+*HexForge Companion không được Riot Games xác nhận và không phản ánh quan điểm hay ý kiến của Riot Games hoặc bất kỳ ai chính thức tham gia sản xuất hoặc quản lý các tài sản của Riot Games. Riot Games và tất cả các tài sản liên quan là thương hiệu hoặc thương hiệu đã đăng ký của Riot Games, Inc.*
