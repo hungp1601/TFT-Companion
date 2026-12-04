@@ -1,0 +1,436 @@
+use crate::hlog;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Hit-test rectangle for the overlay panel (in physical pixels).
+/// Clicks inside this rect are captured by the overlay.
+/// Clicks outside pass through to the game. Same pattern as LoLProxChat.
+static PANEL_HIT_RECT: Mutex<(i32, i32, u32, u32)> = Mutex::new((0, 0, 380, 56));
+static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+static HIT_TEST_STARTED: AtomicBool = AtomicBool::new(false);
+static FOCUS_TRACKER_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Mark overlay visibility so background hit-test & focus threads idle at 0% CPU when hidden.
+pub fn set_overlay_visible(visible: bool) {
+    OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
+}
+
+/// Dynamically registered `NSPanel` subclass whose `canBecomeKeyWindow` returns `YES`
+/// even when the window is borderless (`decorations: false`).
+/// Raw `NSPanel` returns `NO` for borderless windows, which prevented `<input>` search
+/// fields inside overlay drawers from receiving keyboard input.
+#[cfg(target_os = "macos")]
+fn hexforge_panel_class() -> &'static objc2::runtime::AnyClass {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::{sel, ClassType};
+    use objc2_app_kit::NSPanel;
+    use std::sync::OnceLock;
+
+    static CLS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLS.get_or_init(|| {
+        if let Some(existing) = AnyClass::get(c"HexForgeOverlayPanel") {
+            return existing;
+        }
+        let mut builder = ClassBuilder::new(c"HexForgeOverlayPanel", NSPanel::class())
+            .expect("register HexForgeOverlayPanel subclass");
+        unsafe extern "C-unwind" fn can_become_key(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+            Bool::YES
+        }
+        unsafe extern "C-unwind" fn can_become_main(_this: *mut AnyObject, _cmd: Sel) -> Bool {
+            Bool::NO
+        }
+        unsafe {
+            builder.add_method(
+                sel!(canBecomeKeyWindow),
+                can_become_key as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+            );
+            builder.add_method(
+                sel!(canBecomeMainWindow),
+                can_become_main as unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool,
+            );
+        }
+        builder.register()
+    })
+}
+
+/// Configure the overlay window on macOS as a non-activating floating NSPanel
+/// so it floats reliably above native macOS Fullscreen Spaces (including
+/// standalone Teamfight Tactics `TFTClient-Mac-Shipping`) without stealing focus.
+#[cfg(target_os = "macos")]
+pub fn configure_macos_overlay_window(window: &tauri::WebviewWindow) {
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use objc2_app_kit::{NSPanel, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
+
+        let Ok(ns_win_ptr) = win_clone.ns_window() else {
+            hlog!("macOS overlay config — failed to obtain NSWindow pointer");
+            return;
+        };
+        unsafe {
+            // Convert Tauri's NSWindow into our HexForgeOverlayPanel (NSPanel subclass)
+            // so macOS WindowServer floats it above native Fullscreen Spaces AND allows
+            // borderless `<input>` fields to become key window when drawers are open.
+            let panel_cls = hexforge_panel_class() as *const objc2::runtime::AnyClass;
+            objc2::ffi::object_setClass(ns_win_ptr as *mut objc2::runtime::AnyObject, panel_cls);
+
+            let panel = &*(ns_win_ptr as *const NSPanel);
+            let ns_window = &*(ns_win_ptr as *const NSWindow);
+
+            let mask = ns_window.styleMask();
+            ns_window.setStyleMask(mask | NSWindowStyleMask::NonactivatingPanel);
+
+            // NSScreenSaverWindowLevel (1000) floats above Fullscreen Spaces
+            ns_window.setLevel(1000);
+            ns_window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            panel.setFloatingPanel(true);
+            panel.setBecomesKeyOnlyIfNeeded(true);
+            ns_window.setHidesOnDeactivate(false);
+            ns_window.setCanHide(false);
+            ns_window.setHasShadow(false);
+            // Re-order window so WindowServer immediately re-evaluates Space membership
+            // under Accessory activation policy + FullScreenAuxiliary.
+            ns_window.orderOut(None);
+            ns_window.orderFrontRegardless();
+        }
+        hlog!("macOS overlay configured as HexForgeOverlayPanel (level=1000, FullScreenAuxiliary, canBecomeKey=YES)");
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn configure_macos_overlay_window(_window: &tauri::WebviewWindow) {}
+
+/// Bring the overlay panel to the front of the active Space (including macOS Fullscreen)
+/// without stealing focus from TFT.
+#[cfg(target_os = "macos")]
+pub fn order_front_overlay(window: &tauri::WebviewWindow) {
+    if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+        return;
+    }
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use objc2_app_kit::NSWindow;
+        if let Ok(ns_win_ptr) = win_clone.ns_window() {
+            unsafe {
+                let ns_window = &*(ns_win_ptr as *const NSWindow);
+                ns_window.setLevel(1000);
+                ns_window.orderFrontRegardless();
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn order_front_overlay(_window: &tauri::WebviewWindow) {}
+
+/// Toggle keyboard key-window focus on the macOS overlay NSPanel so HTML `<input>`
+/// search fields inside Comps/Items drawers accept typing without leaving TFT Fullscreen,
+/// and return keyboard focus to TFT immediately when the drawer closes.
+#[cfg(target_os = "macos")]
+pub fn set_overlay_key_focus(window: &tauri::WebviewWindow, interactive: bool) {
+    if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+        return;
+    }
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPanel, NSWindow};
+        use objc2_foundation::NSObjectProtocol;
+        if let Ok(ns_win_ptr) = win_clone.ns_window() {
+            unsafe {
+                let ns_window = &*(ns_win_ptr as *const NSWindow);
+                if !ns_window.isKindOfClass(NSPanel::class()) {
+                    return;
+                }
+                let panel = &*(ns_win_ptr as *const NSPanel);
+                if interactive {
+                    panel.setBecomesKeyOnlyIfNeeded(false);
+                    ns_window.makeKeyAndOrderFront(None);
+                } else {
+                    panel.setBecomesKeyOnlyIfNeeded(true);
+                    ns_window.resignKeyWindow();
+                    ns_window.orderFrontRegardless();
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_overlay_key_focus(_window: &tauri::WebviewWindow, _interactive: bool) {}
+
+/// Set whether cursor events pass through the overlay window.
+/// Used by hud_bounds_enter/hud_bounds_leave from frontend.
+pub fn set_passthrough(window: &tauri::Window, enabled: bool) {
+    let _ = window.set_ignore_cursor_events(enabled);
+}
+
+/// Start a hit-test polling loop on a spawned thread.
+/// Checks cursor position every ~50ms (20 Hz) when overlay is visible,
+/// and idles at 500ms when overlay is hidden.
+pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
+    if HIT_TEST_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut last_ignore = true;
+        let active_interval = Duration::from_millis(50);
+        let idle_interval = Duration::from_millis(500);
+        let mut cached_scale = window.scale_factor().unwrap_or(1.0);
+        let mut tick: u32 = 0;
+
+        #[cfg(target_os = "macos")]
+        let cg_source = core_graphics::event_source::CGEventSource::new(
+            core_graphics::event_source::CGEventSourceStateID::CombinedSessionState,
+        )
+        .ok();
+
+        loop {
+            if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+                std::thread::sleep(idle_interval);
+                continue;
+            }
+
+            tick = tick.wrapping_add(1);
+            if tick % 20 == 0 {
+                cached_scale = window.scale_factor().unwrap_or(cached_scale);
+            }
+
+            let (px, py, pw, ph) = *PANEL_HIT_RECT.lock().unwrap();
+
+            // Get cursor position in logical screen points on macOS (physical on Windows)
+            #[cfg(target_os = "macos")]
+            let cursor = cg_source
+                .as_ref()
+                .and_then(|src| get_cursor_pos_macos(src));
+            #[cfg(not(target_os = "macos"))]
+            let cursor = get_cursor_pos(cached_scale);
+
+            let cursor = match cursor {
+                Some(p) => p,
+                None => {
+                    std::thread::sleep(active_interval);
+                    continue;
+                }
+            };
+
+            // Get overlay window position (converted to logical points on macOS to match CGEvent & CSS px)
+            let win_pos = match window.outer_position().ok() {
+                Some(p) => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        ((p.x as f64 / cached_scale) as i32, (p.y as f64 / cached_scale) as i32)
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        (p.x, p.y)
+                    }
+                }
+                None => {
+                    std::thread::sleep(active_interval);
+                    continue;
+                }
+            };
+
+            // Check if cursor is inside the panel hit area
+            let over_panel = cursor.0 >= win_pos.0 + px
+                && cursor.0 < win_pos.0 + px + pw as i32
+                && cursor.1 >= win_pos.1 + py
+                && cursor.1 < win_pos.1 + py + ph as i32;
+
+            // Toggle passthrough based on cursor position
+            let should_ignore = !over_panel;
+            if should_ignore != last_ignore {
+                let _ = window.set_ignore_cursor_events(should_ignore);
+                last_ignore = should_ignore;
+            }
+
+            std::thread::sleep(active_interval);
+        }
+    });
+}
+
+/// Update the hit-test rectangle origin and dimensions.
+/// Called from frontend when panel size or dragged pill bar position changes.
+pub fn set_panel_rect(x: i32, y: i32, width: u32, height: u32) {
+    let clamped_x = x.clamp(0, 4000);
+    let clamped_y = y.clamp(0, 4000);
+    let clamped_w = width.clamp(100, 4000);
+    let clamped_h = height.clamp(40, 4000);
+    let mut rect = PANEL_HIT_RECT.lock().unwrap();
+    *rect = (clamped_x, clamped_y, clamped_w, clamped_h);
+}
+
+/// Get current panel hit-test size.
+pub fn get_panel_size() -> (u32, u32) {
+    let r = *PANEL_HIT_RECT.lock().unwrap();
+    (r.2, r.3)
+}
+
+// ── Platform cursor helpers ──────────────────────────────
+
+#[cfg(target_os = "windows")]
+fn get_cursor_pos(_scale: f64) -> Option<(i32, i32)> {
+    unsafe {
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        if windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt).is_ok() {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn get_cursor_pos_macos(
+    source: &core_graphics::event_source::CGEventSource,
+) -> Option<(i32, i32)> {
+    use core_graphics::event::CGEvent;
+    let event = CGEvent::new(source.clone()).ok()?;
+    let pt = event.location();
+    Some((pt.x as i32, pt.y as i32))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn get_cursor_pos(_scale: f64) -> Option<(i32, i32)> {
+    None
+}
+
+// ── Focus-aware overlay passthrough ──────────────────────
+//
+// When the user alt-tabs away from TFT, the overlay should pass
+// all clicks through so they can interact with dashboard/browser/etc.
+// When the user focuses TFT again, the overlay should capture widget
+// clicks. This polls active window every 500ms.
+
+/// Spawn a thread that tracks which window has OS focus and toggles
+/// overlay passthrough accordingly. Same pattern as LoLProxChat's
+/// active-window detection.
+pub fn spawn_focus_tracker(overlay: tauri::WebviewWindow) {
+    if FOCUS_TRACKER_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut last_was_game = false;
+        loop {
+            if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1000));
+                continue;
+            }
+            let is_game_focused = is_league_window_focused();
+            if is_game_focused != last_was_game {
+                if !is_game_focused {
+                    hlog!("Focus tracker — non-TFT window focused, forcing passthrough");
+                    let _ = overlay.set_ignore_cursor_events(true);
+                } else {
+                    hlog!("Focus tracker — TFT window focused, hit-test active");
+                    order_front_overlay(&overlay);
+                }
+                last_was_game = is_game_focused;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    });
+}
+
+/// Check if the currently focused window is the League of Legends game.
+#[cfg(target_os = "windows")]
+fn is_league_window_focused() -> bool {
+    unsafe {
+        let hwnd = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        // Get window title
+        let mut buf = [0u16; 256];
+        let len = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(
+            hwnd,
+            &mut buf,
+        );
+        if len == 0 {
+            return false;
+        }
+        let title = String::from_utf16_lossy(&buf[..len as usize]);
+
+        // Check window class as well for robustness (same as LoLProxChat)
+        let mut class_buf = [0u16; 256];
+        let class_len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(
+            hwnd,
+            &mut class_buf,
+        );
+        let class_name = if class_len > 0 {
+            String::from_utf16_lossy(&class_buf[..class_len as usize])
+        } else {
+            String::new()
+        };
+
+        // Match on title or class — the game client has characteristic values
+        title.contains("League of Legends")
+            || title.contains("TFT")
+            || class_name == "RiotWindowClass"
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_tft_game_focused() -> bool {
+    use objc2_app_kit::NSWorkspace;
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let Some(app) = workspace.frontmostApplication() else {
+        return false;
+    };
+    if let Some(bundle) = app.bundleIdentifier() {
+        let id = bundle.to_string();
+        if id.contains("com.riotgames.League")
+            || id.contains("com.riotgames.league.teamfighttactics")
+        {
+            return true;
+        }
+    }
+    if let Some(name) = app.localizedName() {
+        let n = name.to_string();
+        if n.contains("League of Legends")
+            || n.contains("LeagueofLegends")
+            || n.contains("Teamfight Tactics")
+            || n.contains("TFTClient")
+            || n.contains("Đấu Trường Chân Lý")
+            || n.contains("TFT")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_league_window_focused() -> bool {
+    if is_tft_game_focused() {
+        return true;
+    }
+    use objc2_app_kit::NSWorkspace;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let Some(app) = workspace.frontmostApplication() else {
+        return false;
+    };
+    if let Some(bundle) = app.bundleIdentifier() {
+        if bundle.to_string().contains("com.hexforge.companion") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn is_tft_game_focused() -> bool {
+    is_league_window_focused()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn is_league_window_focused() -> bool {
+    false
+}

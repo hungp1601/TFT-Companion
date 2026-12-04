@@ -1,0 +1,431 @@
+import Foundation
+import CoreGraphics
+import ImageIO
+import Vision
+@preconcurrency import ScreenCaptureKit
+
+private struct SlotResult: Codable {
+    let index: Int
+    let text: String
+    let confidence: Float
+    let anchor_x: Double?
+    let anchor_y: Double?
+}
+
+private struct ScanOutput: Codable {
+    let ok: Bool
+    let error: String?
+    let is_augment_screen: Bool
+    let skipped_unchanged: Bool
+    let header_hash: String
+    let header_text: String
+    let slots: [SlotResult]
+    let elapsed_ms: Int
+}
+
+private struct CropBox {
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
+}
+
+/// Crop using a 16:9 HUD safe-frame centered both horizontally and vertically.
+private func cropUiCentered(_ image: CGImage, box: CropBox) -> CGImage? {
+    let imgW = Double(image.width)
+    let imgH = Double(image.height)
+    let uiW = min(imgW, imgH * (16.0 / 9.0))
+    let uiH = min(imgH, imgW * (9.0 / 16.0))
+    let uiLeft = (imgW - uiW) * 0.5
+    let uiTop = (imgH - uiH) * 0.5
+    let rect = CGRect(
+        x: max(0, min(imgW - 1, uiLeft + box.x * uiW)),
+        y: max(0, min(imgH - 1, uiTop + box.y * uiH)),
+        width: max(1, min(imgW, box.w * uiW)),
+        height: max(1, min(imgH, box.h * uiH))
+    )
+    return image.cropping(to: rect)
+}
+
+private func recognizeTextWithMidY(in image: CGImage, languages: [String], fast: Bool) -> (String, Float, Double?) {
+    var recognizedLines: [String] = []
+    var totalConf: Float = 0
+    var count: Int = 0
+    var firstMidYFromTop: Double? = nil
+
+    let request = VNRecognizeTextRequest { req, _ in
+        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
+        for obs in observations {
+            if let top = obs.topCandidates(1).first {
+                let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    if firstMidYFromTop == nil {
+                        firstMidYFromTop = 1.0 - Double(obs.boundingBox.midY)
+                    }
+                    recognizedLines.append(trimmed)
+                    totalConf += top.confidence
+                    count += 1
+                }
+            }
+        }
+    }
+    request.recognitionLevel = fast ? .fast : .accurate
+    request.usesLanguageCorrection = !fast
+    request.recognitionLanguages = languages
+
+    let handler = VNImageRequestHandler(cgImage: image, options: [:])
+    try? handler.perform([request])
+
+    let text = recognizedLines.joined(separator: " ")
+    let avgConf = count > 0 ? (totalConf / Float(count)) : 0.0
+    return (text, avgConf, firstMidYFromTop)
+}
+
+private func looksLikeAugmentHeader(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || trimmed.count > 48 {
+        return false
+    }
+    let lower = trimmed.lowercased()
+    let keywords = [
+        // Augment headers (EN + VI)
+        "choose one", "choose an augment", "select an augment",
+        "chọn một", "chon mot", "chọn lõi", "chon loi", "nâng cấp", "nang cap",
+        // Item Anvil / Artifact / Radiant Armory headers (EN + VI)
+        "choose an item", "select an item", "armory", "artifact", "radiant", "anvil",
+        "chọn 1", "chon 1", "trang bị", "trang bi", "tạo tác", "tao tac",
+        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren"
+    ]
+    return keywords.contains { lower.contains($0) }
+}
+
+/// Single-pass Vision OCR with dynamic X-gap clustering so BOTH 3-card Augment screens
+/// and 4-card bottom Item Anvil / Artifact Armory screens are segmented automatically with exact
+/// `(anchor_x, anchor_y)` centers for each card.
+private func recognizeCardSlotsSinglePass(
+    in bandImg: CGImage,
+    fullImage: CGImage,
+    bandBox: CropBox,
+    languages: [String],
+    isBottomArmory: Bool
+) -> [SlotResult] {
+    struct ObsItem {
+        let text: String
+        let conf: Float
+        let height: CGFloat
+        let midX: Double
+        let midYFromTop: Double
+    }
+    var allObs: [ObsItem] = []
+
+    let request = VNRecognizeTextRequest { req, _ in
+        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
+        for obs in observations {
+            guard let top = obs.topCandidates(1).first else { continue }
+            let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            allObs.append(ObsItem(
+                text: trimmed,
+                conf: top.confidence,
+                height: obs.boundingBox.height,
+                midX: Double(obs.boundingBox.midX),
+                midYFromTop: 1.0 - Double(obs.boundingBox.midY)
+            ))
+        }
+    }
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = true
+    request.recognitionLanguages = languages
+
+    let handler = VNImageRequestHandler(cgImage: bandImg, options: [:])
+    try? handler.perform([request])
+
+    if allObs.isEmpty {
+        return []
+    }
+
+    // Cluster observations left-to-right by horizontal center gap
+    let gapThreshold = isBottomArmory ? 0.12 : 0.14
+    let sortedByX = allObs.sorted { $0.midX < $1.midX }
+    var clusters: [[ObsItem]] = []
+    for item in sortedByX {
+        if let lastIdx = clusters.indices.last {
+            let clusterMeanX = clusters[lastIdx].reduce(0.0) { $0 + $1.midX } / Double(clusters[lastIdx].count)
+            if abs(item.midX - clusterMeanX) <= gapThreshold {
+                clusters[lastIdx].append(item)
+                continue
+            }
+        }
+        clusters.append([item])
+    }
+    if clusters.count > 5 {
+        clusters = Array(clusters.prefix(5))
+    }
+
+    let imgW = max(1.0, Double(fullImage.width))
+    let imgH = max(1.0, Double(fullImage.height))
+    let uiW = min(imgW, imgH * (16.0 / 9.0))
+    let uiH = min(imgH, imgW * (9.0 / 16.0))
+    let uiLeft = (imgW - uiW) * 0.5
+    let uiTop = (imgH - uiH) * 0.5
+
+    var rawSlots: [(text: String, conf: Float, x: Double, y: Double)] = []
+    for cluster in clusters {
+        let ordered = cluster.sorted { $0.midYFromTop < $1.midYFromTop }
+        let maxH = ordered.map { $0.height }.max() ?? 0
+        let titleItems = ordered.filter { $0.height >= maxH * 0.72 }
+        let chosen = titleItems.isEmpty ? ordered : titleItems
+        let text = chosen.map { $0.text }.joined(separator: " ")
+        let conf = chosen.reduce(Float(0)) { $0 + $1.conf } / Float(chosen.count)
+        let avgMidX = chosen.reduce(0.0) { $0 + $1.midX } / Double(chosen.count)
+        let avgMidY = chosen.reduce(0.0) { $0 + $1.midYFromTop } / Double(chosen.count)
+        let normX = (uiLeft + (bandBox.x + avgMidX * bandBox.w) * uiW) / imgW
+        let titleNormY = (uiTop + (bandBox.y + avgMidY * bandBox.h) * uiH) / imgH
+        let badgeNormY: Double
+        if isBottomArmory {
+            // Place item tier card directly ABOVE the bottom Armory modal so it never blocks clicking items
+            badgeNormY = (uiTop + 0.655 * uiH) / imgH
+        } else {
+            // Place augment tier card at bottom of each augment card (0.185 * 16:9 height below title)
+            badgeNormY = min(0.84, max(0.55, titleNormY + 0.185 * (uiH / imgH)))
+        }
+        rawSlots.append((text, conf, normX, badgeNormY))
+    }
+
+    let sharedY = rawSlots.reduce(0.0) { $0 + $1.y } / Double(rawSlots.count)
+    return rawSlots.enumerated().map { (idx, s) in
+        SlotResult(
+            index: idx,
+            text: s.text,
+            confidence: s.conf,
+            anchor_x: s.x,
+            anchor_y: sharedY
+        )
+    }
+}
+
+private func computeRegionFingerprint(_ image: CGImage) -> UInt64 {
+    let w = 32
+    let h = 16
+    var pixels = [UInt8](repeating: 0, count: w * h)
+    let colorSpace = CGColorSpaceCreateDeviceGray()
+    guard let ctx = CGContext(
+        data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else {
+        return 0
+    }
+    ctx.interpolationQuality = .medium
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+    var hash: UInt64 = 14695981039346656037
+    for p in pixels {
+        hash ^= UInt64(p >> 4)
+        hash = hash &* 1099511628211
+    }
+    return hash
+}
+
+private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
+    let topHeaderBox = CropBox(x: 0.30, y: max(0.04, 0.08 + yOffset), w: 0.40, h: 0.20)
+    let armoryHeaderBox = CropBox(x: 0.38, y: 0.755, w: 0.24, h: 0.065)
+
+    let topHeaderImg = cropUiCentered(image, box: topHeaderBox)
+    let armoryHeaderImg = cropUiCentered(image, box: armoryHeaderBox)
+
+    let topHash: UInt64 = topHeaderImg.map { computeRegionFingerprint($0) } ?? 0
+    let armoryHash: UInt64 = armoryHeaderImg.map { computeRegionFingerprint($0) } ?? 0
+    let curHash: UInt64 = topHash ^ (armoryHash &* 11400714819323198485)
+    let curHashHex = String(format: "%016llx", curHash)
+
+    if fastGate, let prev = prevHash, curHash == prev {
+        let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
+        return ScanOutput(ok: true, error: nil, is_augment_screen: false, skipped_unchanged: true, header_hash: curHashHex, header_text: "", slots: [], elapsed_ms: elapsed)
+    }
+
+    var headerText = ""
+    var headerMatched = false
+    var isBottomArmory = false
+    var effectiveYOffset = yOffset
+
+    // 1. Check top Augment header first
+    if let hImg = topHeaderImg {
+        let (txt, _, midYInCrop) = recognizeTextWithMidY(in: hImg, languages: languages, fast: true)
+        if looksLikeAugmentHeader(txt) {
+            headerText = txt
+            headerMatched = true
+            if let relY = midYInCrop, abs(yOffset) < 0.0001 {
+                let frameHeaderY = topHeaderBox.y + relY * topHeaderBox.h
+                effectiveYOffset = max(-0.06, min(0.06, frameHeaderY - 0.210))
+            }
+        }
+    }
+
+    // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.787)
+    if !headerMatched, let aImg = armoryHeaderImg {
+        let (txt, _, _) = recognizeTextWithMidY(in: aImg, languages: languages, fast: true)
+        if looksLikeAugmentHeader(txt) {
+            headerText = txt
+            headerMatched = true
+            isBottomArmory = true
+        }
+    }
+
+    if fastGate && !headerMatched {
+        let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
+        return ScanOutput(ok: true, error: nil, is_augment_screen: false, skipped_unchanged: false, header_hash: curHashHex, header_text: headerText, slots: [], elapsed_ms: elapsed)
+    }
+
+    let bandBox = isBottomArmory
+        ? CropBox(x: 0.24, y: 0.885, w: 0.52, h: 0.072)
+        : CropBox(x: 0.18, y: max(0.10, 0.476 + effectiveYOffset), w: 0.64, h: 0.075)
+
+    let slots: [SlotResult]
+    if let bandImg = cropUiCentered(image, box: bandBox) {
+        slots = recognizeCardSlotsSinglePass(
+            in: bandImg,
+            fullImage: image,
+            bandBox: bandBox,
+            languages: languages,
+            isBottomArmory: isBottomArmory
+        )
+    } else {
+        slots = []
+    }
+
+    let nonEmptySlots = slots.filter { !$0.text.isEmpty }.count
+    let isAugment = headerMatched || nonEmptySlots >= 2
+    let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
+
+    return ScanOutput(ok: true, error: nil, is_augment_screen: isAugment, skipped_unchanged: false, header_hash: curHashHex, header_text: headerText, slots: slots, elapsed_ms: elapsed)
+}
+
+@available(macOS 14.0, *)
+private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    let filter: SCContentFilter
+    let width: Int
+    let height: Int
+
+    if windowID > 0, let targetWin = content.windows.first(where: { $0.windowID == windowID }) {
+        filter = SCContentFilter(desktopIndependentWindow: targetWin)
+        width = max(1, Int(targetWin.frame.width))
+        height = max(1, Int(targetWin.frame.height))
+    } else if let tftWin = content.windows.first(where: {
+        let owner = $0.owningApplication?.applicationName ?? ""
+        let bundle = $0.owningApplication?.bundleIdentifier ?? ""
+        let title = $0.title ?? ""
+        return (owner.localizedCaseInsensitiveContains("League")
+            || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
+            || owner.localizedCaseInsensitiveContains("TFTClient")
+            || bundle.localizedCaseInsensitiveContains("teamfighttactics")
+            || title.localizedCaseInsensitiveContains("League of Legends")
+            || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
+            && $0.frame.width >= 400 && $0.frame.height >= 300
+    }) {
+        filter = SCContentFilter(desktopIndependentWindow: tftWin)
+        width = max(1, Int(tftWin.frame.width))
+        height = max(1, Int(tftWin.frame.height))
+    } else if let display = content.displays.first {
+        filter = SCContentFilter(display: display, excludingWindows: [])
+        width = display.width
+        height = display.height
+    } else {
+        throw NSError(domain: "AugmentScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: "No capturable display or window found"])
+    }
+
+    let config = SCStreamConfiguration()
+    // Cap capture resolution to 1280px wide (4x less GPU/RAM bandwidth on 2560x1440 while keeping Vision OCR crisp)
+    let scale = min(1.0, 1280.0 / Double(max(1, width)))
+    config.width = max(1, Int(Double(width) * scale))
+    config.height = max(1, Int(Double(height) * scale))
+    config.showsCursor = false
+
+    do {
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    } catch {
+        // Never retry on TCC permission denial (SCStreamError.userDeclined = -3801)
+        if (error as NSError).code == -3801 {
+            throw error
+        }
+        // Fallback to capturing the display containing TFT if single-window Metal surface is transiently busy
+        if let display = content.displays.first {
+            let dispFilter = SCContentFilter(display: display, excludingWindows: [])
+            let dScale = min(1.0, 1280.0 / Double(max(1, display.width)))
+            config.width = max(1, Int(Double(display.width) * dScale))
+            config.height = max(1, Int(Double(display.height) * dScale))
+            return try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config)
+        }
+        throw error
+    }
+}
+
+private func loadImageFromFile(_ path: String) -> CGImage? {
+    let url = URL(fileURLWithPath: path)
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateImageAtIndex(src, 0, nil)
+}
+
+private func encodeOutput(_ out: ScanOutput) -> UnsafeMutablePointer<CChar>? {
+    let encoder = JSONEncoder()
+    guard let data = try? encoder.encode(out), let str = String(data: data, encoding: .utf8) else {
+        return nil
+    }
+    return strdup(str)
+}
+
+/// In-process C FFI entrypoint called directly from Rust (runs inside HexForge Companion.app's
+/// own TCC identity — zero child-process Screen Recording permission mismatch!).
+@_cdecl("hexforge_scan_augments")
+public func hexforge_scan_augments(
+    _ imagePathC: UnsafePointer<CChar>?,
+    _ windowId: UInt32,
+    _ yOffset: Double,
+    _ fastGate: Bool,
+    _ prevHashC: UnsafePointer<CChar>?,
+    _ langC: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>? {
+    let startTime = Date()
+    let imagePath = imagePathC.map { String(cString: $0) }
+    let prevHashStr = prevHashC.map { String(cString: $0) }
+    let prevHash = prevHashStr.flatMap { UInt64($0, radix: 16) }
+    let langStr = langC.map { String(cString: $0) }
+    let languages = (langStr == "en") ? ["en-US", "vi-VN"] : ["vi-VN", "en-US"]
+
+    if let path = imagePath, !path.isEmpty {
+        guard let img = loadImageFromFile(path) else {
+            return encodeOutput(ScanOutput(ok: false, error: "Could not load image at \(path)", is_augment_screen: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0))
+        }
+        return encodeOutput(scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime))
+    }
+
+    if #available(macOS 14.0, *) {
+        let sem = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable {
+            var output: ScanOutput?
+        }
+        let box = Box()
+        Task.detached(priority: .userInitiated) {
+            do {
+                let img = try await captureWindowOrDisplay(windowID: windowId)
+                box.output = scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
+            } catch {
+                box.output = ScanOutput(ok: false, error: error.localizedDescription, is_augment_screen: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0)
+            }
+            sem.signal()
+        }
+        sem.wait()
+        if let out = box.output {
+            return encodeOutput(out)
+        }
+    }
+
+    return encodeOutput(ScanOutput(ok: false, error: "ScreenCaptureKit requires macOS 14.0+", is_augment_screen: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0))
+}
+
+@_cdecl("hexforge_free_string")
+public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
+    if let p = ptr {
+        free(p)
+    }
+}

@@ -1,0 +1,165 @@
+# HexForge Companion
+
+Native macOS companion and fullscreen overlay for Teamfight Tactics, built with Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`), and React 18.
+
+**English** | [Tiếng Việt](README.vi.md)
+
+---
+
+## What it does
+
+Most TFT overlays depend on Overwolf and do not run natively on macOS. HexForge Companion is a standalone Mac app with two windows:
+
+1. **Dashboard** (`1200x800`) — Meta comps, items, augments, player profile/match history, and settings.
+2. **In-game overlay** — Transparent, click-through `NSPanel` that floats over macOS Fullscreen TFT (`TFTClient-Mac-Shipping`) without stealing focus.
+
+### Key capabilities
+
+- **macOS Fullscreen Space overlay**: Converts the overlay `NSWindow` to a non-activating `NSPanel` (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) so it stays visible above native fullscreen TFT.
+- **Click-through with selective input**: Clicks outside active overlay panels pass through to the game. Opening a search field inside an overlay drawer temporarily enables keyboard focus and returns it to TFT when closed.
+- **On-device Augment & Item Armory OCR**: `AugmentScannerLib.swift` is statically linked via C FFI (no subprocess spawning). Uses `ScreenCaptureKit` and Apple `Vision` to detect Augment selections and Artifact/Radiant Armories in English and Vietnamese.
+  - Polls every `1200 ms` during normal play with header-hash skipping (`skipped_unchanged`), tightening to `600 ms` while selection cards are open so rerolls update quickly.
+  - Global shortcut `Option + A` (`⌥A`) triggers an immediate scan.
+- **Local meta cache & icon cache**: Syncs MetaTFT comps/items/augment tiers and Riot Data Dragon (EN + VI) into SQLite (WAL mode) every 30 minutes, with an in-memory `RwLock` snapshot. Icons are cached on disk via a custom `hexasset://` URI scheme.
+- **Bilingual UI (VI / EN)**: Switches between Vietnamese and English and syncs across Dashboard and Overlay windows.
+- **Offline Mock mode & privacy**: Works without a Riot API key for testing. Sends no telemetry; includes one-click local data deletion (`request_account_deletion`).
+
+---
+
+## Measured performance (v0.6.1, Apple Silicon)
+
+Measured locally on macOS (`aarch64`). Detailed breakdown in [BENCHMARKS.md](BENCHMARKS.md).
+
+| Metric | Measured | Method |
+|--------|----------|--------|
+| macOS installer (`.dmg`) | **9.7 MB** | `ls -lh` on release bundle |
+| macOS app bundle (`.app`) | **24 MB** (`23 MB` binary) | `du -sh` (includes bundled SQLite + Swift OCR) |
+| Frontend build (`vite build`) | **368 ms** (`62` modules) | `npx vite build` |
+| Frontend bundle (`dist/`) | **76.6 KB gzip** (`260.5 KB` raw) | `npx vite build` |
+| Idle memory (Dashboard open) | **76 MB** phys (`136 MB` RSS) | `top -pid` / `ps` on running `.app` |
+| Idle CPU (Dashboard open) | **0.9%** | `top -l 2 -pid` |
+| Local SQLite cache (`storage.db`) | **268 KB** | `ls -lh` after meta sync |
+
+*In-game OCR CPU load during an active TFT match and cold-start latency have not been formally profiled yet.*
+
+---
+
+## Screenshots
+
+### Dashboard — Meta Comps
+![HexForge Companion — Meta Comps Dashboard](docs/images/dashboard-comps.jpg)
+
+### In-Game Overlay — Floating Pill & Comps Drawer
+![HexForge Companion — Overlay Comps Drawer](docs/images/overlay-comps.jpg)
+
+### In-Game Overlay — Live Augment Tier OCR
+![HexForge Companion — Live Augment Tier Overlay](docs/images/overlay-augments.jpg)
+
+---
+
+## Data Sources (MetaTFT API)
+
+Meta, ladder, and profile data is fetched from public **MetaTFT** endpoints and cached locally in SQLite (WAL mode) with an automatic 30-minute background sync:
+
+| Data | MetaTFT Endpoint |
+|------|------------------|
+| **Meta Comps** | `GET https://api-hc.metatft.com/tft-comps-api/comps_data?queue=1100` |
+| **Meta Items** | `GET https://api-hc.metatft.com/tft-stat-api/items?queue=1100` |
+| **Item Popular Holders** | `GET https://api-hc.metatft.com/tft-stat-api/item_detail?itemName={name}&queue=1100` |
+| **Augment Tiers** | `GET https://api-hc.metatft.com/tft-stat-api/augments_tiers` |
+| **Player Profile & Matches** | `GET https://api.metatft.com/public/profile/lookup_by_riotid/{platform}/{gameName}/{tagLine}` |
+| **Server Cutoffs & Leaderboard** | `GET https://api.metatft.com/tft-leaderboard/v2/{platform}?offset=0&limit=100` |
+
+Localized names (EN/VI) and icons come from **Riot Data Dragon** (`ddragon.leagueoflegends.com`) and are cached on disk via `hexasset://`. Optional Riot Official API (`RGAPI_KEY`) is supported for direct account/match queries.
+
+---
+
+## Quick start (macOS)
+
+### Install
+
+1. Download `HexForge-Companion_0.6.1_aarch64.dmg` from [GitHub Releases](https://github.com/fyosua/HexForge-Companion/releases) and move **HexForge Companion** to `/Applications`.
+2. Open the app. Meta comps, items, and augments sync automatically; player lookup defaults to Mock mode.
+3. For Augment/Armory OCR, grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen Recording** when prompted on first launch.
+
+### Live Riot API (optional)
+
+Create `~/Library/Application Support/HexForge/.env`:
+
+```env
+RGAPI_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+RIOT_REGION=sea
+RIOT_PLATFORM=vn2
+```
+
+Restart the app to switch from Mock mode to Direct mode.
+
+### Build from source
+
+Requires macOS 12+, Xcode Command Line Tools (Swift), Rust (stable), and Node.js 18+.
+
+```bash
+git clone https://github.com/fyosua/HexForge-Companion.git
+cd HexForge-Companion
+
+npm install
+npm run tauri dev      # Development
+npm run tauri build    # Release .app and .dmg in src-tauri/target/release/bundle/
+```
+
+---
+
+## Controls
+
+| Action | Trigger |
+|--------|---------|
+| Scan Augments / Item Armory now | `Option + A` (`⌥A`) |
+| Open Overlay | **Launch Overlay** button or double-click Menu Bar icon |
+| Return to Dashboard | **Dashboard** button in overlay pill or Menu Bar menu |
+| Move overlay pill | Drag the floating pill bar |
+| Switch language | `VI / EN` toggle in Dashboard header |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React 18 + TS\nDashboard & Overlay"] <-->|32 IPC commands & events| Rust["Rust Backend (Tauri v2)"]
+    UI -->|hexasset://| Cache["Local PNG cache"]
+    Rust --> Watcher["process_watcher.rs\nNSWorkspace + CGWindowList"]
+    Rust --> Panel["overlay.rs\nNSPanel FullScreenAuxiliary"]
+    Rust --> OCR["augment_scanner.rs\nSwift Vision C FFI"]
+    Rust --> Meta["meta_data.rs\nMetaTFT + Data Dragon"]
+    Rust --> Riot["api.rs\nMock / Direct / Proxy"]
+    Meta --> DB[("SQLite WAL")]
+    Riot --> DB
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/API.md](docs/API.md).
+
+---
+
+## Riot Games compliance
+
+- No live opponent scouting (opponent boards/items are never fetched or displayed).
+- No real-time decision dictation (displays static/qualitative tier data only).
+- Read-only window inspection via standard macOS APIs (`NSWorkspace`, `CGWindowList`, `ScreenCaptureKit`); no memory reading or game file modification.
+- Local SQLite storage only; one-click GDPR wipe.
+
+Full audit: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
+
+---
+
+## Requirements
+
+- **macOS 12.0+** (Apple Silicon recommended; Intel 64-bit supported)
+- **Screen Recording permission** (only required for on-device OCR)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+---
+
+*HexForge Companion isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.*

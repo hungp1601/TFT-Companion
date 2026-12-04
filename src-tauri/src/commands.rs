@@ -1,0 +1,1200 @@
+use crate::api::RiotApiClient;
+use crate::db;
+use crate::AppState;
+use crate::hlog;
+use serde::Serialize;
+use tauri::Emitter;
+use tauri::Manager;
+use tauri::State;
+
+/// Map a platform routing value to its TFT-MATCH-V1 regional host.
+fn platform_to_region(platform: &str) -> &str {
+    match platform {
+        "br1" | "na1" | "la1" | "la2" => "americas",
+        "eun1" | "euw1" | "tr1" | "ru" | "me1" => "europe",
+        "kr" | "jp1" => "asia",
+        "oc1" | "sg2" | "ph2" | "tw2" | "vn2" | "th2" => "sea",
+        _ => "asia",
+    }
+}
+
+/// Map a platform routing value to its Riot ACCOUNT-V1 regional host.
+/// Riot hosts ACCOUNT-V1 only on americas, europe, and asia (SEA/VN2 uses asia).
+fn platform_to_account_region(platform: &str) -> &str {
+    match platform {
+        "br1" | "na1" | "la1" | "la2" => "americas",
+        "eun1" | "euw1" | "tr1" | "ru" | "me1" => "europe",
+        _ => "asia",
+    }
+}
+
+fn current_platform(state: &State<'_, AppState>) -> String {
+    state
+        .active_platform
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| std::env::var("RIOT_PLATFORM").unwrap_or_else(|_| "vn2".into()))
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlayerInfo {
+    pub puuid: String,
+    pub game_name: String,
+    pub tag_line: String,
+    pub summoner_level: i64,
+    pub summoner_id: String,
+    pub profile_icon_id: i64,
+}
+
+#[derive(Serialize)]
+pub struct MatchSummary {
+    pub match_id: String,
+    pub game_datetime: i64,
+    pub placement: Option<i64>,
+    pub game_version: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct MatchUnit {
+    pub character_id: String,
+    pub tier: i64,
+    pub items: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DetailedMatch {
+    pub match_id: String,
+    pub game_datetime: i64,
+    pub placement: i64,
+    pub queue_id: i64,
+    pub lp_delta: Option<i64>,
+    pub game_version: String,
+    pub avg_rating: String,
+    pub level: i64,
+    pub last_round: i64,
+    pub game_duration: i64,
+    pub units: Vec<MatchUnit>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ServerCutoffs {
+    pub platform: String,
+    pub gm_cutoff_lp: i64,
+    pub challenger_cutoff_lp: i64,
+    pub gm_needed_lp: i64,
+    pub challenger_needed_lp: i64,
+    pub player_rating_numeric: i64,
+    pub peak_rating: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct RankInfo {
+    pub tier: String,
+    pub rank: String,
+    pub league_points: i64,
+    pub wins: i64,
+    pub losses: i64,
+    pub queue_type: String,
+    pub rating_numeric: i64,
+    pub peak_rating: String,
+}
+
+#[derive(Serialize)]
+pub struct ActiveGameStatus {
+    pub in_game: bool,
+    pub game_id: Option<i64>,
+    pub game_start_time: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct RefreshResult {
+    pub fetched: usize,
+    pub new_matches: usize,
+    pub errors: usize,
+}
+
+/// ── ACCOUNT-V1 + TFT-SUMMONER-V1 ─────────────────────────
+
+fn url_encode_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+/// Parse MetaTFT `rating_text` (e.g. "PLATINUM IV 28 LP", "MASTER 142 LP") into (tier, rank, lp).
+fn parse_rating_text(text: &str) -> (String, String, i64) {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.is_empty() {
+        return ("UNRANKED".into(), String::new(), 0);
+    }
+    let tier = parts[0].to_uppercase();
+    let mut rank = String::new();
+    let mut lp: i64 = 0;
+    for (i, tok) in parts.iter().enumerate().skip(1) {
+        if matches!(*tok, "I" | "II" | "III" | "IV") {
+            rank = (*tok).to_string();
+        } else if tok.eq_ignore_ascii_case("LP") && i > 0 {
+            lp = parts[i - 1].parse::<i64>().unwrap_or(0);
+        }
+    }
+    (tier, rank, lp)
+}
+
+/// Fetch live player profile, rank, and recent match history from MetaTFT's public profile endpoint
+/// (works on all Riot servers including VN2 without requiring a 24h Riot Dev API key).
+async fn fetch_metatft_profile(
+    state: &State<'_, AppState>,
+    game_name: &str,
+    tag_line: &str,
+    platform: &str,
+) -> Result<(PlayerInfo, usize), String> {
+    let url = format!(
+        "https://api.metatft.com/public/profile/lookup_by_riotid/{}/{}/{}",
+        platform.to_uppercase(),
+        url_encode_segment(game_name),
+        url_encode_segment(tag_line),
+    );
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("HexForge-Companion/0.6.1")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Profile lookup network error: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Player {}#{} not found on {} (HTTP {})",
+            game_name,
+            tag_line,
+            platform.to_uppercase(),
+            resp.status().as_u16()
+        ));
+    }
+
+    let root: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid profile JSON: {}", e))?;
+
+    let summoner = root
+        .get("summoner")
+        .ok_or_else(|| format!("Player {}#{} not found on {}", game_name, tag_line, platform.to_uppercase()))?;
+
+    let puuid = summoner
+        .get("puuid")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing PUUID in profile response")?
+        .to_string();
+    let summoner_level = summoner
+        .get("summoner_level")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let profile_icon_id = summoner
+        .get("profile_icon_id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let summoner_id = summoner
+        .get("id")
+        .and_then(|v| v.as_i64())
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+
+    let (resolved_name, resolved_tag) = summoner
+        .get("riot_id")
+        .and_then(|v| v.as_str())
+        .and_then(|rid| rid.split_once('#'))
+        .map(|(n, t)| (n.to_string(), t.to_string()))
+        .unwrap_or_else(|| (game_name.to_string(), tag_line.to_string()));
+
+    // Parse ranked tier + peak + numeric rating + placements (Top 4 = win, Bot 4 = loss)
+    let ranked_text = root
+        .pointer("/ranked/rating_text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let rating_numeric = root
+        .pointer("/ranked/rating_numeric")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let peak_rating = root
+        .pointer("/ranked/peak_rating")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let (tier, rank, lp) = parse_rating_text(ranked_text);
+    let placements: Vec<i64> = root
+        .pointer("/ranked_season_stats/1100/placements")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+        .unwrap_or_default();
+    let wins: i64 = placements.iter().take(4).sum();
+    let losses: i64 = placements.iter().skip(4).take(4).sum();
+
+    if let Ok(mut rank_guard) = state.cached_rank.lock() {
+        *rank_guard = Some(RankInfo {
+            tier,
+            rank,
+            league_points: lp,
+            wins,
+            losses,
+            queue_type: "RANKED_TFT".into(),
+            rating_numeric,
+            peak_rating,
+        });
+    }
+
+    // Persist player + real matches into SQLite + rich match cache (units, items, LP delta)
+    let mut stored_matches = 0usize;
+    let mut detailed_list: Vec<DetailedMatch> = Vec::new();
+    {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO players (puuid, game_name, tag_line, summoner_id, summoner_level, profile_icon_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                puuid,
+                resolved_name,
+                resolved_tag,
+                summoner_id,
+                summoner_level,
+                profile_icon_id,
+            ],
+        )
+        .map_err(|e| format!("DB insert player failed: {}", e))?;
+
+        if let Some(matches) = root.get("matches").and_then(|v| v.as_array()) {
+            let slice_len = matches.len().min(30);
+            for idx in 0..slice_len {
+                let m = &matches[idx];
+                let Some(match_id) = m.get("riot_match_id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let placement = m.get("placement").and_then(|v| v.as_i64()).unwrap_or(0);
+                let ts = m.get("match_timestamp").and_then(|v| v.as_i64()).unwrap_or(0);
+                let duration = m.get("game_duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let patch = m.get("patch").and_then(|v| v.as_str()).unwrap_or("");
+                let tft_set = m.get("tft_set").and_then(|v| v.as_str()).unwrap_or("TFTSet19");
+                let queue_id = m.get("queue_id").and_then(|v| v.as_i64()).unwrap_or(1100);
+                let avg_rating = m
+                    .get("avg_rating")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let level = m.pointer("/summary/level").and_then(|v| v.as_i64()).unwrap_or(0);
+                let last_round = m.pointer("/summary/last_round").and_then(|v| v.as_i64()).unwrap_or(0);
+                let dmg = m
+                    .pointer("/summary/total_damage_to_players")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+
+                // MetaTFT's `summary.player_rating_numeric` is the player's rating BEFORE the match.
+                // Therefore the LP gained/lost FROM match `idx` is `after_rating - before_rating`,
+                // where `after_rating` is the pre-match rating of the next newer ranked match
+                // (or the player's current ranked rating for the most recent ranked match).
+                let before_rating = m.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64());
+                let after_rating = matches[..idx]
+                    .iter()
+                    .rev()
+                    .find(|nm| nm.get("queue_id").and_then(|v| v.as_i64()) == Some(1100))
+                    .and_then(|nm| nm.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64()))
+                    .or_else(|| {
+                        root.pointer("/ranked/rating_numeric")
+                            .and_then(|v| v.as_i64())
+                            .filter(|&r| r > 0)
+                    });
+                let lp_delta = if queue_id == 1100 {
+                    match (after_rating, before_rating) {
+                        (Some(a), Some(b)) if (a - b).abs() <= 150 => Some(a - b),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+
+                let units: Vec<MatchUnit> = m
+                    .pointer("/summary/units")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|u| {
+                                let cid = u.get("character_id").and_then(|v| v.as_str())?.to_string();
+                                let tier = u.get("tier").and_then(|v| v.as_i64()).unwrap_or(1);
+                                let items = u
+                                    .get("itemNames")
+                                    .and_then(|v| v.as_array())
+                                    .map(|ia| {
+                                        ia.iter()
+                                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                Some(MatchUnit {
+                                    character_id: cid,
+                                    tier,
+                                    items,
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                detailed_list.push(DetailedMatch {
+                    match_id: match_id.to_string(),
+                    game_datetime: ts,
+                    placement,
+                    queue_id,
+                    lp_delta,
+                    game_version: patch.to_string(),
+                    avg_rating,
+                    level,
+                    last_round,
+                    game_duration: duration as i64,
+                    units,
+                });
+
+                if db::upsert_match_participant(
+                    &conn,
+                    match_id,
+                    &puuid,
+                    placement,
+                    0,
+                    last_round,
+                    level,
+                    dmg,
+                    ts,
+                    duration,
+                    patch,
+                    tft_set,
+                    queue_id,
+                )
+                .is_ok()
+                {
+                    stored_matches += 1;
+                }
+            }
+        }
+    }
+
+    if let Ok(mut m_guard) = state.cached_matches.lock() {
+        *m_guard = detailed_list;
+    }
+
+    *state.active_puuid.lock().map_err(|e| e.to_string())? = Some(puuid.clone());
+
+    let player_info = PlayerInfo {
+        puuid,
+        game_name: resolved_name,
+        tag_line: resolved_tag,
+        summoner_level,
+        summoner_id,
+        profile_icon_id,
+    };
+    *state.active_player_info.lock().map_err(|e| e.to_string())? = Some(player_info.clone());
+
+    Ok((player_info, stored_matches))
+}
+
+/// Resolve a Riot ID into player info (uses live MetaTFT public profile in keyless/Mock mode
+/// or as fallback when Riot Dev key expires).
+#[tauri::command]
+pub async fn resolve_player(
+    app_handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+    game_name: String,
+    tag_line: String,
+    platform: String,
+) -> Result<PlayerInfo, String> {
+    hlog!("Command: resolve_player(game_name={}, tag_line={}, platform={})", game_name, tag_line, platform);
+    let (api_mode, platform, account_region) = {
+        let platform = if platform.is_empty() {
+            current_platform(&state)
+        } else {
+            platform.to_lowercase()
+        };
+        if let Ok(mut guard) = state.active_platform.lock() {
+            *guard = platform.clone();
+        }
+        let account_region = platform_to_account_region(&platform).to_string();
+        (state.api_mode.clone(), platform, account_region)
+    };
+
+    // In keyless/Mock mode, use live MetaTFT public profile lookup so real players work out of the box
+    if api_mode == crate::api::ApiMode::Mock {
+        let (player_info, match_cnt) =
+            fetch_metatft_profile(&state, &game_name, &tag_line, &platform).await?;
+        let _ = app_handle.emit("player-updated", &player_info);
+        hlog!(
+            "Command: resolve_player SUCCESS via MetaTFT ({}#{} on {}, {} matches)",
+            player_info.game_name,
+            player_info.tag_line,
+            platform,
+            match_cnt
+        );
+        return Ok(player_info);
+    }
+
+    if let Ok(mut rank_guard) = state.cached_rank.lock() {
+        *rank_guard = None;
+    }
+
+    let client = RiotApiClient::new(api_mode);
+
+    // Step 1: account lookup (PUUID) — ACCOUNT-V1 uses americas/europe/asia
+    let account_opt = client
+        .resolve_puuid_with_region(&game_name, &tag_line, &account_region)
+        .await
+        .ok();
+    let account = match account_opt {
+        Some(a) => a,
+        None => {
+            // Fallback to MetaTFT public profile if Riot key expired or returned 403/401
+            let (player_info, match_cnt) =
+                fetch_metatft_profile(&state, &game_name, &tag_line, &platform).await?;
+            let _ = app_handle.emit("player-updated", &player_info);
+            hlog!("Command: resolve_player fallback SUCCESS via MetaTFT ({} matches)", match_cnt);
+            return Ok(player_info);
+        }
+    };
+
+    // Step 2: summoner lookup
+    let summoner = client.resolve_summoner(&platform, &account.puuid)
+        .await
+        .map_err(|e| format!("Summoner lookup failed: {}", e))?;
+
+    // Persist to local DB
+    let game_name = account.game_name.clone().unwrap_or_default();
+    let tag_line = account.tag_line.clone().unwrap_or_default();
+    let puuid = account.puuid.clone();
+    let summoner_id = summoner.id.clone().unwrap_or_default();
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT OR REPLACE INTO players (puuid, game_name, tag_line, summoner_id, summoner_level, profile_icon_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        rusqlite::params![
+            puuid,
+            game_name,
+            tag_line,
+            summoner_id,
+            summoner.summoner_level.unwrap_or(0),
+            summoner.profile_icon_id.unwrap_or(0),
+        ],
+    ).map_err(|e| format!("DB insert failed: {}", e))?;
+
+    // Update active PUUID
+    *state.active_puuid.lock().map_err(|e| e.to_string())? = Some(account.puuid.clone());
+
+    let player_info = PlayerInfo {
+        puuid: account.puuid,
+        game_name: account.game_name.unwrap_or_default(),
+        tag_line: account.tag_line.unwrap_or_default(),
+        summoner_level: summoner.summoner_level.unwrap_or(0),
+        summoner_id,
+        profile_icon_id: summoner.profile_icon_id.unwrap_or(0),
+    };
+    // Share player info across all windows (dashboard + overlay)
+    *state.active_player_info.lock().map_err(|e| e.to_string())? = Some(player_info.clone());
+
+    // Emit global event so ALL windows (including overlay) update reactively
+    let _ = app_handle.emit("player-updated", &player_info);
+    hlog!("Command: resolve_player SUCCESS — emitted player-updated event");
+
+    Ok(player_info)
+}
+
+/// ── TFT-MATCH-V1 ─────────────────────────────────────────
+
+/// Fetch recent match history for the active player from local DB.
+#[tauri::command]
+pub fn get_match_history(
+    state: State<'_, AppState>,
+    limit: i64,
+) -> Result<Vec<MatchSummary>, String> {
+    let puuid = state.active_puuid.lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or("No player linked — search for a player first")?;
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT match_id, game_datetime, placement, game_version
+         FROM matches WHERE puuid = ?1 ORDER BY game_datetime DESC LIMIT ?2",
+    ).map_err(|e| e.to_string())?;
+
+    let rows = stmt.query_map(rusqlite::params![puuid, limit], |row| {
+        Ok(MatchSummary {
+            match_id: row.get(0)?,
+            game_datetime: row.get(1)?,
+            placement: row.get(2)?,
+            game_version: row.get(3)?,
+        })
+    }).map_err(|e| e.to_string())?;
+
+    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
+/// Refresh match history from live Riot API — fetches IDs, filters cached,
+/// fetches details, stores in DB. Returns counts of what happened.
+#[tauri::command]
+pub async fn refresh_matches(
+    state: State<'_, AppState>,
+    count: i64,
+) -> Result<RefreshResult, String> {
+    let (puuid, platform, region, api_mode, active_info) = {
+        let puuid = state.active_puuid.lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("No player linked")?;
+        let platform = current_platform(&state);
+        let region = platform_to_region(&platform).to_string();
+        let active_info = state.active_player_info.lock().ok().and_then(|g| g.clone());
+        (puuid, platform, region, state.api_mode.clone(), active_info)
+    };
+
+    if api_mode == crate::api::ApiMode::Mock {
+        if let Some(info) = active_info {
+            let (_, cnt) =
+                fetch_metatft_profile(&state, &info.game_name, &info.tag_line, &platform).await?;
+            return Ok(RefreshResult {
+                fetched: cnt,
+                new_matches: cnt,
+                errors: 0,
+            });
+        }
+    }
+
+    let client = RiotApiClient::new(api_mode);
+
+    // Step 1: Fetch match IDs from API
+    let match_ids = client.get_match_ids(&puuid, &region, count)
+        .await
+        .map_err(|e| format!("Failed to fetch match IDs: {}", e))?;
+
+    let total = match_ids.len();
+    let mut new = 0;
+    let mut errs = 0;
+    let mut to_fetch = Vec::new();
+
+    // Step 2: Cache-check — identify matches not yet in DB
+    {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        for match_id in &match_ids {
+            if !db::match_exists(&conn, match_id).map_err(|e| e.to_string())? {
+                to_fetch.push(match_id.clone());
+            }
+        }
+    } // conn lock released here
+
+    // Step 3–6: Fetch matches and store (lock released before async work)
+    for match_id in &to_fetch {
+        let detail = client.get_match_detail(match_id, &region).await;
+        let dto = match detail {
+            Ok(d) => d,
+            Err(_) => { errs += 1; continue; }
+        };
+
+        let participants = RiotApiClient::parse_participants(&dto, &puuid);
+        if participants.is_empty() {
+            errs += 1;
+            continue;
+        }
+        let p = &participants[0];
+
+        let game_datetime = dto.info.as_ref()
+            .and_then(|i| i.get("game_datetime")?.as_i64())
+            .unwrap_or(0);
+        let game_length = dto.info.as_ref()
+            .and_then(|i| i.get("game_length")?.as_f64())
+            .unwrap_or(0.0);
+        let game_version = dto.info.as_ref()
+            .and_then(|i| i.get("game_version")?.as_str())
+            .unwrap_or("")
+            .to_string();
+        let tft_set = dto.info.as_ref()
+            .and_then(|i| i.get("tft_set_canonical")?.as_str())
+            .unwrap_or("")
+            .to_string();
+        let queue_id = dto.info.as_ref()
+            .and_then(|i| i.get("queue_id")?.as_i64())
+            .unwrap_or(1100);
+
+        // Re-acquire conn for write
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        db::upsert_match_participant(
+            &conn, match_id, &p.puuid, p.placement,
+            p.gold_left, p.last_round, p.level, p.total_damage,
+            game_datetime, game_length, &game_version, &tft_set, queue_id,
+        ).map_err(|e| e.to_string())?;
+        drop(conn);
+        new += 1;
+    }
+
+    Ok(RefreshResult {
+        fetched: total,
+        new_matches: new,
+        errors: errs,
+    })
+}
+
+/// ── TFT-LEAGUE-V1 ────────────────────────────────────────
+
+/// Get ranked league info for the active player (by PUUID).
+#[tauri::command]
+pub async fn get_player_rank(
+    state: State<'_, AppState>,
+) -> Result<Vec<RankInfo>, String> {
+    if let Ok(guard) = state.cached_rank.lock() {
+        if let Some(ref cached) = *guard {
+            return Ok(vec![cached.clone()]);
+        }
+    }
+
+    let (puuid, api_mode, platform) = {
+        let puuid = state.active_puuid.lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("No player linked")?;
+        let platform = current_platform(&state);
+        (puuid, state.api_mode.clone(), platform)
+    };
+
+    let client = RiotApiClient::new(api_mode);
+    let entries = client.get_league_entries_by_puuid(&platform, &puuid)
+        .await
+        .map_err(|e| format!("League lookup failed: {}", e))?;
+
+    let ranks: Vec<RankInfo> = entries.into_iter().map(|e| RankInfo {
+        tier: e.tier.unwrap_or_else(|| "UNRANKED".into()),
+        rank: e.rank.unwrap_or_else(|| "".into()),
+        league_points: e.league_points.unwrap_or(0),
+        wins: e.wins.unwrap_or(0),
+        losses: e.losses.unwrap_or(0),
+        queue_type: e.queue_type.unwrap_or_else(|| "RANKED_TFT".into()),
+        rating_numeric: 0,
+        peak_rating: String::new(),
+    }).collect();
+
+    Ok(ranks)
+}
+
+/// Return detailed cached matches (with champion units, star tiers, items, and LP delta).
+#[tauri::command]
+pub fn get_detailed_matches(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<DetailedMatch>, String> {
+    let guard = state.cached_matches.lock().map_err(|e| e.to_string())?;
+    let max_n = limit.unwrap_or(20);
+    Ok(guard.iter().take(max_n).cloned().collect())
+}
+
+/// Fetch live Grandmaster & Challenger LP cutoffs for the active server from MetaTFT v2 leaderboard
+/// and compute exact LP (ĐNG) required for the linked player to promote.
+#[tauri::command]
+pub async fn get_server_cutoffs(
+    state: State<'_, AppState>,
+) -> Result<ServerCutoffs, String> {
+    let platform = current_platform(&state);
+    let (player_rating_numeric, peak_rating) = state
+        .cached_rank
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|r| (r.rating_numeric, r.peak_rating))
+        .unwrap_or((0, String::new()));
+
+    // Riot official TFT floor cutoffs: Grandmaster = 200 LP Master, Challenger = 500 LP Master.
+    // Query live MetaTFT leaderboard for the active server to raise cutoffs dynamically as ladder climbs.
+    let mut gm_cutoff_lp: i64 = 200;
+    let mut chall_cutoff_lp: i64 = 500;
+
+    let url = format!(
+        "https://api.metatft.com/tft-leaderboard/v2/{}?offset=0&limit=100",
+        platform.to_lowercase()
+    );
+    if let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("HexForge-Companion/0.6.1")
+        .build()
+    {
+        if let Ok(resp) = client.get(&url).send().await {
+            if let Ok(root) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = root.get("data").and_then(|v| v.as_array()) {
+                    let mut lowest_chall: Option<i64> = None;
+                    let mut lowest_gm: Option<i64> = None;
+                    for row in arr {
+                        let rating = row.get("rating").and_then(|v| v.as_str()).unwrap_or("");
+                        let (t, _, lp) = parse_rating_text(rating);
+                        if t == "CHALLENGER" {
+                            lowest_chall = Some(lowest_chall.map_or(lp, |cur| cur.min(lp)));
+                        } else if t == "GRANDMASTER" {
+                            lowest_gm = Some(lowest_gm.map_or(lp, |cur| cur.min(lp)));
+                        }
+                    }
+                    if let Some(lc) = lowest_chall {
+                        chall_cutoff_lp = chall_cutoff_lp.max(lc);
+                    }
+                    if let Some(lg) = lowest_gm {
+                        gm_cutoff_lp = gm_cutoff_lp.max(lg);
+                    }
+                }
+            }
+        }
+    }
+
+    // Master 0 LP = 2800 in MetaTFT numeric rating scale (100 points = 1 division = 100 LP)
+    let gm_target = 2800 + gm_cutoff_lp;
+    let chall_target = 2800 + chall_cutoff_lp;
+    let gm_needed_lp = if player_rating_numeric > 0 {
+        (gm_target - player_rating_numeric).max(0)
+    } else {
+        0
+    };
+    let challenger_needed_lp = if player_rating_numeric > 0 {
+        (chall_target - player_rating_numeric).max(0)
+    } else {
+        0
+    };
+
+    Ok(ServerCutoffs {
+        platform: platform.to_uppercase(),
+        gm_cutoff_lp,
+        challenger_cutoff_lp: chall_cutoff_lp,
+        gm_needed_lp,
+        challenger_needed_lp,
+        player_rating_numeric,
+        peak_rating,
+    })
+}
+
+/// Get the active region for the linked player in TFT.
+#[tauri::command]
+pub async fn get_player_region(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let (puuid, api_mode) = {
+        let puuid = state.active_puuid.lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("No player linked")?;
+        (puuid, state.api_mode.clone())
+    };
+
+    let client = RiotApiClient::new(api_mode);
+    let region_dto = client.get_region_by_puuid("tft", &puuid)
+        .await
+        .map_err(|e| format!("Region lookup failed: {}", e))?;
+
+    Ok(region_dto.region.unwrap_or_else(|| "unknown".into()))
+}
+
+/// ── TFT-LEAGUE-V1: STANDINGS ─────────────────────────────
+
+/// Get the current Challenger league standings.
+#[tauri::command]
+pub async fn get_challenger_standings(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let api_mode = state.api_mode.clone();
+    let platform = current_platform(&state);
+
+    let client = RiotApiClient::new(api_mode);
+    let league = client.get_challenger_league(&platform)
+        .await
+        .map_err(|e| format!("Challenger league lookup failed: {}", e))?;
+
+    serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// Get the current Grandmaster league standings.
+#[tauri::command]
+pub async fn get_grandmaster_standings(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let api_mode = state.api_mode.clone();
+    let platform = current_platform(&state);
+
+    let client = RiotApiClient::new(api_mode);
+    let league = client.get_grandmaster_league(&platform)
+        .await
+        .map_err(|e| format!("Grandmaster league lookup failed: {}", e))?;
+
+    serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// Get the current Master league standings.
+#[tauri::command]
+pub async fn get_master_standings(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let api_mode = state.api_mode.clone();
+    let platform = current_platform(&state);
+
+    let client = RiotApiClient::new(api_mode);
+    let league = client.get_master_league(&platform)
+        .await
+        .map_err(|e| format!("Master league lookup failed: {}", e))?;
+
+    serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// ── TFT-STATUS-V1 ────────────────────────────────────────
+
+/// Get platform status (maintenances and incidents).
+#[tauri::command]
+pub async fn get_platform_status(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let api_mode = state.api_mode.clone();
+    let platform = current_platform(&state);
+
+    if api_mode == crate::api::ApiMode::Mock {
+        let name = match platform.as_str() {
+            "vn2" => "Vietnam (VN2)",
+            "kr" => "Korea (KR)",
+            "sg2" => "Singapore (SG2)",
+            "tw2" => "Taiwan (TW2)",
+            "na1" => "North America (NA1)",
+            "euw1" => "EU West (EUW1)",
+            "eun1" => "EU Nordic & East (EUN1)",
+            "jp1" => "Japan (JP1)",
+            "oc1" => "Oceania (OC1)",
+            "br1" => "Brazil (BR1)",
+            other => other,
+        };
+        return Ok(serde_json::json!({
+            "id": platform.to_uppercase(),
+            "name": name,
+            "maintenances": [],
+            "incidents": []
+        }));
+    }
+
+    let client = RiotApiClient::new(api_mode);
+    let status = client.get_platform_status(&platform)
+        .await
+        .map_err(|e| format!("Platform status lookup failed: {}", e))?;
+
+    serde_json::to_value(&status).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// ── TFT-SPECTATOR-V5 ─────────────────────────────────────
+
+/// Check if the active player is currently in a game.
+/// Compliance note: Only returns in_game bool + game start time.
+/// NO opponent data, NO board composition info, NO scouting.
+#[tauri::command]
+pub async fn get_active_game_status(
+    state: State<'_, AppState>,
+) -> Result<ActiveGameStatus, String> {
+    let (puuid, api_mode, platform) = {
+        let puuid = state.active_puuid.lock()
+            .map_err(|e| e.to_string())?
+            .clone()
+            .ok_or("No player linked")?;
+        let platform = current_platform(&state);
+        (puuid, state.api_mode.clone(), platform)
+    };
+
+    let client = RiotApiClient::new(api_mode);
+    let result = client.get_active_game(&platform, &puuid).await
+        .map_err(|e| format!("Active game check failed: {}", e))?;
+
+    match result {
+        Some(game) => Ok(ActiveGameStatus {
+            in_game: true,
+            game_id: game.game_id,
+            game_start_time: game.game_start_time,
+        }),
+        None => Ok(ActiveGameStatus {
+            in_game: false,
+            game_id: None,
+            game_start_time: None,
+        }),
+    }
+}
+
+/// ── OVERLAY ──────────────────────────────────────────────
+
+/// Show overlay, hide dashboard — called from frontend "Launch Overlay" button
+#[tauri::command]
+pub fn show_overlay(app_handle: tauri::AppHandle) {
+    hlog!("Command: show_overlay");
+    crate::show_overlay(&app_handle);
+}
+
+/// Show dashboard, hide overlay — called from overlay "Back to Dashboard" button
+#[tauri::command]
+pub fn show_dashboard(app_handle: tauri::AppHandle) {
+    hlog!("Command: show_dashboard");
+    crate::show_dashboard(&app_handle);
+}
+
+/// Dynamically resize the overlay window to fit content (like LoLProxChat).
+/// `height` is in physical pixels. Also updates hit-test rect.
+#[tauri::command]
+pub fn resize_overlay(app: tauri::AppHandle, height: u32) {
+    let Some(window) = app.get_webview_window("overlay") else { return };
+    let clamped = height.clamp(100, 4000);
+    let current_width = window.outer_size().ok().map(|s| s.width).unwrap_or(320);
+    let _ = window.set_size(tauri::PhysicalSize::new(current_width, clamped));
+    crate::overlay::set_panel_rect(0, 0, current_width, clamped);
+    hlog!("Command: resize_overlay(width={}, height={})", current_width, clamped);
+}
+
+/// Update the hit-test rect from frontend (if widget moves/resizes).
+#[tauri::command]
+pub fn set_panel_size(
+    app_handle: tauri::AppHandle,
+    width: u32,
+    height: u32,
+    x: Option<i32>,
+    y: Option<i32>,
+    interactive: Option<bool>,
+) {
+    let rx = x.unwrap_or(0);
+    let ry = y.unwrap_or(0);
+    crate::overlay::set_panel_rect(rx, ry, width, height);
+    if let Some(overlay) = app_handle.get_webview_window("overlay") {
+        // Only grant keyboard key-window focus when Comps/Items drawer is explicitly open
+        // (not when simply dragging the quick pill bar).
+        let want_key = interactive.unwrap_or(width >= 1000);
+        crate::overlay::set_overlay_key_focus(&overlay, want_key);
+    }
+    hlog!("Command: set_panel_size(x={}, y={}, width={}, height={})", rx, ry, width, height);
+}
+
+/// Get the current API mode string for display in the dashboard header
+#[tauri::command]
+pub fn get_api_mode(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(match &state.api_mode {
+        crate::api::ApiMode::Mock => "Mock".to_string(),
+        crate::api::ApiMode::Direct { region, platform, .. } =>
+            format!("Direct ({} / {})", region, platform),
+        crate::api::ApiMode::Proxy { proxy_base } =>
+            format!("Proxy ({})", proxy_base),
+    })
+}
+
+/// Get the database path string for display in the dashboard header
+#[tauri::command]
+pub fn get_db_path(_state: State<'_, AppState>) -> Result<String, String> {
+    Ok(crate::get_db_path_string())
+}
+
+/// Enable cursor interactivity — called when mouse enters a HUD element.
+#[tauri::command]
+pub fn hud_bounds_enter(window: tauri::Window) {
+    crate::overlay::set_passthrough(&window, false);
+}
+
+/// Disable cursor interactivity — called when mouse leaves HUD elements.
+#[tauri::command]
+pub fn hud_bounds_leave(window: tauri::Window) {
+    crate::overlay::set_passthrough(&window, true);
+}
+
+/// ── GDPR ─────────────────────────────────────────────────
+
+/// GDPR account deletion — cascade wipes player + matches.
+#[tauri::command]
+pub fn request_account_deletion(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let puuid = state.active_puuid.lock()
+        .map_err(|e| e.to_string())?
+        .take()
+        .ok_or("No player linked to delete")?;
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::purge_player(&conn, &puuid).map_err(|e| e.to_string())?;
+    Ok("Account data purged from local storage. Cloud data will be removed within 30 days.".into())
+}
+
+/// ── STATS ────────────────────────────────────────────────
+
+/// Get aggregate stats (compliance-safe — no Augment/Legend rates).
+#[tauri::command]
+pub fn get_player_stats(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let puuid = state.active_puuid.lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or("No player linked")?;
+
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn.prepare(
+        "SELECT COUNT(*), AVG(placement),
+                SUM(CASE WHEN placement = 1 THEN 1 ELSE 0 END),
+                SUM(CASE WHEN placement <= 4 THEN 1 ELSE 0 END)
+         FROM matches WHERE puuid = ?1",
+    ).map_err(|e| e.to_string())?;
+
+    let stats = stmt.query_row(rusqlite::params![puuid], |row| {
+        let total: i64 = row.get(0)?;
+        let avg_placement: f64 = row.get::<_, Option<f64>>(1)?.unwrap_or(0.0);
+        let wins: i64 = row.get(2)?;
+        let top4: i64 = row.get(3)?;
+        Ok(serde_json::json!({
+            "total_games": total,
+            "avg_placement": avg_placement,
+            "wins": wins,
+            "top4": top4,
+            "win_rate_pct": if total > 0 {
+                (wins as f64 / total as f64 * 10000.0).round() / 100.0
+            } else {
+                0.0
+            },
+        }))
+    }).map_err(|e| e.to_string())?;
+
+    Ok(stats)
+}
+
+/// ── SHARED STATE ─────────────────────────────────────────
+
+/// Get the currently active player info (bridged to overlay window).
+#[tauri::command]
+pub fn get_active_player(
+    state: State<'_, AppState>,
+) -> Result<Option<PlayerInfo>, String> {
+    let result = state.active_player_info.lock()
+        .map_err(|e| e.to_string())
+        .map(|guard| guard.clone());
+    if let Err(ref e) = result {
+        hlog!("Command get_active_player FAILED: {}", e);
+    }
+    result
+}
+
+/// ── ERROR LOGGING ────────────────────────────────────────
+
+/// Log an error from the frontend to the app log file.
+/// Called by tauriInvoke wrapper on IPC failure.
+#[tauri::command]
+pub fn log_error(cmd: String, err: String) {
+    hlog!("FRONTEND IPC ERROR in '{}': {}", cmd, err);
+}
+
+/// ── META COMPS & AUGMENT TIER SCANNER (macOS OVERLAY) ────
+
+/// Sync MetaTFT comps_data (?queue=1100) + CommunityDragon VI/EN augment dictionary.
+#[tauri::command]
+pub async fn sync_meta_data(
+    state: State<'_, AppState>,
+) -> Result<crate::meta_data::SyncMetaResult, String> {
+    hlog!("Command: sync_meta_data");
+    Ok(crate::meta_data::sync_all_meta_data(&state.db).await)
+}
+
+/// Load cached MetaTFT comps from SQLite sorted by avg placement.
+#[tauri::command]
+pub fn get_meta_comps(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::meta_data::MetaComp>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::meta_data::load_meta_comps(&conn, limit.unwrap_or(20)).map_err(|e| e.to_string())
+}
+
+/// Load cached MetaTFT items tier list from SQLite sorted by avg placement.
+#[tauri::command]
+pub fn get_meta_items(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<crate::meta_data::MetaItem>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::meta_data::load_meta_items(&conn, limit.unwrap_or(150)).map_err(|e| e.to_string())
+}
+
+/// Load Set 19 augments joined with curated qualitative tiers (S/A/B/C/D).
+#[tauri::command]
+pub fn get_meta_augments(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::meta_data::MetaAugmentRow>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::meta_data::load_meta_augments(&conn).map_err(|e| e.to_string())
+}
+
+/// Trigger an immediate Vision OCR scan of the TFT augment selection screen (or a test image).
+#[tauri::command]
+pub async fn scan_augments_now(
+    app_handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+    image_path: Option<String>,
+    lang: Option<String>,
+) -> Result<crate::augment_scanner::AugmentScanPayload, String> {
+    hlog!("Command: scan_augments_now(image_path={:?}, lang={:?})", image_path, lang);
+    let payload = crate::augment_scanner::run_augment_scan(
+        &state.db,
+        image_path.as_deref(),
+        lang.as_deref(),
+    );
+    let matched_count = payload
+        .slots
+        .iter()
+        .filter(|s| s.matched_api_name.is_some())
+        .count();
+    if payload.ok && matched_count >= 1 {
+        crate::augment_scanner::mark_overlay_cards_shown(true);
+        let _ = app_handle.emit("augments-detected", &payload);
+    } else {
+        crate::augment_scanner::mark_overlay_cards_shown(false);
+        let _ = app_handle.emit("augments-cleared", ());
+    }
+    Ok(payload)
+}
+
+/// Check macOS Screen Recording permission & helper binary availability.
+#[tauri::command]
+pub fn check_macos_permissions() -> crate::augment_scanner::MacOsPermissionStatus {
+    crate::augment_scanner::check_macos_permissions()
+}
+
+/// Request macOS Screen Recording permission (opens macOS prompt / Settings).
+#[tauri::command]
+pub fn request_macos_screen_permission() -> bool {
+    crate::augment_scanner::request_macos_screen_permission()
+}
+
+/// Toggle background 1.5s auto-scanner for augment selection.
+#[tauri::command]
+pub fn set_auto_scan(enabled: bool) -> bool {
+    crate::augment_scanner::set_auto_scan_enabled(enabled);
+    crate::augment_scanner::is_auto_scan_enabled()
+}
+
+/// Adjust normalized vertical Y-offset (-0.15..0.15) for OCR crop boxes.
+#[tauri::command]
+pub fn set_scan_calibration(y_offset: f64) -> f64 {
+    crate::augment_scanner::set_scan_y_offset(y_offset);
+    crate::augment_scanner::get_scan_y_offset()
+}
+
+/// Import curated augment tier list (JSON array of AugmentTierEntry).
+#[tauri::command]
+pub fn import_augment_tiers(
+    state: State<'_, AppState>,
+    json_payload: String,
+) -> Result<usize, String> {
+    let entries: Vec<crate::meta_data::AugmentTierEntry> =
+        serde_json::from_str(&json_payload).map_err(|e| format!("Invalid tier JSON: {}", e))?;
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let saved = crate::meta_data::save_augment_tiers(&conn, &entries).map_err(|e| e.to_string())?;
+    crate::meta_data::invalidate_meta_cache();
+    Ok(saved)
+}
