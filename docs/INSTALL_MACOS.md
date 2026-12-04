@@ -43,7 +43,7 @@ brew upgrade --cask --no-quarantine hexforge-companion
    **`hungp1601/homebrew-tap`**
 2. Lấy mã SHA-256 của file `.dmg` bản release hiện tại:
    ```bash
-   curl -fsSL https://github.com/hungp1601/TFT-Companion/releases/download/v0.6.1/HexForge.Companion_0.6.1_aarch64.dmg | shasum -a 256
+   curl -fsSL https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_<version>_aarch64.dmg | shasum -a 256
    ```
 3. Tạo file `Casks/hexforge-companion.rb` trong repo `hungp1601/homebrew-tap` với nội dung sau (thay `<SHA256_CUA_FILE_DMG>` bằng mã vừa tính ở bước 2):
 
@@ -51,7 +51,7 @@ brew upgrade --cask --no-quarantine hexforge-companion
 cask "hexforge-companion" do
   arch arm: "aarch64"
 
-  version "0.6.1"
+  version "<version>"
   sha256 "<SHA256_CUA_FILE_DMG>"
 
   url "https://github.com/hungp1601/TFT-Companion/releases/download/v#{version}/HexForge.Companion_#{version}_#{arch}.dmg"
@@ -83,7 +83,7 @@ end
 
 ## Cách 3: Đã tải `.dmg` thủ công từ trình duyệt
 
-Nếu bạn đã tải `HexForge.Companion_0.6.1_aarch64.dmg` bằng Chrome/Safari và kéo vào `/Applications`, chỉ cần chạy 1 lệnh sau trong **Terminal** để gỡ cờ quarantine trước khi mở:
+Nếu bạn đã tải file `.dmg` từ [GitHub Releases (Latest)](https://github.com/hungp1601/TFT-Companion/releases/latest) bằng Chrome/Safari và kéo vào `/Applications`, chỉ cần chạy 1 lệnh sau trong **Terminal** để gỡ cờ quarantine trước khi mở:
 
 ```bash
 xattr -cr "/Applications/HexForge Companion.app"

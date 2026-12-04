@@ -2,7 +2,7 @@
 
 Native macOS companion and fullscreen overlay for Teamfight Tactics, built with Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`), and React 18.
 
-**English** | [Tiếng Việt](README.vi.md) · **[Download macOS v0.6.1 (.dmg, 10.2 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg)** · [All Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Quick Start](#quick-start-macos)
+**English** | [Tiếng Việt](README.vi.md) · **[Download Latest macOS (.dmg)](https://github.com/hungp1601/TFT-Companion/releases/latest)** · [All Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Quick Start](#quick-start-macos)
 
 ---
 
@@ -17,16 +17,17 @@ Most TFT overlays depend on Overwolf and do not run natively on macOS. HexForge 
 
 - **macOS Fullscreen Space overlay**: Converts the overlay `NSWindow` to a non-activating `NSPanel` (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) so it stays visible above native fullscreen TFT.
 - **Click-through with selective input**: Clicks outside active overlay panels pass through to the game. Opening a search field inside an overlay drawer temporarily enables keyboard focus and returns it to TFT when closed.
-- **On-device Augment & Item Armory OCR**: `AugmentScannerLib.swift` is statically linked via C FFI (no subprocess spawning). Uses `ScreenCaptureKit` and Apple `Vision` to detect Augment selections and Artifact/Radiant Armories in English and Vietnamese.
+- **On-device Augment & 5-Slot Item/Radiant Armory OCR**: `AugmentScannerLib.swift` is statically linked via C FFI (no subprocess spawning). Uses `ScreenCaptureKit` and Apple `Vision` to detect Augment selections and 4/5-slot Artifact, Radiant, and Craftable Item Armories in English and Vietnamese.
   - Polls every `1200 ms` during normal play with header-hash skipping (`skipped_unchanged`), tightening to `600 ms` while selection cards are open so rerolls update quickly.
   - Global shortcut `Option + A` (`⌥A`) triggers an immediate scan.
+- **Lightweight Auto Match Recorder (macOS)**: Automatically detects match start/end (`TFTClient-Mac-Shipping`, ignoring lobby) and records hardware-encoded H.264 MP4 replays to `~/Movies/HexForge Replays/` (`Lite 720p 10fps ~150 MB/30m` default, or Balanced/High in Settings).
 - **Local meta cache & icon cache**: Syncs MetaTFT comps/items/augment tiers and Riot Data Dragon (EN + VI) into SQLite (WAL mode) every 30 minutes, with an in-memory `RwLock` snapshot. Icons are cached on disk via a custom `hexasset://` URI scheme.
 - **Bilingual UI (VI / EN)**: Switches between Vietnamese and English and syncs across Dashboard and Overlay windows.
 - **Offline Mock mode & privacy**: Works without a Riot API key for testing. Sends no telemetry; includes one-click local data deletion (`request_account_deletion`).
 
 ---
 
-## Measured performance (v0.6.1, Apple Silicon)
+## Measured performance (Apple Silicon)
 
 Measured locally on macOS (`aarch64`). Detailed breakdown in [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -80,7 +81,7 @@ Localized names (EN/VI) and icons come from **Riot Data Dragon** (`ddragon.leagu
 
 | Platform | File | Size | Link |
 |----------|------|------|------|
-| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_0.6.1_aarch64.dmg` | `10.2 MB` | [Download `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
+| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_<version>_aarch64.dmg` | `~10 MB` | [Latest Release `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest) |
 
 ### Install
 
@@ -92,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/instal
 
 **Option 2 — Manual `.dmg` download:**
 
-1. Download `HexForge.Companion_0.6.1_aarch64.dmg` above, open the `.dmg`, and drag **HexForge Companion** to `/Applications`.
+1. Download the latest `HexForge.Companion_<version>_aarch64.dmg` from [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest), open the `.dmg`, and drag **HexForge Companion** to `/Applications`.
 2. Because this open-source build is ad-hoc signed (not Apple notarized), remove the browser quarantine flag once before opening:
    ```bash
    xattr -cr "/Applications/HexForge Companion.app"

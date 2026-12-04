@@ -1,8 +1,8 @@
-# HexForge Companion v0.6.1 — Release Checklist (macOS)
+# HexForge Companion — Release Checklist (macOS)
 
 ## 1. Preflight
 
-- [ ] **Version sync**: `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` all set to `0.6.1`
+- [ ] **Version sync**: `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` all match target `<version>`
 - [ ] **Frontend typecheck & build**: `npm run build` (`tsc && vite build`) exits `0`
 - [ ] **Rust check**: `cd src-tauri && cargo check` exits `0`
 - [ ] **Updater signing key** *(for public GitHub Release)*: `TAURI_SIGNING_PRIVATE_KEY` configured and matches `tauri.conf.json` `plugins.updater.pubkey`
@@ -12,9 +12,9 @@
 - [ ] Run `npm run tauri build`
 - [ ] Verify artifacts exist:
   - `src-tauri/target/release/bundle/macos/HexForge Companion.app`
-  - `src-tauri/target/release/bundle/dmg/HexForge-Companion_0.6.1_aarch64.dmg`
+  - `src-tauri/target/release/bundle/dmg/HexForge-Companion_<version>_aarch64.dmg`
   - `src-tauri/target/release/bundle/macos/HexForge Companion.app.tar.gz`
-- [ ] Update SHA-256 checksum in `docs/RELEASE.md` (`shasum -a 256 src-tauri/target/release/bundle/dmg/HexForge-Companion_0.6.1_aarch64.dmg`)
+- [ ] Update SHA-256 checksum in `docs/RELEASE.md` (`shasum -a 256 src-tauri/target/release/bundle/dmg/HexForge-Companion_<version>_aarch64.dmg`)
 
 ## 3. Manual Verification (macOS)
 
@@ -29,6 +29,6 @@
 
 ## 4. Publish
 
-- [ ] Tag release: `git tag v0.6.1 && git push origin v0.6.1`
-- [ ] Upload `HexForge-Companion_0.6.1_aarch64.dmg` (and updater artifacts if signed) to GitHub Releases
+- [ ] Tag release: `git tag v<version> && git push origin v<version>`
+- [ ] Upload `HexForge-Companion_<version>_aarch64.dmg` (and updater artifacts if signed) to GitHub Releases
 - [ ] Copy release notes & SHA-256 from `docs/RELEASE.md`

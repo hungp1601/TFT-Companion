@@ -1,16 +1,24 @@
-# Release Notes & Distribution — v0.6.1 (macOS)
+# Release Notes & Distribution (macOS)
 
 ## Download & Checksum
 
-| File | Architecture | Size | SHA-256 |
-|------|--------------|------|---------|
-| [`HexForge.Companion_0.6.1_aarch64.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) | Apple Silicon (`aarch64`) | `10.2 MB` | See GitHub Release |
+| File | Architecture | Link |
+|------|--------------|------|
+| `HexForge.Companion_<version>_aarch64.dmg` | Apple Silicon (`aarch64`) | [Latest GitHub Release](https://github.com/hungp1601/TFT-Companion/releases/latest) |
 
 Verify locally:
 
 ```bash
-shasum -a 256 HexForge.Companion_0.6.1_aarch64.dmg
+shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 ```
+
+---
+
+## What's New in v0.6.2 (Latest)
+
+- **Lightweight Auto Match Recorder (`match_recorder.rs` + `AugmentScannerLib.swift`)**: Automatically detects match start/end (`TFTClient-Mac-Shipping`, excluding lobby) and records H.264 MP4 replays to `~/Movies/HexForge Replays/`. Includes quality presets (**Lite 720p 10fps ~150 MB/30m** default, Balanced, High) and Watch/Delete controls in Settings.
+- **Compact 3-icon Overlay & Full-Team Comps Drawer**: Slimmed the floating overlay bar to 3 icon buttons (Comps, Items, Dashboard) and widened the Comps drawer (`760px`) with wrapping champion rows so full 8–10+ unit boards are visible without horizontal scrolling.
+- **5-Slot Item & Radiant Armory OCR**: Expanded bottom Armory header/band detection (`x: 0.15..0.85`, `.accurate` header OCR, 2× crop upscale) to detect all 5 Craftable/Radiant/Artifact items cleanly.
 
 ---
 
@@ -47,7 +55,7 @@ npm run tauri build
 
 # Output artifacts:
 #   src-tauri/target/release/bundle/macos/HexForge Companion.app
-#   src-tauri/target/release/bundle/dmg/HexForge Companion_0.6.1_aarch64.dmg
+#   src-tauri/target/release/bundle/dmg/HexForge Companion_<version>_aarch64.dmg
 #   src-tauri/target/release/bundle/macos/HexForge Companion.app.tar.gz
 ```
 
