@@ -2,7 +2,7 @@
 
 Ứng dụng đồng hành và overlay toàn màn hình native cho Đấu Trường Chân Lý (TFT) trên macOS, viết bằng Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`) và React 18.
 
-[English](README.md) | **Tiếng Việt** · **[Tải macOS v0.6.1 (.dmg, 10.2 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg)** · [Tất cả bản phát hành](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Hướng dẫn cài đặt](#cài-đặt-macos)
+[English](README.md) | **Tiếng Việt** · **[Tải bản macOS mới nhất (.dmg)](https://github.com/hungp1601/TFT-Companion/releases/latest)** · [Tất cả bản phát hành](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Hướng dẫn cài đặt](#cài-đặt-macos)
 
 ---
 
@@ -17,16 +17,17 @@ Phần lớn công cụ hỗ trợ TFT phụ thuộc vào Overwolf và không ch
 
 - **Overlay nổi trên macOS Fullscreen Space**: Chuyển `NSWindow` của overlay thành `NSPanel` không kích hoạt (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) để hiển thị ổn định trên màn hình game toàn màn hình.
 - **Xuyên chuột có chọn lọc**: Click ngoài khu vực panel đi thẳng xuống game. Khi mở ô tìm kiếm trong drawer overlay, app tạm bật nhập liệu bàn phím rồi trả focus về TFT ngay khi đóng.
-- **Quét Lõi nâng cấp & Lò rèn Trang bị bằng Apple Vision OCR**: `AugmentScannerLib.swift` được link tĩnh qua C FFI (không tạo tiến trình con). Dùng `ScreenCaptureKit` và Apple `Vision` để nhận diện màn hình chọn Lõi và Lò rèn Tạo Tác / Ánh Sáng bằng cả Tiếng Việt và Tiếng Anh.
+- **Quét Lõi nâng cấp & Lò rèn Trang bị 5 ô bằng Apple Vision OCR**: `AugmentScannerLib.swift` được link tĩnh qua C FFI (không tạo tiến trình con). Dùng `ScreenCaptureKit` và Apple `Vision` để nhận diện màn hình chọn Lõi và Lò rèn Trang bị thường / Tạo Tác / Ánh Sáng (4–5 ô) bằng cả Tiếng Việt và Tiếng Anh.
   - Chu kỳ quét `1200 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `600 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
   - Phím tắt toàn cục `Option + A` (`⌥A`) để quét ngay lập tức.
+- **Tự động ghi hình trận đấu gọn nhẹ (macOS)**: Tự nhận biết đầu/hết trận (`TFTClient-Mac-Shipping`, bỏ qua sảnh chờ) và ghi MP4 H.264 phần cứng vào `~/Movies/HexForge Replays/` (mặc định **Siêu nhẹ 720p 10fps ~150 MB / 30 phút**, tuỳ chỉnh trong Cài đặt).
 - **Cache dữ liệu meta & icon cục bộ**: Tự động đồng bộ MetaTFT (Comps, Items, Augment Tiers) và Data Dragon (EN + VI) vào SQLite (WAL mode) mỗi 30 phút, kết hợp snapshot `RwLock` trên RAM. Icon được lưu cục bộ qua giao thức `hexasset://`.
 - **Song ngữ (VI / EN)**: Chuyển nhanh Tiếng Việt / Tiếng Anh, tự đồng bộ giữa Dashboard và Overlay.
 - **Mock mode & quyền riêng tư**: Dùng thử được ngay không cần Riot API key. Không gửi telemetry; hỗ trợ xoá toàn bộ dữ liệu cục bộ bằng 1 click (`request_account_deletion`).
 
 ---
 
-## Hiệu năng đo thực tế (v0.6.1, Apple Silicon)
+## Hiệu năng đo thực tế (Apple Silicon)
 
 Đo trực tiếp trên macOS (`aarch64`). Xem chi tiết tại [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -80,7 +81,7 @@ Tên tiếng Việt/Anh và icon tướng/trang bị/lõi lấy từ **Riot Data
 
 | Nền tảng | File | Dung lượng | Liên kết |
 |----------|------|------------|----------|
-| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_0.6.1_aarch64.dmg` | `10.2 MB` | [Tải `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
+| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_<version>_aarch64.dmg` | `~10 MB` | [Tải bản mới nhất](https://github.com/hungp1601/TFT-Companion/releases/latest) |
 
 ### Cài từ bản phát hành
 
@@ -92,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/instal
 
 **Cách 2 — Tải `.dmg` thủ công từ trình duyệt:**
 
-1. Tải file `HexForge.Companion_0.6.1_aarch64.dmg` ở trên, mở `.dmg` và kéo **HexForge Companion** vào `/Applications`.
+1. Tải file `HexForge.Companion_<version>_aarch64.dmg` mới nhất tại [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest), mở `.dmg` và kéo **HexForge Companion** vào `/Applications`.
 2. Do bản mã nguồn mở chưa Notarize với Apple, chạy lệnh sau 1 lần để gỡ cờ quarantine của trình duyệt trước khi mở:
    ```bash
    xattr -cr "/Applications/HexForge Companion.app"

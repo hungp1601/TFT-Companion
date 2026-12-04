@@ -1,4 +1,4 @@
-# HexForge Companion — API & IPC Reference (v0.6.1)
+# HexForge Companion — API & IPC Reference
 
 ## 1. Environment Configuration (`.env`)
 

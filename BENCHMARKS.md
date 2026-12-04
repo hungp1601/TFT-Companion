@@ -1,4 +1,4 @@
-# HexForge Companion v0.6.1 — Benchmarks (macOS)
+# HexForge Companion — Benchmarks (macOS)
 
 Measured on **macOS Apple Silicon (`aarch64`)** using release artifacts and the running `.app` bundle.
 

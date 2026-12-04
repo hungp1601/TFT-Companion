@@ -1,4 +1,4 @@
-# HexForge Companion — Architecture (v0.6.1)
+# HexForge Companion — Architecture
 
 ## Overview
 
