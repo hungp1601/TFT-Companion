@@ -1,69 +1,34 @@
-# HexForge Companion v0.6.0 — Release Checklist
+# HexForge Companion v0.6.1 — Release Checklist (macOS)
 
-## Preflight
+## 1. Preflight
 
-- [ ] **Version check**: package.json, Cargo.toml, tauri.conf.json all show `0.6.0`
-- [ ] **Signing keys**: `~/.tauri/hexforge.key` exists with password
-- [ ] **Signing keys**: `tauri.conf.json` plugins.updater.pubkey matches key.pub
-- [ ] **Git status**: Working tree clean, all changes committed
-- [ ] **Frontend**: `npm run build` exits 0
+- [ ] **Version sync**: `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` all set to `0.6.1`
+- [ ] **Frontend typecheck & build**: `npm run build` (`tsc && vite build`) exits `0`
+- [ ] **Rust check**: `cd src-tauri && cargo check` exits `0`
+- [ ] **Updater signing key** *(for public GitHub Release)*: `TAURI_SIGNING_PRIVATE_KEY` configured and matches `tauri.conf.json` `plugins.updater.pubkey`
 
-## Build
+## 2. Build (macOS)
 
-- [ ] **Rust check**: `cargo check` exits 0 with no warnings
-  ```bash
-  cd src-tauri && cargo check 2>&1
-  ```
-- [ ] **Release build**: `cargo build --release` exits 0
-  ```bash
-  cd src-tauri && cargo build --release
-  ```
-- [ ] **Binary size**: `ls -lh target/release/hexforge-companion` — target <15MB
-- [ ] **Windows cross-compile**:
-  ```bash
-  cd src-tauri && cargo build --target x86_64-pc-windows-gnu --release
-  ```
-- [ ] **NSIS installer**:
-  ```bash
-  cd src-tauri && cargo tauri build --bundles nsis --target x86_64-pc-windows-gnu
-  ```
-- [ ] **GitHub Actions (CI)**: Push tag v0.6.0 triggers release.yml
+- [ ] Run `npm run tauri build`
+- [ ] Verify artifacts exist:
+  - `src-tauri/target/release/bundle/macos/HexForge Companion.app`
+  - `src-tauri/target/release/bundle/dmg/HexForge-Companion_0.6.1_aarch64.dmg`
+  - `src-tauri/target/release/bundle/macos/HexForge Companion.app.tar.gz`
+- [ ] Update SHA-256 checksum in `docs/RELEASE.md` (`shasum -a 256 src-tauri/target/release/bundle/dmg/HexForge-Companion_0.6.1_aarch64.dmg`)
 
-## Test
+## 3. Manual Verification (macOS)
 
-- [ ] **Dual-window**: Dashboard opens with title bar; overlay hidden
-- [ ] **TFT attach**: Overlay appears, dashboard hides, window snaps to game
-- [ ] **TFT detach**: Dashboard reappears, overlay hides
-- [ ] **Tray icon**: Show/hide/quit works
-- [ ] **Hotkey**: Ctrl+Shift+H toggles overlay
-- [ ] **Mock mode**: Search any name — data appears
-- [ ] **Direct mode**: RGAPI_KEY in .env — real API data works
-- [ ] **Pinned widget**: Pin/unpin + 30s auto-poll
-- [ ] **Refresh**: Refresh button works
-- [ ] **Leaderboard**: Challenger/GM/Master displays
-- [ ] **Platform status**: Server health indicators
-- [ ] **GDPR wipe**: request_account_deletion works
-- [ ] **Update check**: Checks on startup (no crash if no update)
+- [ ] **Dashboard**: Opens cleanly (`1200x800`), Meta Comps / Items / Augments auto-sync from MetaTFT
+- [ ] **Language toggle**: `VI / EN` switches cleanly and syncs to Overlay
+- [ ] **Overlay launch**: Clicking **Launch Overlay** hides Dashboard, switches to `Accessory`, floats `NSPanel` above desktop and native macOS Fullscreen TFT
+- [ ] **Overlay search**: Typing in Comps / Items / Augments search `<input>` works without leaving Fullscreen Space; `Escape` closes drawer and returns focus to TFT
+- [ ] **Click-through**: Clicks outside the floating pill/drawer pass through to TFT
+- [ ] **Vision OCR**: `Option + A` (`⌥A`) and auto-scan detect Augment / Item Armory cards when Screen Recording is granted
+- [ ] **Menu Bar tray**: Show Overlay / Show Dashboard / Quit all work
+- [ ] **GDPR wipe**: `request_account_deletion` clears local player/match cache
 
-## Compliance
+## 4. Publish
 
-- [ ] No augment/legend win rates displayed
-- [ ] No live scouting (spectator endpoint not called)
-- [ ] No direct decision dictation
-- [ ] Legal boilerplate on every dashboard
-- [ ] GDPR one-click wipe
-- [ ] Read-only process detection (CreateToolhelp32Snapshot only)
-
-## Deploy
-
-- [ ] **Tag release**: `git tag v0.6.0 && git push origin v0.6.0`
-- [ ] **CI run**: Verify release.yml completes on GitHub Actions
-- [ ] **Download**: verify .exe available at /download/ on proxy
-- [ ] **Landing page**: http://raspberrypi.local:1421/ looks correct
-- [ ] **Release notes**: Update GitHub Release with changelog
-
-## Post-Release
-
-- [ ] Refresh Riot API dev key (expires 24h)
-- [ ] Submit for Production API key via Riot review portal
-- [ ] Announce in relevant communities
+- [ ] Tag release: `git tag v0.6.1 && git push origin v0.6.1`
+- [ ] Upload `HexForge-Companion_0.6.1_aarch64.dmg` (and updater artifacts if signed) to GitHub Releases
+- [ ] Copy release notes & SHA-256 from `docs/RELEASE.md`

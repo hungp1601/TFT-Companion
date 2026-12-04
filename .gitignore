@@ -27,3 +27,7 @@ Thumbs.db
 __pycache__/
 .serena/
 .unslop-anything/
+
+# Release binaries (upload to GitHub Releases instead)
+landing/downloads/*.dmg
+landing/downloads/*.exe

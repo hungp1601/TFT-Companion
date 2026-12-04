@@ -429,7 +429,7 @@ class MockAPIHandler(http.server.BaseHTTPRequestHandler):
       </ol>
       <p style="font-size:10px;color:#888;">No API key? Mock mode uses pre-built mock data for all features.</p>
     </div>
-    <p style="font-size:10px;color:#555;">Built from <a href="https://github.com/fyosua/HexForge-Companion" style="color:#5dade2;">github.com/fyosua/HexForge-Companion</a></p>
+    <p style="font-size:10px;color:#555;">Built from <a href="https://github.com/hungp1601/TFT-Companion" style="color:#5dade2;">github.com/hungp1601/TFT-Companion</a></p>
   </div>
   <div class="footer">HexForge Companion isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.</div>
 </body></html>"""
