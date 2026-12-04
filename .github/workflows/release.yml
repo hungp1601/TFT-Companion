@@ -49,9 +49,15 @@ jobs:
             - **macOS (Apple Silicon `aarch64`)**: `HexForge.Companion___VERSION___aarch64.dmg`
 
             ### Quick Start
+            **Recommended (1-line Terminal install, avoids macOS Gatekeeper warning):**
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/install-macos.sh | bash
+            ```
+            **Manual `.dmg` install:**
             1. Open the `.dmg` and drag **HexForge Companion** to `/Applications`.
-            2. Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording** for on-device Augment/Armory OCR.
-            3. See [docs/RELEASE.md](https://github.com/hungp1601/TFT-Companion/blob/main/docs/RELEASE.md) for full release notes and SHA-256 checksums.
+            2. Run `xattr -cr "/Applications/HexForge Companion.app"` in Terminal before first launch.
+            3. Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording** for on-device Augment/Armory OCR.
+            4. See [docs/INSTALL_MACOS.md](https://github.com/hungp1601/TFT-Companion/blob/main/docs/INSTALL_MACOS.md) for Homebrew Cask and full instructions.
           releaseDraft: false
           prerelease: false
           args: '--bundles dmg --target aarch64-apple-darwin --config ''{"bundle":{"createUpdaterArtifacts":false}}'''

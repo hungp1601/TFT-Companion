@@ -84,9 +84,22 @@ Localized names (EN/VI) and icons come from **Riot Data Dragon** (`ddragon.leagu
 
 ### Install
 
+**Option 1 — One-line Terminal install (recommended, no Gatekeeper warning):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/install-macos.sh | bash
+```
+
+**Option 2 — Manual `.dmg` download:**
+
 1. Download `HexForge.Companion_0.6.1_aarch64.dmg` above, open the `.dmg`, and drag **HexForge Companion** to `/Applications`.
-2. Open the app. Meta comps, items, and augments sync automatically; player lookup defaults to Mock mode.
-3. For Augment/Armory OCR, grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen Recording** when prompted on first launch.
+2. Because this open-source build is ad-hoc signed (not Apple notarized), remove the browser quarantine flag once before opening:
+   ```bash
+   xattr -cr "/Applications/HexForge Companion.app"
+   ```
+3. Open the app and grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen Recording** for on-device Augment/Armory OCR.
+
+See [docs/INSTALL_MACOS.md](docs/INSTALL_MACOS.md) for Homebrew Cask setup and troubleshooting.
 
 ### Live Riot API (optional)
 
