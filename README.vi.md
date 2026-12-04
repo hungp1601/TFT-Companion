@@ -84,9 +84,22 @@ Tên tiếng Việt/Anh và icon tướng/trang bị/lõi lấy từ **Riot Data
 
 ### Cài từ bản phát hành
 
+**Cách 1 — Cài nhanh 1 dòng qua Terminal (khuyên dùng, không bị chặn Gatekeeper):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/install-macos.sh | bash
+```
+
+**Cách 2 — Tải `.dmg` thủ công từ trình duyệt:**
+
 1. Tải file `HexForge.Companion_0.6.1_aarch64.dmg` ở trên, mở `.dmg` và kéo **HexForge Companion** vào `/Applications`.
-2. Mở app. Dữ liệu Meta Comps, Trang bị, Lõi nâng cấp tự động đồng bộ; phần tra cứu người chơi chạy mặc định ở Mock mode.
-3. Để dùng OCR quét Lõi / Lò rèn, cấp quyền **Screen Recording** trong **System Settings → Privacy & Security → Screen Recording** ở lần mở đầu tiên.
+2. Do bản mã nguồn mở chưa Notarize với Apple, chạy lệnh sau 1 lần để gỡ cờ quarantine của trình duyệt trước khi mở:
+   ```bash
+   xattr -cr "/Applications/HexForge Companion.app"
+   ```
+3. Mở app và cấp quyền **Screen Recording** trong **System Settings → Privacy & Security → Screen Recording** cho tính năng Quét Lõi / Lò rèn OCR.
+
+Xem thêm hướng dẫn cài qua **Homebrew Cask** tại [docs/INSTALL_MACOS.md](docs/INSTALL_MACOS.md).
 
 ### Dùng Riot API trực tiếp (tuỳ chọn)
 
