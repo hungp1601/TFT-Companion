@@ -8,6 +8,7 @@ mod augment_scanner;
 mod commands;
 mod db;
 mod logger;
+mod match_recorder;
 mod meta_data;
 mod overlay;
 mod process_watcher;
@@ -321,7 +322,10 @@ pub fn run() {
             eprintln!("[HexForge] Process watcher started (polling every 2s)");
 
             // Start optional background augment auto-scanner
-            augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag);
+            augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag.clone());
+
+            // Start lightweight automatic match screen recorder
+            match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag);
 
             // On macOS, prompt for Screen Recording permission at most once on first launch
             // if not already granted (never nags on subsequent launches).
@@ -452,9 +456,20 @@ pub fn run() {
             commands::set_auto_scan,
             commands::set_scan_calibration,
             commands::import_augment_tiers,
+            commands::get_recording_status,
+            commands::set_auto_record,
+            commands::set_record_quality,
+            commands::list_replays,
+            commands::delete_replay,
+            commands::open_replay,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running HexForge Companion");
+        .build(tauri::generate_context!())
+        .expect("error while building HexForge Companion")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                match_recorder::stop_recording_on_exit();
+            }
+        });
 }
 
 fn dirs_data_local() -> Option<std::path::PathBuf> {

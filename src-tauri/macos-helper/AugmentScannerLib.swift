@@ -2,6 +2,9 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import Vision
+import AVFoundation
+import CoreMedia
+import CoreVideo
 @preconcurrency import ScreenCaptureKit
 
 private struct SlotResult: Codable {
@@ -137,7 +140,30 @@ private func recognizeCardSlotsSinglePass(
     request.usesLanguageCorrection = true
     request.recognitionLanguages = languages
 
-    let handler = VNImageRequestHandler(cgImage: bandImg, options: [:])
+    let ocrInputImg: CGImage
+    if bandImg.width < 1200 {
+        let upW = bandImg.width * 2
+        let upH = bandImg.height * 2
+        if let ctx = CGContext(
+            data: nil,
+            width: upW,
+            height: upH,
+            bitsPerComponent: 8,
+            bytesPerRow: upW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) {
+            ctx.interpolationQuality = .high
+            ctx.draw(bandImg, in: CGRect(x: 0, y: 0, width: upW, height: upH))
+            ocrInputImg = ctx.makeImage() ?? bandImg
+        } else {
+            ocrInputImg = bandImg
+        }
+    } else {
+        ocrInputImg = bandImg
+    }
+
+    let handler = VNImageRequestHandler(cgImage: ocrInputImg, options: [:])
     try? handler.perform([request])
 
     if allObs.isEmpty {
@@ -145,7 +171,7 @@ private func recognizeCardSlotsSinglePass(
     }
 
     // Cluster observations left-to-right by horizontal center gap
-    let gapThreshold = isBottomArmory ? 0.12 : 0.14
+    let gapThreshold = isBottomArmory ? 0.08 : 0.14
     let sortedByX = allObs.sorted { $0.midX < $1.midX }
     var clusters: [[ObsItem]] = []
     for item in sortedByX {
@@ -228,7 +254,7 @@ private func computeRegionFingerprint(_ image: CGImage) -> UInt64 {
 
 private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.30, y: max(0.04, 0.08 + yOffset), w: 0.40, h: 0.20)
-    let armoryHeaderBox = CropBox(x: 0.38, y: 0.755, w: 0.24, h: 0.065)
+    let armoryHeaderBox = CropBox(x: 0.36, y: 0.695, w: 0.28, h: 0.125)
 
     let topHeaderImg = cropUiCentered(image, box: topHeaderBox)
     let armoryHeaderImg = cropUiCentered(image, box: armoryHeaderBox)
@@ -261,9 +287,9 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         }
     }
 
-    // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.787)
+    // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.79)
     if !headerMatched, let aImg = armoryHeaderImg {
-        let (txt, _, _) = recognizeTextWithMidY(in: aImg, languages: languages, fast: true)
+        let (txt, _, _) = recognizeTextWithMidY(in: aImg, languages: languages, fast: false)
         if looksLikeAugmentHeader(txt) {
             headerText = txt
             headerMatched = true
@@ -277,7 +303,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     }
 
     let bandBox = isBottomArmory
-        ? CropBox(x: 0.24, y: 0.885, w: 0.52, h: 0.072)
+        ? CropBox(x: 0.15, y: 0.835, w: 0.70, h: 0.125)
         : CropBox(x: 0.18, y: max(0.10, 0.476 + effectiveYOffset), w: 0.64, h: 0.075)
 
     let slots: [SlotResult]
@@ -428,4 +454,271 @@ public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
     if let p = ptr {
         free(p)
     }
+}
+
+// ── Lightweight Match Recorder (ScreenCaptureKit + AVAssetWriter H.264) ──────
+
+private struct RecorderResult: Codable {
+    let ok: Bool
+    let error: String?
+}
+
+private func encodeRecorderResult(_ ok: Bool, _ error: String? = nil) -> UnsafeMutablePointer<CChar>? {
+    let res = RecorderResult(ok: ok, error: error)
+    guard let data = try? JSONEncoder().encode(res),
+          let str = String(data: data, encoding: .utf8) else {
+        return nil
+    }
+    return strdup(str)
+}
+
+@available(macOS 14.0, *)
+private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.hexforge.recorder")
+    private var stream: SCStream?
+    private var writer: AVAssetWriter?
+    private var videoInput: AVAssetWriterInput?
+    private var sessionStarted = false
+    private var stopped = false
+
+    func start(outputPath: String, windowID: UInt32, maxWidth: Int, fps: Int, bitrate: Int) async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let filter: SCContentFilter
+        let rawW: Int
+        let rawH: Int
+
+        if windowID > 0, let targetWin = content.windows.first(where: { $0.windowID == windowID }) {
+            filter = SCContentFilter(desktopIndependentWindow: targetWin)
+            rawW = max(2, Int(targetWin.frame.width))
+            rawH = max(2, Int(targetWin.frame.height))
+        } else if let tftWin = content.windows.first(where: {
+            let owner = $0.owningApplication?.applicationName ?? ""
+            let bundle = $0.owningApplication?.bundleIdentifier ?? ""
+            let title = $0.title ?? ""
+            return (owner.localizedCaseInsensitiveContains("League")
+                || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
+                || owner.localizedCaseInsensitiveContains("TFTClient")
+                || bundle.localizedCaseInsensitiveContains("teamfighttactics")
+                || title.localizedCaseInsensitiveContains("League of Legends")
+                || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
+                && $0.frame.width >= 400 && $0.frame.height >= 300
+        }) {
+            filter = SCContentFilter(desktopIndependentWindow: tftWin)
+            rawW = max(2, Int(tftWin.frame.width))
+            rawH = max(2, Int(tftWin.frame.height))
+        } else {
+            throw NSError(domain: "MatchRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "TFT game window not found"])
+        }
+
+        let safeMaxW = max(640, maxWidth)
+        let safeFps = max(5, min(60, fps))
+        let safeBitrate = max(300_000, bitrate)
+
+        // Even-aligned dimensions for H.264
+        let scale = min(1.0, Double(safeMaxW) / Double(max(1, rawW)))
+        let encW = max(2, (Int(Double(rawW) * scale) / 2) * 2)
+        let encH = max(2, (Int(Double(rawH) * scale) / 2) * 2)
+
+        let url = URL(fileURLWithPath: outputPath)
+        try? FileManager.default.removeItem(at: url)
+
+        let assetWriter = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: encW,
+            AVVideoHeightKey: encH,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: safeBitrate,
+                AVVideoExpectedSourceFrameRateKey: safeFps,
+                AVVideoMaxKeyFrameIntervalKey: safeFps * 2,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel,
+            ],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        input.expectsMediaDataInRealTime = true
+        guard assetWriter.canAdd(input) else {
+            throw NSError(domain: "MatchRecorder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Cannot add AVAssetWriterInput"])
+        }
+        assetWriter.add(input)
+
+        let config = SCStreamConfiguration()
+        config.width = encW
+        config.height = encH
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(safeFps))
+        config.queueDepth = 4
+        config.showsCursor = true
+        config.capturesAudio = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+
+        let scStream = SCStream(filter: filter, configuration: config, delegate: self)
+        try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+
+        self.writer = assetWriter
+        self.videoInput = input
+        self.stream = scStream
+
+        try await scStream.startCapture()
+    }
+
+    func stop() async {
+        let scStream: SCStream? = queue.sync {
+            if self.stopped { return nil }
+            self.stopped = true
+            return self.stream
+        }
+        if let s = scStream {
+            try? await s.stopCapture()
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            queue.async {
+                guard let writer = self.writer, let input = self.videoInput else {
+                    cont.resume()
+                    return
+                }
+                if self.sessionStarted && writer.status == .writing {
+                    input.markAsFinished()
+                    writer.finishWriting {
+                        self.stream = nil
+                        self.writer = nil
+                        self.videoInput = nil
+                        cont.resume()
+                    }
+                } else {
+                    writer.cancelWriting()
+                    self.stream = nil
+                    self.writer = nil
+                    self.videoInput = nil
+                    cont.resume()
+                }
+            }
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, !stopped, sampleBuffer.isValid else { return }
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let statusRaw = attachments.first?[.status] as? Int,
+              let status = SCFrameStatus(rawValue: statusRaw),
+              status == .complete else {
+            return
+        }
+        guard let writer = self.writer, let input = self.videoInput else { return }
+
+        if !sessionStarted {
+            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            if writer.startWriting() {
+                writer.startSession(atSourceTime: pts)
+                sessionStarted = true
+            } else {
+                return
+            }
+        }
+        if writer.status == .writing && input.isReadyForMoreMediaData {
+            input.append(sampleBuffer)
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        queue.async {
+            self.stopped = true
+        }
+    }
+}
+
+private final class RecorderHolder: @unchecked Sendable {
+    static let shared = RecorderHolder()
+    let lock = NSLock()
+    var sessionObj: AnyObject?
+
+    func clearIfSame(_ session: AnyObject) {
+        lock.lock()
+        if sessionObj === session {
+            sessionObj = nil
+        }
+        lock.unlock()
+    }
+}
+
+@_cdecl("hexforge_start_recording")
+public func hexforge_start_recording(
+    _ outputPathC: UnsafePointer<CChar>?,
+    _ windowId: UInt32,
+    _ maxWidth: Int32,
+    _ fps: Int32,
+    _ bitrate: Int32
+) -> UnsafeMutablePointer<CChar>? {
+    guard #available(macOS 14.0, *) else {
+        return encodeRecorderResult(false, "Screen recording requires macOS 14.0+")
+    }
+    guard let pathC = outputPathC else {
+        return encodeRecorderResult(false, "Missing output path")
+    }
+    let outputPath = String(cString: pathC)
+
+    RecorderHolder.shared.lock.lock()
+    if RecorderHolder.shared.sessionObj != nil {
+        RecorderHolder.shared.lock.unlock()
+        return encodeRecorderResult(false, "Recording already in progress")
+    }
+    let session = MatchRecorderSession()
+    RecorderHolder.shared.sessionObj = session
+    RecorderHolder.shared.lock.unlock()
+
+    let sem = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable {
+        var errorMsg: String?
+    }
+    let box = Box()
+    Task.detached(priority: .utility) {
+        do {
+            try await session.start(
+                outputPath: outputPath,
+                windowID: windowId,
+                maxWidth: Int(maxWidth),
+                fps: Int(fps),
+                bitrate: Int(bitrate)
+            )
+        } catch {
+            box.errorMsg = error.localizedDescription
+            RecorderHolder.shared.clearIfSame(session)
+        }
+        sem.signal()
+    }
+    sem.wait()
+
+    if let err = box.errorMsg {
+        return encodeRecorderResult(false, err)
+    }
+    return encodeRecorderResult(true, nil)
+}
+
+@_cdecl("hexforge_stop_recording")
+public func hexforge_stop_recording() -> UnsafeMutablePointer<CChar>? {
+    guard #available(macOS 14.0, *) else {
+        return encodeRecorderResult(false, "Screen recording requires macOS 14.0+")
+    }
+    RecorderHolder.shared.lock.lock()
+    let session = RecorderHolder.shared.sessionObj as? MatchRecorderSession
+    RecorderHolder.shared.sessionObj = nil
+    RecorderHolder.shared.lock.unlock()
+
+    guard let s = session else {
+        return encodeRecorderResult(false, "No active recording")
+    }
+
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached(priority: .utility) {
+        await s.stop()
+        sem.signal()
+    }
+    sem.wait()
+    return encodeRecorderResult(true, nil)
+}
+
+@_cdecl("hexforge_is_recording")
+public func hexforge_is_recording() -> Bool {
+    RecorderHolder.shared.lock.lock()
+    let active = RecorderHolder.shared.sessionObj != nil
+    RecorderHolder.shared.lock.unlock()
+    return active
 }

@@ -9,6 +9,27 @@ interface MacOsPermissionStatus {
   helper_path: string;
 }
 
+interface RecordingStatus {
+  supported: boolean;
+  enabled: boolean;
+  quality: "lite" | "balanced" | "high" | string;
+  is_recording: boolean;
+  current_file: string | null;
+  replays_dir: string;
+}
+
+interface ReplayFile {
+  name: string;
+  path: string;
+  size_bytes: number;
+  created_at: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
@@ -24,6 +45,8 @@ export function MacOsSetupCard() {
   const [tierJson, setTierJson] = useState("");
   const [tierStatus, setTierStatus] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const [recStatus, setRecStatus] = useState<RecordingStatus | null>(null);
+  const [replays, setReplays] = useState<ReplayFile[]>([]);
 
   const refreshPerm = async () => {
     try {
@@ -34,8 +57,39 @@ export function MacOsSetupCard() {
     }
   };
 
+  const refreshReplays = async () => {
+    try {
+      const [status, list] = await Promise.all([
+        invokeCmd<RecordingStatus>("get_recording_status"),
+        invokeCmd<ReplayFile[]>("list_replays"),
+      ]);
+      setRecStatus(status);
+      setReplays(list);
+    } catch {
+      // Not in Tauri
+    }
+  };
+
   useEffect(() => {
     refreshPerm();
+    refreshReplays();
+
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<RecordingStatus>("match-recording-changed", (ev) => {
+          setRecStatus(ev.payload);
+          refreshReplays();
+        })
+      )
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, []);
 
   if (!perm || !perm.is_macos) {
@@ -51,6 +105,30 @@ export function MacOsSetupCard() {
     const next = !autoScan;
     const applied = await invokeCmd<boolean>("set_auto_scan", { enabled: next }).catch(() => next);
     setAutoScan(applied);
+  };
+
+  const handleToggleAutoRecord = async () => {
+    const next = !(recStatus?.enabled ?? true);
+    const updated = await invokeCmd<RecordingStatus>("set_auto_record", { enabled: next }).catch(
+      () => null
+    );
+    if (updated) setRecStatus(updated);
+  };
+
+  const handleQualityChange = async (quality: string) => {
+    const updated = await invokeCmd<RecordingStatus>("set_record_quality", { quality }).catch(
+      () => null
+    );
+    if (updated) setRecStatus(updated);
+  };
+
+  const handleOpenReplay = async (path?: string) => {
+    await invokeCmd<void>("open_replay", { path: path ?? null }).catch(() => {});
+  };
+
+  const handleDeleteReplay = async (path: string) => {
+    await invokeCmd<void>("delete_replay", { path }).catch(() => {});
+    refreshReplays();
   };
 
   const handleScanNow = async () => {
@@ -118,6 +196,74 @@ export function MacOsSetupCard() {
         </label>
         <span className="hex-hotkey-pill">{t("settings.hotkeyLabel")}</span>
       </div>
+
+      {recStatus?.supported && (
+        <div className="hex-replay-section">
+          <div className="hex-macos-controls">
+            <label className="hex-macos-toggle">
+              <input
+                type="checkbox"
+                checked={recStatus.enabled}
+                onChange={handleToggleAutoRecord}
+              />
+              <span>{t("settings.autoRecordLabel")}</span>
+            </label>
+            {recStatus.is_recording && (
+              <span className="hex-rec-badge">● {t("settings.recordingLive")}</span>
+            )}
+          </div>
+
+          <div className="hex-macos-controls">
+            <label htmlFor="hex-record-quality" className="hex-replay-title">
+              {t("settings.recordQualityLabel")}
+            </label>
+            <select
+              id="hex-record-quality"
+              className="hex-lang-select"
+              value={recStatus.quality || "lite"}
+              onChange={(e) => handleQualityChange(e.target.value)}
+            >
+              <option value="lite">{t("settings.recordQualityLite")}</option>
+              <option value="balanced">{t("settings.recordQualityBalanced")}</option>
+              <option value="high">{t("settings.recordQualityHigh")}</option>
+            </select>
+          </div>
+
+          <div className="hex-replay-header">
+            <span className="hex-replay-title">{t("settings.replaysTitle")}</span>
+            <button className="hex-small-btn hex-btn-nowrap" onClick={() => handleOpenReplay()}>
+              {t("settings.openReplaysFolder")}
+            </button>
+          </div>
+
+          {replays.length === 0 ? (
+            <p className="hex-replay-empty">{t("settings.noReplays")}</p>
+          ) : (
+            <ul className="hex-replay-list">
+              {replays.slice(0, 8).map((r) => (
+                <li key={r.path} className="hex-replay-item">
+                  <span className="hex-replay-name" title={r.path}>
+                    {r.name}
+                  </span>
+                  <span className="hex-replay-size">{formatBytes(r.size_bytes)}</span>
+                  <button
+                    className="hex-small-btn hex-btn-nowrap"
+                    onClick={() => handleOpenReplay(r.path)}
+                  >
+                    {t("settings.playReplay")}
+                  </button>
+                  <button
+                    className="hex-small-btn hex-btn-nowrap"
+                    onClick={() => handleDeleteReplay(r.path)}
+                  >
+                    {t("settings.deleteReplay")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <details className="hex-disclosure">
         <summary className="hex-disclosure-summary">
