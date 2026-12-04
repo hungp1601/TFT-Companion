@@ -90,7 +90,7 @@
     "updater": {
       "pubkey": "g8DpX1ZqQSpEGz+NRrFG55suAldRHwh/yBsrDlbyVgU=",
       "endpoints": [
-        "https://github.com/fyosua/HexForge-Companion/releases/latest/download/latest.json"
+        "https://github.com/hungp1601/TFT-Companion/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

@@ -1,9 +1,3 @@
-# =============================================================================
-# HexForge Companion — Windows Release Build (GitHub Actions)
-# =============================================================================
-# Builds the Windows .exe + NSIS installer on a native Windows runner.
-# Trigger: push a tag v*.*.* or manual dispatch from Actions tab.
-
 name: "release"
 
 on:
@@ -16,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    runs-on: windows-2022
+  build-macos:
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,30 +24,28 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-pc-windows-msvc
+          targets: aarch64-apple-darwin
 
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build Tauri app (Windows NSIS + MSI)
-        uses: tauri-apps/tauri-action@v2
+      - name: Build Tauri app (macOS Apple Silicon .dmg)
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: hexforge-v__VERSION__
+          tagName: v__VERSION__
           releaseName: "HexForge Companion v__VERSION__"
           releaseBody: |
-            ## HexForge Companion v__VERSION__
+            ## HexForge Companion v__VERSION__ (macOS)
 
-            ### Downloads
-            - **Windows**: `HexForge-Companion_*_x64-setup.exe`
-            - **Windows**: `HexForge-Companion_*_x64_en-US.msi`
-            - **Linux (ARM64)**: Download from the [landing page](https://github.com/fyosua/HexForge-Companion#download) or build from source
+            ### Download
+            - **macOS (Apple Silicon `aarch64`)**: `HexForge-Companion___VERSION___aarch64.dmg`
 
             ### Quick Start
-            1. Download the .exe installer
-            2. Run it — WebView2 is auto-installed if needed
-            3. No API key needed — works in Mock mode immediately
-          releaseDraft: true
+            1. Open the `.dmg` and drag **HexForge Companion** to `/Applications`.
+            2. Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording** for on-device Augment/Armory OCR.
+            3. See [docs/RELEASE.md](https://github.com/hungp1601/TFT-Companion/blob/main/docs/RELEASE.md) for full release notes and SHA-256 checksums.
+          releaseDraft: false
           prerelease: false
-          args: "--bundles nsis,msi --target x86_64-pc-windows-msvc"
+          args: '--bundles dmg --target aarch64-apple-darwin --config ''{"bundle":{"createUpdaterArtifacts":false}}'''
