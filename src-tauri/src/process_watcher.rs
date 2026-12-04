@@ -96,7 +96,7 @@ pub struct TftWindowRect {
 pub fn is_tft_window_on_screen() -> bool {
     #[cfg(target_os = "macos")]
     {
-        return get_macos_tft_window_rect_with_options(true).is_some();
+        return get_macos_tft_window_rect_with_options(true, false).is_some();
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -108,7 +108,7 @@ pub fn is_tft_window_on_screen() -> bool {
 pub fn get_tft_window_rect() -> Option<TftWindowRect> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(rect) = get_macos_tft_window_rect_with_options(false) {
+        if let Some(rect) = get_macos_tft_window_rect_with_options(false, false) {
             return Some(rect);
         }
     }
@@ -119,6 +119,19 @@ pub fn get_tft_window_rect() -> Option<TftWindowRect> {
         height,
         window_id: None,
     })
+}
+
+/// Return the native window ID of the active TFT *in-game* window (excluding the LeagueClientUx lobby).
+/// Returns `Some(window_id)` only while a match is actually in progress, or `None` in lobby / when closed.
+pub fn get_tft_game_window_id() -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        return get_macos_tft_game_window_only().and_then(|r| r.window_id);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 // ── Windows window geometry ──────────────────────────────
@@ -169,11 +182,29 @@ fn get_tft_geometry() -> Option<(i32, i32, i32, i32)> {
 
 #[cfg(target_os = "macos")]
 fn get_macos_tft_window_rect() -> Option<TftWindowRect> {
-    get_macos_tft_window_rect_with_options(false)
+    get_macos_tft_window_rect_with_options(false, false)
 }
 
 #[cfg(target_os = "macos")]
-fn get_macos_tft_window_rect_with_options(on_screen_only: bool) -> Option<TftWindowRect> {
+fn get_macos_tft_game_window_only() -> Option<TftWindowRect> {
+    get_macos_tft_window_rect_with_options(false, true)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn classify_macos_window(owner: &str, title: &str) -> (bool, bool) {
+    let is_riot_owner = owner.eq_ignore_ascii_case("League of Legends")
+        || owner.eq_ignore_ascii_case("LeagueofLegends")
+        || owner.eq_ignore_ascii_case("Teamfight Tactics")
+        || owner.eq_ignore_ascii_case("TFTClient-Mac-Shipping")
+        || owner.contains("Đấu Trường Chân Lý");
+    let is_game = is_riot_owner || title == "League of Legends (TM) Client";
+    let is_lobby = owner.eq_ignore_ascii_case("LeagueClientUx")
+        || (title == "League of Legends" && !is_game);
+    (is_game && !owner.eq_ignore_ascii_case("LeagueClientUx"), is_lobby)
+}
+
+#[cfg(target_os = "macos")]
+fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool) -> Option<TftWindowRect> {
     use core_foundation::base::{CFType, TCFType};
     use core_foundation::dictionary::CFDictionaryRef;
     use core_foundation::number::CFNumber;
@@ -252,16 +283,7 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool) -> Option<TftWin
                     .map(|s| s.to_string())
                     .unwrap_or_default();
 
-                let is_game = owner.eq_ignore_ascii_case("League of Legends")
-                    || owner.eq_ignore_ascii_case("LeagueofLegends")
-                    || owner.eq_ignore_ascii_case("Teamfight Tactics")
-                    || owner.eq_ignore_ascii_case("TFTClient-Mac-Shipping")
-                    || owner.contains("Đấu Trường Chân Lý")
-                    || title == "League of Legends (TM) Client"
-                    || title.contains("Teamfight Tactics")
-                    || title.contains("Đấu Trường Chân Lý");
-                let is_lobby = owner.eq_ignore_ascii_case("LeagueClientUx")
-                    || title == "League of Legends";
+                let (is_game, is_lobby) = classify_macos_window(&owner, &title);
 
                 if !is_game && !is_lobby {
                     continue;
@@ -293,10 +315,10 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool) -> Option<TftWin
                     window_id: wid,
                 };
 
-                if is_game && !owner.eq_ignore_ascii_case("LeagueClientUx") {
+                if is_game {
                     return Some(rect);
                 }
-                if fallback_lobby.is_none() {
+                if !game_only && fallback_lobby.is_none() {
                     fallback_lobby = Some(rect);
                 }
             }
@@ -450,4 +472,29 @@ pub fn spawn_watcher(app_handle: AppHandle, interval_ms: u64) -> Arc<AtomicBool>
     });
 
     running
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_classify_macos_window_distinguishes_game_and_lobby() {
+        assert_eq!(classify_macos_window("TFTClient-Mac-Shipping", ""), (true, false));
+        assert_eq!(
+            classify_macos_window("League of Legends", "League of Legends (TM) Client"),
+            (true, false)
+        );
+        assert_eq!(classify_macos_window("LeagueClientUx", "League of Legends"), (false, true));
+        // Browser tab with TFT in title must NOT trigger in-game detection
+        assert_eq!(
+            classify_macos_window("Google Chrome", "Teamfight Tactics - MetaTFT"),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn test_get_tft_game_window_id_does_not_panic() {
+        let _ = get_tft_game_window_id();
+    }
 }

@@ -82,8 +82,6 @@ function App() {
   const [dbPath, setDbPath] = useState("---");
   const [showOverlayComps, setShowOverlayComps] = useState(false);
   const [showOverlayItems, setShowOverlayItems] = useState(false);
-  const [showOverlayAugments, setShowOverlayAugments] = useState(false);
-  const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DashboardTab>("comps");
 
   const { locale, setLocale, t } = useI18n();
@@ -291,7 +289,7 @@ function App() {
   // Sync overlay hit-test area: draggable pill rect when idle, full window while dragging or any drawer open
   useEffect(() => {
     if (!inTauri || !isOverlay) return;
-    if (showOverlayComps || showOverlayItems || showOverlayAugments) {
+    if (showOverlayComps || showOverlayItems) {
       tauriInvoke("set_panel_size", {
         x: 0,
         y: 0,
@@ -311,8 +309,8 @@ function App() {
       tauriInvoke("set_panel_size", {
         x: Math.max(0, Math.round(pillDrag.pos.x - 8)),
         y: Math.max(0, Math.round(pillDrag.pos.y - 8)),
-        width: 520,
-        height: 58,
+        width: 140,
+        height: 48,
         interactive: false,
       }).catch(() => {});
     }
@@ -321,31 +319,10 @@ function App() {
     isOverlay,
     showOverlayComps,
     showOverlayItems,
-    showOverlayAugments,
     pillDrag.dragging,
     pillDrag.pos.x,
     pillDrag.pos.y,
   ]);
-
-  const handleOverlayScanNow = async () => {
-    setOverlayNotice(t("notice.scanning"));
-    try {
-      const res = await tauriInvoke<{ ok: boolean; error?: string | null; slots?: unknown[] }>(
-        "scan_augments_now",
-        { imagePath: null, lang: null }
-      );
-      if (!res.ok) {
-        setOverlayNotice(res.error || t("notice.scanFailed"));
-      } else if (!res.slots || res.slots.length === 0) {
-        setOverlayNotice(t("notice.noAugmentScreen"));
-      } else {
-        setOverlayNotice(null);
-      }
-    } catch (e) {
-      setOverlayNotice(String(e));
-    }
-    setTimeout(() => setOverlayNotice(null), 4000);
-  };
 
   // Close overlay drawers on Escape
   useEffect(() => {
@@ -354,7 +331,6 @@ function App() {
       if (e.key === "Escape") {
         setShowOverlayComps(false);
         setShowOverlayItems(false);
-        setShowOverlayAugments(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -380,53 +356,49 @@ function App() {
         </span>
         <button
           type="button"
-          className={`hex-overlay-pillbtn ${showOverlayComps ? "hex-overlay-pillbtn-active" : ""}`}
+          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${showOverlayComps ? "hex-overlay-pillbtn-active" : ""}`}
+          title={t("nav.comps")}
+          aria-label={t("nav.comps")}
           onClick={() => {
             setShowOverlayComps((v) => !v);
             setShowOverlayItems(false);
-            setShowOverlayAugments(false);
           }}
         >
-          {t("nav.comps")}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
         </button>
         <button
           type="button"
-          className={`hex-overlay-pillbtn ${showOverlayItems ? "hex-overlay-pillbtn-active" : ""}`}
+          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${showOverlayItems ? "hex-overlay-pillbtn-active" : ""}`}
+          title={t("nav.items")}
+          aria-label={t("nav.items")}
           onClick={() => {
             setShowOverlayItems((v) => !v);
             setShowOverlayComps(false);
-            setShowOverlayAugments(false);
           }}
         >
-          {t("nav.items")}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M14.5 17.5 3 6V3h3l11.5 11.5" />
+            <path d="m13 19 6-6" />
+            <path d="m16 16 4 4" />
+            <path d="m19 21 2-2" />
+          </svg>
         </button>
         <button
           type="button"
-          className={`hex-overlay-pillbtn ${showOverlayAugments ? "hex-overlay-pillbtn-active" : ""}`}
-          onClick={() => {
-            setShowOverlayAugments((v) => !v);
-            setShowOverlayComps(false);
-            setShowOverlayItems(false);
-          }}
-        >
-          {t("nav.augments")}
-        </button>
-        <button
-          type="button"
-          className="hex-overlay-pillbtn"
-          onClick={handleOverlayScanNow}
-          title={t("action.scanNowTip")}
-        >
-          {t("action.scanNow")}
-        </button>
-        <button
-          type="button"
-          className="hex-overlay-pillbtn"
+          className="hex-overlay-pillbtn hex-overlay-iconbtn"
+          title={t("action.dashboard")}
+          aria-label={t("action.dashboard")}
           onClick={handleBackToDashboard}
         >
-          {t("action.dashboard")}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+          </svg>
         </button>
-        {overlayNotice && <span className="hex-overlay-notice">{overlayNotice}</span>}
       </div>
     );
   }
@@ -444,9 +416,6 @@ function App() {
         )}
         {showOverlayItems && (
           <MetaItemsPanel overlayMode onClose={() => setShowOverlayItems(false)} />
-        )}
-        {showOverlayAugments && (
-          <MetaAugmentsPanel overlayMode onClose={() => setShowOverlayAugments(false)} />
         )}
 
         {pinned && player && (

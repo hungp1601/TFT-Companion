@@ -45,6 +45,9 @@ fn compile_macos_scanner_lib() {
     println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=Vision");
     println!("cargo:rustc-link-lib=framework=ScreenCaptureKit");
+    println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=CoreMedia");
+    println!("cargo:rustc-link-lib=framework=CoreVideo");
 
     // Link macOS system Swift runtime
     if let Ok(output) = Command::new("xcrun").args(["--show-sdk-path"]).output() {

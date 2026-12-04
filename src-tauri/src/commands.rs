@@ -1198,3 +1198,45 @@ pub fn import_augment_tiers(
     crate::meta_data::invalidate_meta_cache();
     Ok(saved)
 }
+
+/// Get auto match screen-recording status and replays directory.
+#[tauri::command]
+pub fn get_recording_status() -> crate::match_recorder::RecordingStatus {
+    crate::match_recorder::get_status()
+}
+
+/// Enable or disable automatic match screen recording.
+#[tauri::command]
+pub fn set_auto_record(
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> crate::match_recorder::RecordingStatus {
+    crate::match_recorder::set_auto_record(&app, enabled)
+}
+
+/// Set match screen recording quality preset ("lite" | "balanced" | "high").
+#[tauri::command]
+pub fn set_record_quality(
+    app: tauri::AppHandle,
+    quality: String,
+) -> crate::match_recorder::RecordingStatus {
+    crate::match_recorder::set_quality(&app, &quality)
+}
+
+/// List recorded match replay MP4 files sorted newest first.
+#[tauri::command]
+pub fn list_replays() -> Vec<crate::match_recorder::ReplayFile> {
+    crate::match_recorder::list_replays()
+}
+
+/// Delete a recorded replay MP4 file.
+#[tauri::command]
+pub fn delete_replay(path: String) -> Result<(), String> {
+    crate::match_recorder::delete_replay(&path)
+}
+
+/// Open a recorded replay in the OS default player, or open the replays folder if path is omitted.
+#[tauri::command]
+pub fn open_replay(path: Option<String>) -> Result<(), String> {
+    crate::match_recorder::open_replay(path.as_deref())
+}
