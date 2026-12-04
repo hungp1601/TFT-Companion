@@ -4,12 +4,12 @@
 
 | File | Architecture | Size | SHA-256 |
 |------|--------------|------|---------|
-| [`HexForge-Companion_0.6.1_aarch64.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge-Companion_0.6.1_aarch64.dmg) | Apple Silicon (`aarch64`) | `9.7 MB` | `bd0e5daf8908a944dac97cdda0c71e427a2516f835d10d36a724801b39605a8c` |
+| [`HexForge.Companion_0.6.1_aarch64.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) | Apple Silicon (`aarch64`) | `10.2 MB` | See GitHub Release |
 
 Verify locally:
 
 ```bash
-shasum -a 256 HexForge-Companion_0.6.1_aarch64.dmg
+shasum -a 256 HexForge.Companion_0.6.1_aarch64.dmg
 ```
 
 ---
@@ -47,7 +47,7 @@ npm run tauri build
 
 # Output artifacts:
 #   src-tauri/target/release/bundle/macos/HexForge Companion.app
-#   src-tauri/target/release/bundle/dmg/HexForge-Companion_0.6.1_aarch64.dmg
+#   src-tauri/target/release/bundle/dmg/HexForge Companion_0.6.1_aarch64.dmg
 #   src-tauri/target/release/bundle/macos/HexForge Companion.app.tar.gz
 ```
 

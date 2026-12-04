@@ -2,7 +2,7 @@
 
 Native macOS companion and fullscreen overlay for Teamfight Tactics, built with Rust, Tauri v2, Swift (`Vision` + `ScreenCaptureKit`), and React 18.
 
-**English** | [Tiếng Việt](README.vi.md) · **[Download macOS v0.6.1 (.dmg, 9.7 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge-Companion_0.6.1_aarch64.dmg)** · [All Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Quick Start](#quick-start-macos)
+**English** | [Tiếng Việt](README.vi.md) · **[Download macOS v0.6.1 (.dmg, 10.2 MB)](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg)** · [All Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) · [Quick Start](#quick-start-macos)
 
 ---
 
@@ -80,11 +80,11 @@ Localized names (EN/VI) and icons come from **Riot Data Dragon** (`ddragon.leagu
 
 | Platform | File | Size | Link |
 |----------|------|------|------|
-| macOS (Apple Silicon `aarch64`) | `HexForge-Companion_0.6.1_aarch64.dmg` | `9.7 MB` | [Download `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge-Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
+| macOS (Apple Silicon `aarch64`) | `HexForge.Companion_0.6.1_aarch64.dmg` | `10.2 MB` | [Download `.dmg`](https://github.com/hungp1601/TFT-Companion/releases/latest/download/HexForge.Companion_0.6.1_aarch64.dmg) · [GitHub Releases](https://github.com/hungp1601/TFT-Companion/releases/latest) |
 
 ### Install
 
-1. Download `HexForge-Companion_0.6.1_aarch64.dmg` above, open the `.dmg`, and drag **HexForge Companion** to `/Applications`.
+1. Download `HexForge.Companion_0.6.1_aarch64.dmg` above, open the `.dmg`, and drag **HexForge Companion** to `/Applications`.
 2. Open the app. Meta comps, items, and augments sync automatically; player lookup defaults to Mock mode.
 3. For Augment/Armory OCR, grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen Recording** when prompted on first launch.
 
