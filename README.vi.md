@@ -106,7 +106,7 @@ Yêu cầu macOS 12+, Xcode Command Line Tools (Swift), Rust (stable) và Node.j
 
 ```bash
 git clone https://github.com/hungp1601/TFT-Companion.git
-cd HexForge-Companion
+cd TFT-Companion
 
 npm install
 npm run tauri dev      # Chế độ phát triển
