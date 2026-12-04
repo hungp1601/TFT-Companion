@@ -8,12 +8,18 @@ use std::time::Duration;
 /// Clicks outside pass through to the game. Same pattern as LoLProxChat.
 static PANEL_HIT_RECT: Mutex<(i32, i32, u32, u32)> = Mutex::new((0, 0, 380, 56));
 static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+static FORCE_RESYNC_HIT_TEST: AtomicBool = AtomicBool::new(false);
+static PANEL_HIDDEN_BY_FOCUS: AtomicBool = AtomicBool::new(false);
 static HIT_TEST_STARTED: AtomicBool = AtomicBool::new(false);
 static FOCUS_TRACKER_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Mark overlay visibility so background hit-test & focus threads idle at 0% CPU when hidden.
 pub fn set_overlay_visible(visible: bool) {
     OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
+    PANEL_HIDDEN_BY_FOCUS.store(false, Ordering::SeqCst);
+    if visible {
+        FORCE_RESYNC_HIT_TEST.store(true, Ordering::SeqCst);
+    }
 }
 
 /// Dynamically registered `NSPanel` subclass whose `canBecomeKeyWindow` returns `YES`
@@ -105,6 +111,25 @@ pub fn configure_macos_overlay_window(window: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn configure_macos_overlay_window(_window: &tauri::WebviewWindow) {}
 
+#[cfg(target_os = "macos")]
+pub fn order_out_overlay(window: &tauri::WebviewWindow) {
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use objc2_app_kit::NSWindow;
+        if let Ok(ns_win_ptr) = win_clone.ns_window() {
+            unsafe {
+                let ns_window = &*(ns_win_ptr as *const NSWindow);
+                ns_window.orderOut(None);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn order_out_overlay(window: &tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
 /// Bring the overlay panel to the front of the active Space (including macOS Fullscreen)
 /// without stealing focus from TFT.
 #[cfg(target_os = "macos")]
@@ -191,7 +216,10 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
         .ok();
 
         loop {
-            if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+            if !OVERLAY_VISIBLE.load(Ordering::Relaxed)
+                || PANEL_HIDDEN_BY_FOCUS.load(Ordering::Relaxed)
+            {
+                last_ignore = true;
                 std::thread::sleep(idle_interval);
                 continue;
             }
@@ -243,9 +271,10 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 && cursor.1 >= win_pos.1 + py
                 && cursor.1 < win_pos.1 + py + ph as i32;
 
-            // Toggle passthrough based on cursor position
+            // Toggle passthrough based on cursor position (always re-sync right after show_overlay)
             let should_ignore = !over_panel;
-            if should_ignore != last_ignore {
+            let force_resync = FORCE_RESYNC_HIT_TEST.swap(false, Ordering::SeqCst);
+            if force_resync || should_ignore != last_ignore {
                 let _ = window.set_ignore_cursor_events(should_ignore);
                 last_ignore = should_ignore;
             }
@@ -316,24 +345,32 @@ pub fn spawn_focus_tracker(overlay: tauri::WebviewWindow) {
         return;
     }
     std::thread::spawn(move || {
-        let mut last_was_game = false;
+        let mut last_visible_for_focus = true;
         loop {
             if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(1000));
+                last_visible_for_focus = true;
+                std::thread::sleep(Duration::from_millis(500));
                 continue;
             }
-            let is_game_focused = is_league_window_focused();
-            if is_game_focused != last_was_game {
-                if !is_game_focused {
-                    hlog!("Focus tracker — non-TFT window focused, forcing passthrough");
+            let tft_running = crate::process_watcher::is_tft_process_running();
+            // Only hide on focus loss when TFT is actually running (so previewing without TFT still works),
+            // and whenever TFT is running, show overlay ONLY while TFT (or HexForge overlay) is focused.
+            let should_show = !tft_running || is_league_window_focused();
+            if should_show != last_visible_for_focus {
+                if !should_show {
+                    hlog!("Focus tracker — non-TFT app/space focused, hiding overlay");
+                    PANEL_HIDDEN_BY_FOCUS.store(true, Ordering::SeqCst);
                     let _ = overlay.set_ignore_cursor_events(true);
+                    order_out_overlay(&overlay);
                 } else {
-                    hlog!("Focus tracker — TFT window focused, hit-test active");
+                    hlog!("Focus tracker — TFT focused, showing overlay");
+                    PANEL_HIDDEN_BY_FOCUS.store(false, Ordering::SeqCst);
+                    FORCE_RESYNC_HIT_TEST.store(true, Ordering::SeqCst);
                     order_front_overlay(&overlay);
                 }
-                last_was_game = is_game_focused;
+                last_visible_for_focus = should_show;
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(300));
         }
     });
 }
