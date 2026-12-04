@@ -313,8 +313,12 @@ pub fn run() {
             .build()
         )
         .setup(move |app| {
-            // Show dashboard on startup (overlay starts hidden)
-            show_dashboard(app.handle());
+            // Auto-show overlay on startup if TFT/League is already running; otherwise show dashboard
+            if process_watcher::is_tft_process_running() {
+                show_overlay(app.handle());
+            } else {
+                show_dashboard(app.handle());
+            }
 
             // Start TFT process watcher
             let handle = app.handle().clone();
