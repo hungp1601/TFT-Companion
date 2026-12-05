@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub const METATFT_COMPS_URL: &str = "https://api-hc.metatft.com/tft-comps-api/comps_data?queue=1100";
+pub const METATFT_COMPS_STATS_URL: &str = "https://api-hc.metatft.com/tft-comps-api/comps_stats";
 pub const METATFT_ITEMS_URL: &str = "https://api-hc.metatft.com/tft-stat-api/items?queue=1100";
 pub const METATFT_AUGMENT_TIERS_URL: &str = "https://api-hc.metatft.com/tft-stat-api/augments_tiers";
 pub const DDRAGON_VERSIONS_URL: &str = "https://ddragon.leagueoflegends.com/api/versions.json";
@@ -189,6 +190,78 @@ pub fn parse_metatft_comps_json(raw: &str) -> Result<(String, Vec<MetaComp>), St
     });
 
     Ok((tft_set, comps))
+}
+
+/// Extract root `cluster_id` (e.g. `"430"`) from MetaTFT `comps_data` JSON.
+pub fn extract_metatft_cluster_id(raw: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let val = root
+        .get("cluster_id")
+        .or_else(|| root.pointer("/results/data/cluster_id"))?;
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    val.as_i64().map(|n| n.to_string())
+}
+
+/// Overlay live `comps_stats` (`places: [p1..p8, total]`) onto parsed `MetaComp` entries
+/// and re-sort by `avg_placement` ascending so stats match `metatft.com/comps` (`patch=current&days=3`).
+pub fn apply_metatft_comps_stats(comps: &mut [MetaComp], raw_stats: &str) -> Result<usize, String> {
+    let root: serde_json::Value = serde_json::from_str(raw_stats)
+        .map_err(|e| format!("Invalid MetaTFT comps_stats JSON: {}", e))?;
+    let results = root
+        .get("results")
+        .and_then(|v| v.as_array())
+        .ok_or("Missing results array in MetaTFT comps_stats response")?;
+
+    let mut stats_map: HashMap<String, (f64, i64)> = HashMap::with_capacity(results.len());
+    for entry in results {
+        let cluster = match entry.get("cluster") {
+            Some(v) if v.is_string() => v.as_str().unwrap_or("").trim().to_string(),
+            Some(v) if v.is_i64() => v.as_i64().map(|n| n.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        if cluster.is_empty() {
+            continue;
+        }
+        let Some(places) = entry.get("places").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        if places.len() < 9 {
+            continue;
+        }
+        let total = places[8].as_i64().unwrap_or(0);
+        if total <= 0 {
+            continue;
+        }
+        let mut weighted_sum: f64 = 0.0;
+        for (idx, p) in places.iter().take(8).enumerate() {
+            let count = p.as_f64().unwrap_or(0.0);
+            weighted_sum += ((idx + 1) as f64) * count;
+        }
+        let avg = ((weighted_sum / (total as f64)) * 100.0).round() / 100.0;
+        stats_map.insert(cluster, (avg, total));
+    }
+
+    let mut updated = 0usize;
+    for comp in comps.iter_mut() {
+        if let Some(&(avg, count)) = stats_map.get(&comp.cluster_id) {
+            comp.avg_placement = avg;
+            comp.pick_count = count;
+            updated += 1;
+        }
+    }
+
+    comps.sort_by(|a, b| {
+        a.avg_placement
+            .partial_cmp(&b.avg_placement)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    Ok(updated)
 }
 
 /// Parse Riot Data Dragon `tft-augments.json` (only active current-set augments, ~90KB).
@@ -439,12 +512,31 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
         client.get(DDRAGON_VERSIONS_URL).send(),
     );
 
-    // Process MetaTFT comps_data
+    // Process MetaTFT comps_data + live comps_stats (patch=current&days=3)
     match comps_res {
         Ok(resp) if resp.status().is_success() => match resp.text().await {
             Ok(body) => match parse_metatft_comps_json(&body) {
-                Ok((set_name, comps)) => {
+                Ok((set_name, mut comps)) => {
                     tft_set = set_name;
+                    let mut stats_url = format!(
+                        "{}?queue=1100&patch=current&days=3",
+                        METATFT_COMPS_STATS_URL
+                    );
+                    if let Some(cid) = extract_metatft_cluster_id(&body) {
+                        stats_url.push_str(&format!("&cluster_id={}", cid));
+                    }
+                    match client.get(&stats_url).send().await {
+                        Ok(sr) if sr.status().is_success() => {
+                            if let Ok(stats_body) = sr.text().await {
+                                match apply_metatft_comps_stats(&mut comps, &stats_body) {
+                                    Ok(n) => hlog!("Applied live MetaTFT comps_stats to {} comps", n),
+                                    Err(e) => errors.push(e),
+                                }
+                            }
+                        }
+                        Ok(sr) => errors.push(format!("MetaTFT stats HTTP {}", sr.status())),
+                        Err(e) => errors.push(format!("MetaTFT stats failed: {}", e)),
+                    }
                     if let Ok(db) = conn.lock() {
                         if let Err(e) = save_meta_comps(&db, &comps) {
                             errors.push(format!("Save comps failed: {}", e));

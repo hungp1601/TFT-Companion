@@ -293,6 +293,10 @@ export function MetaCompsPanel({
   const [comps, setComps] = useState<MetaComp[]>([]);
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [filter, setFilter] = useState("");
+  const [tierFilter, setTierFilter] = useState<"ALL" | "S" | "A" | "B" | "C">("ALL");
+  const [playstyleFilter, setPlaystyleFilter] = useState<"ALL" | "FAST8" | "FAST9" | "REROLL" | "STANDARD">("ALL");
+  const [hideSituational, setHideSituational] = useState(true);
+  const [sortBy, setSortBy] = useState<"avg" | "games">("avg");
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -315,7 +319,7 @@ export function MetaCompsPanel({
 
   const loadComps = async () => {
     try {
-      const data = await invokeCmd<MetaComp[]>("get_meta_comps", { limit: compact ? 8 : 30 });
+      const data = await invokeCmd<MetaComp[]>("get_meta_comps", { limit: compact ? 8 : 100 });
       setComps(data ?? []);
     } catch {
       // Not in Tauri or empty
@@ -364,8 +368,26 @@ export function MetaCompsPanel({
 
   const visibleComps = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    if (!q) return comps;
-    return comps.filter((c) => {
+    const filtered = comps.filter((c) => {
+      if (
+        hideSituational &&
+        (/heroaugment|situational/i.test(c.name) ||
+          c.units.some((u) => /heroaugment/i.test(u)) ||
+          c.traits.some((tr) => /heroaugment/i.test(tr)))
+      ) {
+        return false;
+      }
+      if (tierFilter !== "ALL" && getCompTier(c.avg_placement).letter !== tierFilter) {
+        return false;
+      }
+      if (playstyleFilter !== "ALL") {
+        const lvl = c.levelling.toLowerCase();
+        if (playstyleFilter === "FAST8" && !lvl.includes("fast 8")) return false;
+        if (playstyleFilter === "FAST9" && !lvl.includes("fast 9")) return false;
+        if (playstyleFilter === "REROLL" && !/lvl\s*[567]/i.test(lvl)) return false;
+        if (playstyleFilter === "STANDARD" && !lvl.includes("standard")) return false;
+      }
+      if (!q) return true;
       if (c.name.toLowerCase().includes(q)) return true;
       if (c.levelling.toLowerCase().includes(q)) return true;
       const traitHit = c.traits.some((rawT) => {
@@ -379,7 +401,12 @@ export function MetaCompsPanel({
         return u.toLowerCase().includes(q) || localized.includes(q);
       });
     });
-  }, [comps, filter, assets]);
+
+    if (sortBy === "games") {
+      return [...filtered].sort((a, b) => b.pick_count - a.pick_count);
+    }
+    return [...filtered].sort((a, b) => a.avg_placement - b.avg_placement);
+  }, [comps, filter, tierFilter, playstyleFilter, hideSituational, sortBy, assets]);
 
   return (
     <section
@@ -414,15 +441,14 @@ export function MetaCompsPanel({
               autoFocus={overlayMode}
             />
           )}
-          {!overlayMode && (
-            <button
-              className="hex-small-btn"
-              onClick={handleSync}
-              disabled={syncing}
-            >
-              {syncing ? t("action.syncing") : t("action.syncMeta")}
-            </button>
-          )}
+          <button
+            type="button"
+            className="hex-small-btn"
+            onClick={handleSync}
+            disabled={syncing}
+          >
+            {syncing ? t("action.syncing") : t("action.syncMeta")}
+          </button>
           {overlayMode && onClose && (
             <button
               type="button"
@@ -436,8 +462,74 @@ export function MetaCompsPanel({
         </div>
       </div>
 
+      {(!compact || overlayMode) && comps.length > 0 && (
+        <div className="hex-comps-filter-bar">
+          <div className="hex-filter-group">
+            {(["ALL", "S", "A", "B", "C"] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                className={`hex-filter-pill ${tierFilter === tier ? "active" : ""}`}
+                onClick={() => setTierFilter(tier)}
+              >
+                {tier === "ALL" ? t("comps.filterAll") : tier}
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="hex-filter-select"
+            value={playstyleFilter}
+            onChange={(e) => setPlaystyleFilter(e.target.value as typeof playstyleFilter)}
+            aria-label="Playstyle filter"
+          >
+            <option value="ALL">{t("comps.filterAll")}</option>
+            <option value="FAST8">Fast 8</option>
+            <option value="FAST9">Fast 9</option>
+            <option value="REROLL">{t("comps.playstyleReroll")}</option>
+            <option value="STANDARD">Standard</option>
+          </select>
+
+          <button
+            type="button"
+            className={`hex-filter-pill ${hideSituational ? "active" : ""}`}
+            onClick={() => setHideSituational((v) => !v)}
+          >
+            {t("comps.hideSituational")}
+          </button>
+
+          <select
+            className="hex-filter-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Sort comps"
+          >
+            <option value="avg">{t("comps.sortAvg")}</option>
+            <option value="games">{t("comps.sortGames")}</option>
+          </select>
+
+          {(filter || tierFilter !== "ALL" || playstyleFilter !== "ALL" || !hideSituational || sortBy !== "avg") && (
+            <button
+              type="button"
+              className="hex-filter-pill"
+              onClick={() => {
+                setFilter("");
+                setTierFilter("ALL");
+                setPlaystyleFilter("ALL");
+                setHideSituational(true);
+                setSortBy("avg");
+              }}
+            >
+              ↺ {t("comps.resetFilters")}
+            </button>
+          )}
+        </div>
+      )}
+
       {comps.length === 0 ? (
         <div className="hex-meta-empty">{t("comps.empty")}</div>
+      ) : visibleComps.length === 0 ? (
+        <div className="hex-meta-empty">{t("comps.noMatches")}</div>
       ) : (
         <div className="hex-meta-list">
           {visibleComps.map((comp) => {

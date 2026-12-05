@@ -1281,6 +1281,58 @@ body {
   color: #94a3b8;
 }
 
+.hex-comps-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hex-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hex-filter-pill {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.hex-filter-pill:hover {
+  border-color: rgba(200, 168, 78, 0.55);
+  color: #f8fafc;
+}
+
+.hex-filter-pill.active {
+  background: rgba(200, 168, 78, 0.22);
+  border-color: rgba(200, 168, 78, 0.75);
+  color: #f7d982;
+}
+
+.hex-filter-select {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  outline: none;
+}
+
+.hex-filter-select:focus {
+  border-color: rgba(200, 168, 78, 0.7);
+}
+
 .hex-meta-list {
   display: flex;
   flex-direction: column;
