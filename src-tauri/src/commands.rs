@@ -1240,3 +1240,43 @@ pub fn delete_replay(path: String) -> Result<(), String> {
 pub fn open_replay(path: Option<String>) -> Result<(), String> {
     crate::match_recorder::open_replay(path.as_deref())
 }
+
+/// Write text directly to the OS clipboard without requiring WebView focus.
+/// Essential for non-activating overlay panels where navigator.clipboard / execCommand can fail.
+#[tauri::command]
+pub fn copy_to_clipboard(text: String) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    let mut child = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn pbcopy: {}", e))?;
+
+    #[cfg(target_os = "windows")]
+    let mut child = Command::new("clip")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn clip: {}", e))?;
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut child = Command::new("xclip")
+        .args(["-selection", "clipboard"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn xclip: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("Failed to write to clipboard stdin: {}", e))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for clipboard command: {}", e))?;
+    if !status.success() {
+        return Err(format!("Clipboard command exited with {}", status));
+    }
+    Ok(())
+}

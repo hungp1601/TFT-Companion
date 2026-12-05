@@ -474,7 +474,7 @@ private func encodeRecorderResult(_ ok: Bool, _ error: String? = nil) -> UnsafeM
 
 @available(macOS 14.0, *)
 private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.hexforge.recorder")
+    private let queue = DispatchQueue(label: "com.hexforge.recorder", qos: .utility)
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -532,6 +532,7 @@ private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDele
                 AVVideoExpectedSourceFrameRateKey: safeFps,
                 AVVideoMaxKeyFrameIntervalKey: safeFps * 2,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel,
+                AVVideoAllowFrameReorderingKey: false,
             ],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -545,10 +546,10 @@ private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDele
         config.width = encW
         config.height = encH
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(safeFps))
-        config.queueDepth = 4
+        config.queueDepth = 3
         config.showsCursor = true
         config.capturesAudio = false
-        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
 
         let scStream = SCStream(filter: filter, configuration: config, delegate: self)
         try scStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)

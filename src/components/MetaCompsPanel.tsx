@@ -233,12 +233,42 @@ export function loadDDragonAssets(): Promise<DDragonAssets> {
   return loadDDragonAssetsInternal();
 }
 
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if ((window as any).__TAURI_INTERNALS__) {
+      await invokeCmd("copy_to_clipboard", { text });
+      return true;
+    }
+  } catch {
+    // Fall through to browser clipboard APIs
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 function buildTeamPlannerCode(
   units: string[],
   tftSet: string,
   plannerCodes: Record<string, string>
 ): string | null {
-  const codes = units
+  const uniqueUnits = Array.from(new Set(units));
+  const codes = uniqueUnits
     .map((u) => plannerCodes[u])
     .filter((c): c is string => Boolean(c))
     .slice(0, 10);
@@ -275,25 +305,12 @@ export function MetaCompsPanel({
       assets?.plannerCodes ?? {}
     );
     if (!code) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedId(comp.cluster_id);
-      setTimeout(() => {
-        setCopiedId((cur) => (cur === comp.cluster_id ? null : cur));
-      }, 1500);
-    } catch {
-      // Clipboard fallback
-      const ta = document.createElement("textarea");
-      ta.value = code;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      setCopiedId(comp.cluster_id);
-      setTimeout(() => {
-        setCopiedId((cur) => (cur === comp.cluster_id ? null : cur));
-      }, 1500);
-    }
+    const ok = await copyTextToClipboard(code);
+    if (!ok) return;
+    setCopiedId(comp.cluster_id);
+    setTimeout(() => {
+      setCopiedId((cur) => (cur === comp.cluster_id ? null : cur));
+    }, 1500);
   };
 
   const loadComps = async () => {
