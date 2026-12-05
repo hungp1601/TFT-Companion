@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApi } from "../hooks/useApi";
 import { useI18n } from "../i18n";
 import {
+  copyTextToClipboard,
   hexAssetUrl,
   loadDDragonAssets,
   type DDragonAssets,
@@ -93,13 +94,10 @@ export function MatchHistory() {
     if (!assets) return;
     const code = buildTeamPlannerCode(m.units, assets.plannerCodes);
     if (!code) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedId(m.match_id);
-      setTimeout(() => setCopiedId((prev) => (prev === m.match_id ? null : prev)), 1800);
-    } catch {
-      // ignore
-    }
+    const ok = await copyTextToClipboard(code);
+    if (!ok) return;
+    setCopiedId(m.match_id);
+    setTimeout(() => setCopiedId((prev) => (prev === m.match_id ? null : prev)), 1800);
   };
 
   if (loading) {

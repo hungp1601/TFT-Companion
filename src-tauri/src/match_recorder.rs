@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::hlog;
 
-static AUTO_RECORD_ENABLED: AtomicBool = AtomicBool::new(true);
+static AUTO_RECORD_ENABLED: AtomicBool = AtomicBool::new(false);
 /// 0 = lite (default), 1 = balanced, 2 = high
 static RECORD_QUALITY: AtomicU8 = AtomicU8::new(0);
 static PREFS_LOADED: OnceLock<()> = OnceLock::new();
@@ -113,9 +113,9 @@ fn code_to_quality(code: u8) -> &'static str {
 
 fn quality_params(code: u8) -> (i32, i32, i32) {
     match code {
-        1 => (1280, 15, 1_500_000), // balanced: ~180-330 MB / 30m
-        2 => (1600, 24, 2_500_000), // high:     ~400-550 MB / 30m
-        _ => (1280, 10, 800_000),   // lite (default): ~120-180 MB / 30m
+        1 => (1280, 24, 1_800_000), // balanced: 720p 24fps
+        2 => (1600, 30, 2_800_000), // high:     900p 30fps
+        _ => (1280, 15, 1_000_000), // lite (default): 720p 15fps
     }
 }
 
@@ -368,7 +368,6 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
 
             let enabled = AUTO_RECORD_ENABLED.load(Ordering::Relaxed);
             let recording = is_recording();
-            let game_wid = crate::process_watcher::get_tft_game_window_id();
 
             if !enabled {
                 start_streak = 0;
@@ -378,6 +377,8 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
                 }
                 continue;
             }
+
+            let game_wid = crate::process_watcher::get_tft_game_window_id();
 
             if let Some(wid) = game_wid {
                 stop_streak = 0;
@@ -427,9 +428,9 @@ mod tests {
         let status = get_status();
         assert_eq!(status.supported, cfg!(target_os = "macos"));
         assert!(!status.replays_dir.is_empty());
-        assert_eq!(quality_params(quality_to_code("lite")), (1280, 10, 800_000));
-        assert_eq!(quality_params(quality_to_code("balanced")), (1280, 15, 1_500_000));
-        assert_eq!(quality_params(quality_to_code("high")), (1600, 24, 2_500_000));
+        assert_eq!(quality_params(quality_to_code("lite")), (1280, 15, 1_000_000));
+        assert_eq!(quality_params(quality_to_code("balanced")), (1280, 24, 1_800_000));
+        assert_eq!(quality_params(quality_to_code("high")), (1600, 30, 2_800_000));
         assert!(ensure_inside_replays_dir("/etc/passwd").is_err());
         assert!(ensure_inside_replays_dir("../secret.mp4").is_err());
         let _ = list_replays();

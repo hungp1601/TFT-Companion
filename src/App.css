@@ -2104,8 +2104,8 @@ body {
   position: fixed;
   top: 52px;
   left: 14px;
-  width: min(760px, calc(100vw - 28px));
-  max-height: min(480px, calc(100vh - 84px));
+  width: min(860px, calc(100vw - 28px));
+  max-height: min(560px, calc(100vh - 84px));
   z-index: 890;
   background: rgba(12, 16, 26, 0.97);
   border: 1px solid rgba(200, 168, 78, 0.55);
@@ -2118,48 +2118,61 @@ body {
 }
 
 .hex-comps-overlay-drawer .hex-comp-row {
-  gap: 8px;
-  padding: 7px 10px;
+  gap: 10px;
+  padding: 8px 10px;
 }
 
 .hex-comps-overlay-drawer .hex-comp-info {
-  width: 106px;
+  width: 110px;
 }
 
 .hex-comps-overlay-drawer .hex-comp-title {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .hex-comps-overlay-drawer .hex-champ-row {
   flex-wrap: wrap;
   overflow-x: visible;
+  gap: 6px;
 }
 
 .hex-comps-overlay-drawer .hex-champ-tile {
-  width: 38px;
+  width: 48px;
 }
 
 .hex-comps-overlay-drawer .hex-champ-frame {
+  width: 46px;
+  height: 46px;
+}
+
+.hex-comps-overlay-drawer .hex-champ-items {
+  top: 33px;
+  gap: 2px;
+}
+
+.hex-comps-overlay-drawer .hex-item-mini {
+  width: 16px;
+  height: 16px;
+}
+
+.hex-comps-overlay-drawer .hex-champ-name {
+  font-size: 10.5px;
+  max-width: 48px;
+  margin-top: 4px;
+}
+
+.hex-comps-overlay-drawer .hex-copy-code-btn {
   width: 36px;
   height: 36px;
 }
 
-.hex-comps-overlay-drawer .hex-champ-items {
-  top: 25px;
-}
-
-.hex-comps-overlay-drawer .hex-item-mini {
-  width: 12px;
-  height: 12px;
-}
-
-.hex-comps-overlay-drawer .hex-champ-name {
-  font-size: 9.5px;
-  max-width: 40px;
+.hex-comps-overlay-drawer .hex-copy-code-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .hex-comps-overlay-drawer .hex-meta-list {
-  max-height: min(340px, calc(100vh - 170px));
+  max-height: min(430px, calc(100vh - 170px));
 }
 
 
