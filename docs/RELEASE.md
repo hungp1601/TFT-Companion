@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v0.6.2 (Latest)
+## What's New in v0.6.6 (Latest)
+
+- **Follow Profile & Today's Session (Tab Profile)**: Follow and persist 1 TFT profile in SQLite (auto-loads on startup), showing current rank, peak rank, previous season rank, and a **Today's Session** summary strip (games played today, avg placement, Top 4%, net LP delta, placement pills) + **Today** match filter.
+- **In-Game Lobby Profile Overlay**: Added a **Lobby** button to the floating overlay bar that detects players in the current TFT match via local LCU / Live Client Data API (no Riot API key required) and fetches their current rank, Top 4% / Win%, avg placement, and previous season rank concurrently.
+- **Overlay Search Focus Fix**: Fixed macOS overlay search inputs losing keyboard focus or clearing search text when clicking outside the drawer or toggling Comps/Items drawers.
+
+### Ghi chú phát hành v0.6.6 (VI)
+
+- **Theo dõi 1 Hồ sơ & Lịch sử trong ngày (Tab Hồ sơ)**: Lưu cố định 1 tài khoản đang theo dõi (tự tải khi mở app), hiển thị rank hiện tại, đỉnh mùa, **rank mùa trước**, cùng thanh tổng kết **Hôm nay** (số trận, hạng TB, Top 4%, tổng LP lời/lỗ, chuỗi thứ hạng) và bộ lọc **Hôm nay**.
+- **Overlay soi Profile 8 người chơi trong trận**: Thêm nút **Lobby** trên thanh Overlay giúp tự động nhận diện người chơi trong trận hiện tại (qua LCU / Live Client Data, không cần Riot API key) và hiển thị rank hiện tại, Top 4% / Tỉ lệ thắng, hạng TB, và rank mùa trước.
+- **Sửa lỗi tìm kiếm trên Overlay**: Khắc phục lỗi mất focus gõ phím và mất từ khoá tìm kiếm khi ấn ra ngoài hoặc đóng/mở bảng Đội hình / Trang bị trên macOS.
+
+---
+
+## What's New in v0.6.2
 
 - **Lightweight Auto Match Recorder (`match_recorder.rs` + `AugmentScannerLib.swift`)**: Automatically detects match start/end (`TFTClient-Mac-Shipping`, excluding lobby) and records H.264 MP4 replays to `~/Movies/HexForge Replays/`. Includes quality presets (**Lite 720p 10fps ~150 MB/30m** default, Balanced, High) and Watch/Delete controls in Settings.
 - **Compact 3-icon Overlay & Full-Team Comps Drawer**: Slimmed the floating overlay bar to 3 icon buttons (Comps, Items, Dashboard) and widened the Comps drawer (`760px`) with wrapping champion rows so full 8–10+ unit boards are visible without horizontal scrolling.
