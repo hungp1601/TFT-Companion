@@ -8,9 +8,10 @@ import { RankDisplay } from "./components/RankDisplay";
 import { PlatformStatus } from "./components/PlatformStatus";
 import { PinnedWidget } from "./components/PinnedWidget";
 import { AugmentTierOverlay } from "./components/AugmentTierOverlay";
-import { MetaCompsPanel } from "./components/MetaCompsPanel";
+import { MetaCompsPanel, hexAssetUrl } from "./components/MetaCompsPanel";
 import { MetaItemsPanel } from "./components/MetaItemsPanel";
 import { MetaAugmentsPanel } from "./components/MetaAugmentsPanel";
+import { LobbyOverlayPanel } from "./components/LobbyOverlayPanel";
 import { MacOsSetupCard } from "./components/MacOsSetupCard";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useDraggable } from "./hooks/useDraggable";
@@ -35,6 +36,17 @@ interface RankInfo {
   league_points?: number;
   queue_type?: string;
 }
+
+interface FollowedProfile {
+  game_name: string;
+  tag_line: string;
+  platform: string;
+  puuid: string;
+  summoner_level: number;
+  profile_icon_id: number;
+}
+
+const FOLLOWED_LS_KEY = "hexforge_followed_profile";
 
 function isTauri(): boolean {
   try { return !!(window as any).__TAURI_INTERNALS__; }
@@ -82,7 +94,11 @@ function App() {
   const [dbPath, setDbPath] = useState("---");
   const [showOverlayComps, setShowOverlayComps] = useState(false);
   const [showOverlayItems, setShowOverlayItems] = useState(false);
+  const [showOverlayLobby, setShowOverlayLobby] = useState(false);
   const [activeTab, setActiveTab] = useState<DashboardTab>("comps");
+  const [followedProfile, setFollowedProfile] = useState<FollowedProfile | null>(null);
+  const [activePlatform, setActivePlatform] = useState<string>("vn2");
+  const [followBusy, setFollowBusy] = useState(false);
 
   const { locale, setLocale, t } = useI18n();
   const windowLabel = useWindowLabel();
@@ -106,9 +122,6 @@ function App() {
       try {
         const { listen } = await import("@tauri-apps/api/event");
         unlisten = await listen<{ reason: string }>("clear-puuid", () => {
-          setPlayer(null);
-          setError(null);
-          setRefreshCounter(0);
           setPinned(false);
         });
       } catch { /* not in Tauri */ }
@@ -156,12 +169,88 @@ function App() {
     }
   };
 
-  const handlePlayerResolved = useCallback((p: PlayerInfo) => {
+  const handlePlayerResolved = useCallback((p: PlayerInfo, platform?: string) => {
     setPlayer(p);
+    if (platform) setActivePlatform(platform.toLowerCase());
     setError(null);
     handleRefreshMatches();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const isViewingFollowed =
+    Boolean(followedProfile) &&
+    Boolean(player) &&
+    followedProfile!.game_name.toLowerCase() === player!.game_name.toLowerCase() &&
+    followedProfile!.tag_line.toLowerCase() === player!.tag_line.toLowerCase();
+
+  const handleFollowCurrent = async () => {
+    if (!player) return;
+    setFollowBusy(true);
+    try {
+      const payload = {
+        gameName: player.game_name,
+        tagLine: player.tag_line,
+        platform: activePlatform,
+        puuid: player.puuid,
+        summonerLevel: player.summoner_level,
+        profileIconId: player.profile_icon_id ?? 0,
+      };
+      let saved: FollowedProfile;
+      if (inTauri) {
+        saved = await tauriInvoke<FollowedProfile>("follow_profile", payload);
+      } else {
+        saved = {
+          game_name: player.game_name,
+          tag_line: player.tag_line,
+          platform: activePlatform,
+          puuid: player.puuid,
+          summoner_level: player.summoner_level,
+          profile_icon_id: player.profile_icon_id ?? 0,
+        };
+        localStorage.setItem(FOLLOWED_LS_KEY, JSON.stringify(saved));
+      }
+      setFollowedProfile(saved);
+    } catch (err) {
+      setError(`Follow failed: ${err}`);
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const handleUnfollow = async () => {
+    setFollowBusy(true);
+    try {
+      if (inTauri) {
+        await tauriInvoke("unfollow_profile");
+      } else {
+        localStorage.removeItem(FOLLOWED_LS_KEY);
+      }
+      setFollowedProfile(null);
+    } catch (err) {
+      setError(`Unfollow failed: ${err}`);
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const handleLoadFollowedProfile = useCallback(
+    async (fp: FollowedProfile) => {
+      try {
+        setActivePlatform(fp.platform || "vn2");
+        const resolved = await tauriInvoke<PlayerInfo>("resolve_player", {
+          gameName: fp.game_name,
+          tagLine: fp.tag_line,
+          platform: fp.platform || "vn2",
+        });
+        setPlayer(resolved);
+        setError(null);
+        setRefreshCounter((c) => c + 1);
+      } catch (err) {
+        setError(`Failed to load followed profile: ${err}`);
+      }
+    },
+    []
+  );
 
   const handlePin = () => {
     if (!player) return;
@@ -185,13 +274,39 @@ function App() {
     tauriInvoke("show_dashboard");
   };
 
-  // On mount (overlay or dashboard), restore player state from backend
+  // On mount (overlay or dashboard), restore player & followed profile from backend
   useEffect(() => {
-    if (!inTauri) return;
-    tauriInvoke<PlayerInfo | null>("get_active_player").then((p) => {
-      if (p) setPlayer(p);
-    }).catch(() => {});
-  }, [inTauri]);
+    let cancelled = false;
+    async function restore() {
+      if (inTauri) {
+        const [active, followed] = await Promise.all([
+          tauriInvoke<PlayerInfo | null>("get_active_player").catch(() => null),
+          tauriInvoke<FollowedProfile | null>("get_followed_profile").catch(() => null),
+        ]);
+        if (cancelled) return;
+        if (followed) {
+          setFollowedProfile(followed);
+          setActivePlatform(followed.platform || "vn2");
+        }
+        if (active) {
+          setPlayer(active);
+        } else if (followed && !isOverlay) {
+          handleLoadFollowedProfile(followed);
+        }
+      } else {
+        try {
+          const raw = localStorage.getItem(FOLLOWED_LS_KEY);
+          if (raw) {
+            const fp = JSON.parse(raw) as FollowedProfile;
+            setFollowedProfile(fp);
+            setActivePlatform(fp.platform || "vn2");
+          }
+        } catch { /* ignore */ }
+      }
+    }
+    restore();
+    return () => { cancelled = true; };
+  }, [inTauri, isOverlay, handleLoadFollowedProfile]);
 
   // Reactively listen for player-updated events from Rust (all windows update)
   useEffect(() => {
@@ -289,7 +404,7 @@ function App() {
   // Sync overlay hit-test area: draggable pill rect when idle, full window while dragging or any drawer open
   useEffect(() => {
     if (!inTauri || !isOverlay) return;
-    if (showOverlayComps || showOverlayItems) {
+    if (showOverlayComps || showOverlayItems || showOverlayLobby) {
       tauriInvoke("set_panel_size", {
         x: 0,
         y: 0,
@@ -309,7 +424,7 @@ function App() {
       tauriInvoke("set_panel_size", {
         x: Math.max(0, Math.round(pillDrag.pos.x - 8)),
         y: Math.max(0, Math.round(pillDrag.pos.y - 8)),
-        width: 140,
+        width: 180,
         height: 48,
         interactive: false,
       }).catch(() => {});
@@ -319,10 +434,32 @@ function App() {
     isOverlay,
     showOverlayComps,
     showOverlayItems,
+    showOverlayLobby,
     pillDrag.dragging,
     pillDrag.pos.x,
     pillDrag.pos.y,
   ]);
+
+  // Recover overlay keyboard focus whenever user clicks any search/input inside overlay after clicking outside
+  useEffect(() => {
+    if (!inTauri || !isOverlay) return;
+    const onPointerDownCapture = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inputEl = target?.closest("input, textarea, select") as HTMLElement | null;
+      if (inputEl) {
+        tauriInvoke("focus_overlay_input")
+          .then(() => {
+            inputEl.focus();
+            setTimeout(() => inputEl.focus(), 40);
+          })
+          .catch(() => {
+            inputEl.focus();
+          });
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDownCapture, true);
+    return () => window.removeEventListener("pointerdown", onPointerDownCapture, true);
+  }, [inTauri, isOverlay]);
 
   // Close overlay drawers on Escape
   useEffect(() => {
@@ -331,6 +468,7 @@ function App() {
       if (e.key === "Escape") {
         setShowOverlayComps(false);
         setShowOverlayItems(false);
+        setShowOverlayLobby(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -362,6 +500,7 @@ function App() {
           onClick={() => {
             setShowOverlayComps((v) => !v);
             setShowOverlayItems(false);
+            setShowOverlayLobby(false);
           }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -379,6 +518,7 @@ function App() {
           onClick={() => {
             setShowOverlayItems((v) => !v);
             setShowOverlayComps(false);
+            setShowOverlayLobby(false);
           }}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -386,6 +526,24 @@ function App() {
             <path d="m13 19 6-6" />
             <path d="m16 16 4 4" />
             <path d="m19 21 2-2" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${showOverlayLobby ? "hex-overlay-pillbtn-active" : ""}`}
+          title={t("lobby.title")}
+          aria-label={t("lobby.title")}
+          onClick={() => {
+            setShowOverlayLobby((v) => !v);
+            setShowOverlayComps(false);
+            setShowOverlayItems(false);
+          }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
           </svg>
         </button>
         <button
@@ -416,6 +574,12 @@ function App() {
         )}
         {showOverlayItems && (
           <MetaItemsPanel overlayMode onClose={() => setShowOverlayItems(false)} />
+        )}
+        {showOverlayLobby && (
+          <LobbyOverlayPanel
+            platform={followedProfile?.platform}
+            onClose={() => setShowOverlayLobby(false)}
+          />
         )}
 
         {pinned && player && (
@@ -454,28 +618,60 @@ function App() {
       {!pinned && <DashboardHeader />}
 
       <main className="hex-shell-main" style={pinned ? { paddingTop: 8 } : undefined}>
-        {!pinned && activeTab === "comps" && inTauri && (
+        {!pinned && activeTab === "comps" && (
           <div className="hex-tab-pane">
             <MetaCompsPanel />
           </div>
         )}
 
-        {!pinned && activeTab === "items" && inTauri && (
+        {!pinned && activeTab === "items" && (
           <div className="hex-tab-pane">
             <MetaItemsPanel />
           </div>
         )}
 
-        {!pinned && activeTab === "augments" && inTauri && (
+        {!pinned && activeTab === "augments" && (
           <div className="hex-tab-pane">
             <MetaAugmentsPanel />
           </div>
         )}
 
-        {(!inTauri || pinned || activeTab === "profile") && (
+        {(pinned || activeTab === "profile") && (
           <div className="hex-tab-pane hex-profile-pane">
             <PlayerSearch onPlayerResolved={handlePlayerResolved} onError={setError} />
             {error && <div className="hex-error">{error}</div>}
+
+            {followedProfile && !isViewingFollowed && !pinned && (
+              <div className="hex-followed-banner">
+                <div className="hex-followed-banner-info">
+                  <span className="hex-followed-star">★</span>
+                  <span className="hex-followed-label">{t("profile.followedLabel")}:</span>
+                  <strong>
+                    {followedProfile.game_name}#{followedProfile.tag_line}
+                  </strong>
+                  <span className="hex-followed-plat">
+                    {followedProfile.platform.toUpperCase()}
+                  </span>
+                </div>
+                <div className="hex-followed-banner-actions">
+                  <button
+                    type="button"
+                    className="hex-small-btn"
+                    onClick={() => handleLoadFollowedProfile(followedProfile)}
+                  >
+                    {t("profile.viewFollowed")}
+                  </button>
+                  <button
+                    type="button"
+                    className="hex-small-btn hex-btn-danger-ghost"
+                    onClick={handleUnfollow}
+                    disabled={followBusy}
+                  >
+                    {t("profile.unfollow")}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {player && !pinned && (
               <div className="hex-dashboard">
@@ -483,7 +679,7 @@ function App() {
                   <div className="hex-profile-name" style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     {player.profile_icon_id ? (
                       <img
-                        src={`hexasset://localhost/16.23.1/img/profileicon/${player.profile_icon_id}.png`}
+                        src={hexAssetUrl("16.23.1", "profileicon", `${player.profile_icon_id}.png`)}
                         alt=""
                         style={{
                           width: 36,
@@ -499,15 +695,39 @@ function App() {
                       <span className="hex-profile-level">Lv.{player.summoner_level}</span>
                     </span>
                   </div>
-                  {tftState === "attached" && (
-                    <button
-                      className="hex-pin-btn"
-                      onClick={handlePin}
-                      title={t("action.pinOverlay")}
-                    >
-                      {t("action.pinOverlay")}
-                    </button>
-                  )}
+                  <div className="hex-profile-header-actions">
+                    {isViewingFollowed ? (
+                      <>
+                        <span className="hex-following-pill">★ {t("profile.following")}</span>
+                        <button
+                          type="button"
+                          className="hex-small-btn hex-btn-danger-ghost"
+                          onClick={handleUnfollow}
+                          disabled={followBusy}
+                        >
+                          {t("profile.unfollow")}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="hex-follow-btn"
+                        onClick={handleFollowCurrent}
+                        disabled={followBusy}
+                      >
+                        ★ {followedProfile ? t("profile.switchFollow") : t("profile.follow")}
+                      </button>
+                    )}
+                    {tftState === "attached" && (
+                      <button
+                        className="hex-pin-btn"
+                        onClick={handlePin}
+                        title={t("action.pinOverlay")}
+                      >
+                        {t("action.pinOverlay")}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <PlatformStatus key={`status-${refreshCounter}`} />
@@ -552,18 +772,16 @@ function App() {
         {!pinned && activeTab === "settings" && (
           <div className="hex-tab-pane hex-settings-pane">
             {inTauri && <MacOsSetupCard />}
-            {inTauri && (
-              <section className="hex-meta-card">
-                <div className="hex-meta-header">
-                  <h3 className="hex-meta-title">{t("settings.diagnostics")}</h3>
-                  <span className="hex-diag-pill">{apiMode}</span>
-                </div>
-                <div className="hex-diag-row">
-                  <span className="hex-diag-lbl">{t("settings.sqliteCache")}</span>
-                  <code className="hex-diag-val">{dbPath}</code>
-                </div>
-              </section>
-            )}
+            <section className="hex-meta-card">
+              <div className="hex-meta-header">
+                <h3 className="hex-meta-title">{t("settings.diagnostics")}</h3>
+                <span className="hex-diag-pill">{inTauri ? apiMode : "BROWSER"}</span>
+              </div>
+              <div className="hex-diag-row">
+                <span className="hex-diag-lbl">{t("settings.sqliteCache")}</span>
+                <code className="hex-diag-val">{inTauri ? dbPath : "N/A (Browser preview)"}</code>
+              </div>
+            </section>
           </div>
         )}
       </main>

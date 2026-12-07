@@ -10,6 +10,9 @@ interface RankInfo {
   queue_type?: string;
   rating_numeric?: number;
   peak_rating?: string;
+  prev_season_set?: string;
+  prev_season_rank?: string;
+  prev_season_peak?: string;
 }
 
 interface ServerCutoffs {
@@ -87,9 +90,20 @@ export function RankDisplay() {
               {tftRank.wins || 0}W {tftRank.losses || 0}L ({wr}%) · {total} {t("comps.games")}
             </span>
           </div>
-          {peak && (
-            <div className="hex-rank-peak">
-              {t("profile.peakRank")}: <strong>{peak}</strong>
+          {(peak || tftRank.prev_season_rank || tftRank.prev_season_peak) && (
+            <div className="hex-rank-peak" style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px" }}>
+              {peak && (
+                <span>
+                  {t("profile.peakRank")}: <strong>{peak}</strong>
+                </span>
+              )}
+              {(tftRank.prev_season_peak || tftRank.prev_season_rank) && (
+                <span>
+                  {t("profile.prevSeason")}
+                  {tftRank.prev_season_set ? ` (${tftRank.prev_season_set})` : ""}:{" "}
+                  <strong>{tftRank.prev_season_peak || tftRank.prev_season_rank}</strong>
+                </span>
+              )}
             </div>
           )}
         </div>

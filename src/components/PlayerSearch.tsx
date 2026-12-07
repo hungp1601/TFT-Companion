@@ -10,7 +10,7 @@ interface PlayerInfo {
 }
 
 interface Props {
-  onPlayerResolved: (player: PlayerInfo) => void;
+  onPlayerResolved: (player: PlayerInfo, platform: string) => void;
   onError: (error: string | null) => void;
 }
 
@@ -86,7 +86,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         tagLine.trim(),
         server
       );
-      onPlayerResolved(player);
+      onPlayerResolved(player, server);
     } catch (err) {
       onError(String(err));
     } finally {

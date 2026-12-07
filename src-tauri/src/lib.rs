@@ -7,6 +7,7 @@ mod api;
 mod augment_scanner;
 mod commands;
 mod db;
+mod lobby;
 mod logger;
 mod match_recorder;
 mod meta_data;
@@ -445,6 +446,11 @@ pub fn run() {
             commands::show_dashboard,
             commands::resize_overlay,
             commands::set_panel_size,
+            commands::focus_overlay_input,
+            commands::get_followed_profile,
+            commands::follow_profile,
+            commands::unfollow_profile,
+            commands::get_lobby_players,
             commands::get_api_mode,
             commands::get_db_path,
             commands::get_active_player,

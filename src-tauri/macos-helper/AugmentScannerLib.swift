@@ -253,8 +253,8 @@ private func computeRegionFingerprint(_ image: CGImage) -> UInt64 {
 }
 
 private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
-    let topHeaderBox = CropBox(x: 0.30, y: max(0.04, 0.08 + yOffset), w: 0.40, h: 0.20)
-    let armoryHeaderBox = CropBox(x: 0.36, y: 0.695, w: 0.28, h: 0.125)
+    let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
+    let armoryHeaderBox = CropBox(x: 0.34, y: 0.68, w: 0.32, h: 0.16)
 
     let topHeaderImg = cropUiCentered(image, box: topHeaderBox)
     let armoryHeaderImg = cropUiCentered(image, box: armoryHeaderBox)
@@ -282,7 +282,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             headerMatched = true
             if let relY = midYInCrop, abs(yOffset) < 0.0001 {
                 let frameHeaderY = topHeaderBox.y + relY * topHeaderBox.h
-                effectiveYOffset = max(-0.06, min(0.06, frameHeaderY - 0.210))
+                effectiveYOffset = max(-0.10, min(0.10, frameHeaderY - 0.210))
             }
         }
     }
@@ -303,8 +303,8 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     }
 
     let bandBox = isBottomArmory
-        ? CropBox(x: 0.15, y: 0.835, w: 0.70, h: 0.125)
-        : CropBox(x: 0.18, y: max(0.10, 0.476 + effectiveYOffset), w: 0.64, h: 0.075)
+        ? CropBox(x: 0.15, y: 0.825, w: 0.70, h: 0.145)
+        : CropBox(x: 0.18, y: max(0.10, 0.466 + effectiveYOffset), w: 0.64, h: 0.095)
 
     let slots: [SlotResult]
     if let bandImg = cropUiCentered(image, box: bandBox) {
@@ -328,43 +328,56 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
 @available(macOS 14.0, *)
 private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     let filter: SCContentFilter
     let width: Int
     let height: Int
+    var targetFrame: CGRect? = nil
 
-    if windowID > 0, let targetWin = content.windows.first(where: { $0.windowID == windowID }) {
+    let findTftWindow: (SCShareableContent) -> SCWindow? = { sc in
+        if windowID > 0, let w = sc.windows.first(where: { $0.windowID == windowID }) {
+            return w
+        }
+        return sc.windows.first(where: {
+            let owner = $0.owningApplication?.applicationName ?? ""
+            let bundle = $0.owningApplication?.bundleIdentifier ?? ""
+            let title = $0.title ?? ""
+            return (owner.localizedCaseInsensitiveContains("League")
+                || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
+                || owner.localizedCaseInsensitiveContains("TFTClient")
+                || bundle.localizedCaseInsensitiveContains("teamfighttactics")
+                || title.localizedCaseInsensitiveContains("League of Legends")
+                || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
+                && $0.frame.width >= 400 && $0.frame.height >= 300
+        })
+    }
+
+    var matchedWin = findTftWindow(content)
+    if matchedWin == nil {
+        // Retry including off-screen/fullscreen Space windows (important on MacBook Pro fullscreen)
+        content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        matchedWin = findTftWindow(content)
+    }
+
+    if let targetWin = matchedWin {
         filter = SCContentFilter(desktopIndependentWindow: targetWin)
-        width = max(1, Int(targetWin.frame.width))
-        height = max(1, Int(targetWin.frame.height))
-    } else if let tftWin = content.windows.first(where: {
-        let owner = $0.owningApplication?.applicationName ?? ""
-        let bundle = $0.owningApplication?.bundleIdentifier ?? ""
-        let title = $0.title ?? ""
-        return (owner.localizedCaseInsensitiveContains("League")
-            || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
-            || owner.localizedCaseInsensitiveContains("TFTClient")
-            || bundle.localizedCaseInsensitiveContains("teamfighttactics")
-            || title.localizedCaseInsensitiveContains("League of Legends")
-            || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
-            && $0.frame.width >= 400 && $0.frame.height >= 300
-    }) {
-        filter = SCContentFilter(desktopIndependentWindow: tftWin)
-        width = max(1, Int(tftWin.frame.width))
-        height = max(1, Int(tftWin.frame.height))
+        width = max(2, Int(targetWin.frame.width))
+        height = max(2, Int(targetWin.frame.height))
+        targetFrame = targetWin.frame
     } else if let display = content.displays.first {
         filter = SCContentFilter(display: display, excludingWindows: [])
-        width = display.width
-        height = display.height
+        width = max(2, display.width)
+        height = max(2, display.height)
     } else {
         throw NSError(domain: "AugmentScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: "No capturable display or window found"])
     }
 
     let config = SCStreamConfiguration()
-    // Cap capture resolution to 1280px wide (4x less GPU/RAM bandwidth on 2560x1440 while keeping Vision OCR crisp)
-    let scale = min(1.0, 1280.0 / Double(max(1, width)))
-    config.width = max(1, Int(Double(width) * scale))
-    config.height = max(1, Int(Double(height) * scale))
+    // Cap capture resolution to 1600px wide (crisp Retina OCR on 3024x1964 while keeping bandwidth low)
+    let scale = min(1.0, 1600.0 / Double(max(1, width)))
+    config.width = max(2, (Int(Double(width) * scale) / 2) * 2)
+    config.height = max(2, (Int(Double(height) * scale) / 2) * 2)
+    config.scalesToFit = true
     config.showsCursor = false
 
     do {
@@ -375,11 +388,15 @@ private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
             throw error
         }
         // Fallback to capturing the display containing TFT if single-window Metal surface is transiently busy
-        if let display = content.displays.first {
+        let fallbackDisplay = targetFrame.flatMap { tf in
+            content.displays.first(where: { $0.frame.intersects(tf) })
+        } ?? content.displays.first
+        if let display = fallbackDisplay {
             let dispFilter = SCContentFilter(display: display, excludingWindows: [])
-            let dScale = min(1.0, 1280.0 / Double(max(1, display.width)))
-            config.width = max(1, Int(Double(display.width) * dScale))
-            config.height = max(1, Int(Double(display.height) * dScale))
+            let dScale = min(1.0, 1600.0 / Double(max(1, display.width)))
+            config.width = max(2, (Int(Double(display.width) * dScale) / 2) * 2)
+            config.height = max(2, (Int(Double(display.height) * dScale) / 2) * 2)
+            config.scalesToFit = true
             return try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config)
         }
         throw error
@@ -545,6 +562,7 @@ private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDele
         let config = SCStreamConfiguration()
         config.width = encW
         config.height = encH
+        config.scalesToFit = true
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(safeFps))
         config.queueDepth = 3
         config.showsCursor = true
