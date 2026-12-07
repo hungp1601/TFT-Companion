@@ -1409,3 +1409,170 @@ pub fn copy_to_clipboard(text: String) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// ── APP UPDATES (GitHub Releases) ────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppUpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub release_notes: String,
+    pub published_at: String,
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let cleaned = raw
+        .trim()
+        .trim_start_matches(|c: char| !c.is_ascii_digit());
+    let core = cleaned.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.');
+    let major = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver_tuple(latest) > parse_semver_tuple(current)
+}
+
+/// Return the running app's compiled semver string.
+#[tauri::command]
+pub fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Check GitHub Releases for a newer version of HexForge Companion.
+/// Works even when signed Tauri updater artifacts (`latest.json`) are not published.
+#[tauri::command]
+pub async fn check_app_update() -> Result<AppUpdateCheckResult, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let url = "https://api.github.com/repos/hungp1601/TFT-Companion/releases/latest";
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent(format!("HexForge-Companion/{}", current_version))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+    let resp = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("Network error while checking updates: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API returned HTTP {}", resp.status()));
+    }
+
+    let root: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid GitHub release payload: {}", e))?;
+
+    let raw_tag = root
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .ok_or("Latest release is missing tag_name")?;
+    let latest_version = raw_tag
+        .trim()
+        .trim_start_matches("hexforge-v")
+        .trim_start_matches('v')
+        .to_string();
+
+    let release_url = root
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/hungp1601/TFT-Companion/releases/latest")
+        .to_string();
+
+    let release_notes = root
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let published_at = root
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let download_url = root
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|assets| {
+            #[cfg(target_os = "macos")]
+            let preferred_exts: &[&str] = &[".dmg"];
+            #[cfg(target_os = "windows")]
+            let preferred_exts: &[&str] = &[".exe", ".msi"];
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let preferred_exts: &[&str] = &[".AppImage", ".deb"];
+
+            for ext in preferred_exts {
+                if let Some(found) = assets.iter().find_map(|a| {
+                    let name = a.get("name")?.as_str()?;
+                    if name.ends_with(ext) {
+                        a.get("browser_download_url")?.as_str().map(String::from)
+                    } else {
+                        None
+                    }
+                }) {
+                    return Some(found);
+                }
+            }
+            None
+        });
+
+    let has_update = is_newer_version(&latest_version, &current_version);
+    hlog!(
+        "Update check: current={} latest={} has_update={}",
+        current_version,
+        latest_version,
+        has_update
+    );
+
+    Ok(AppUpdateCheckResult {
+        current_version,
+        latest_version,
+        has_update,
+        release_url,
+        download_url,
+        release_notes,
+        published_at,
+    })
+}
+
+/// Open an HTTPS URL in the user's default browser.
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https:// URLs are allowed".into());
+    }
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open")
+        .arg(&url)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {}", e))?;
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .status()
+        .map_err(|e| format!("Failed to open URL: {}", e))?;
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open")
+        .arg(&url)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {}", e))?;
+
+    if !status.success() {
+        return Err(format!("Browser opener exited with {}", status));
+    }
+    Ok(())
+}

@@ -35,10 +35,34 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Determine Tauri build args
+        id: build_args
+        shell: bash
+        env:
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_UPDATER_KEY" = "true" ]; then
+            echo 'args=--bundles dmg,app --target aarch64-apple-darwin' >> "$GITHUB_OUTPUT"
+          else
+            echo 'args=--bundles dmg --target aarch64-apple-darwin --config '\''{"bundle":{"createUpdaterArtifacts":false}}'\''' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build Tauri app (macOS Apple Silicon .dmg)
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Persistent macOS code signing (Developer ID or fixed self-signed .p12)
+          # Prevents macOS TCC from re-prompting Screen Recording on every update.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # Optional Apple Notarization (only when using an Apple Developer ID cert)
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Optional Tauri Updater signing key (generates latest.json + .app.tar.gz.sig)
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "HexForge Companion v__VERSION__"
@@ -60,4 +84,4 @@ jobs:
             4. See [docs/INSTALL_MACOS.md](https://github.com/hungp1601/TFT-Companion/blob/main/docs/INSTALL_MACOS.md) for Homebrew Cask and full instructions.
           releaseDraft: false
           prerelease: false
-          args: '--bundles dmg --target aarch64-apple-darwin --config ''{"bundle":{"createUpdaterArtifacts":false}}'''
+          args: ${{ steps.build_args.outputs.args }}
