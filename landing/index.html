@@ -3,29 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HexForge Companion — Overlay Đấu Trường Chân Lý Siêu Nhẹ</title>
-  <meta name="description" content="Ứng dụng Overlay Đấu Trường Chân Lý (TFT) siêu nhẹ cho macOS. Quét Lõi & Kho Trang Bị bằng Apple Vision OCR, soi Lobby 8 người chơi, theo dõi hồ sơ & MetaTFT trực tiếp. Không Overwolf, không telemetry." />
+  <title>HexForge Companion — Overlay Đấu Trường Chân Lý cho macOS</title>
+  <meta name="description" content="Overlay Đấu Trường Chân Lý (TFT) mã nguồn mở cho macOS. Quét Lõi & Kho Trang Bị bằng Apple Vision OCR, soi Lobby 8 người chơi, theo dõi hồ sơ & đồng bộ MetaTFT trực tiếp." />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="HexForge Companion — Overlay TFT Siêu Nhẹ" />
-  <meta property="og:description" content="Quét Lõi & Trang Bị bằng Apple Vision OCR, soi Lobby 8 người chơi, theo dõi hồ sơ & MetaTFT trực tiếp. Mã nguồn mở Rust + Tauri v2." />
+  <meta property="og:title" content="HexForge Companion — Overlay TFT cho macOS" />
+  <meta property="og:description" content="Quét Lõi & Trang Bị bằng Apple Vision OCR, soi Lobby 8 người chơi, theo dõi hồ sơ & MetaTFT trực tiếp. Rust + Tauri v2, mã nguồn mở." />
   <meta property="og:image" content="/assets/overlay-augments.jpg" />
   <link rel="icon" type="image/png" href="/assets/icon.png" />
 
   <style>
     :root {
-      --bg: #070a12;
-      --bg-elevated: #0e1320;
-      --bg-card: rgba(255, 255, 255, 0.03);
-      --border: rgba(255, 255, 255, 0.08);
-      --border-gold: rgba(200, 168, 78, 0.38);
-      --text: #eef2f8;
-      --text-dim: #94a3b8;
-      --text-muted: #64748b;
-      --gold: #d4b054;
-      --gold-bright: #f0cf74;
-      --blue: #38bdf8;
-      --green: #4ade80;
-      --radius: 14px;
+      color-scheme: dark;
+      --bg: #090c12;
+      --surface: #101520;
+      --surface-hover: #161d2c;
+      --border: #1e2738;
+      --border-strong: #2d3a52;
+      --text: #eef2f7;
+      --text-secondary: #a8b5c8;
+      --text-muted: #8b9ab0;
+      --gold: #c8a84e;
+      --gold-hover: #d7ba64;
+      --gold-ink: #090c12;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 24px;
+      --space-6: 32px;
+      --space-8: 48px;
+      --space-10: 72px;
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -33,654 +43,747 @@
     body {
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 15px;
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
-      overflow-x: hidden;
+      accent-color: var(--gold);
+    }
+    ::selection {
+      background: rgba(200, 168, 78, 0.28);
+      color: var(--text);
     }
     a { color: inherit; text-decoration: none; }
     img { max-width: 100%; display: block; }
+    button { font-family: inherit; }
+
+    /* Web floor: visible keyboard focus on every interactive element */
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      background: var(--gold);
+      color: var(--gold-ink);
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      z-index: 200;
+    }
+    .skip-link:focus { left: 12px; }
 
     .container {
       width: 100%;
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 0 auto;
-      padding: 0 24px;
+      padding: 0 var(--space-5);
     }
 
-    /* ── Sticky Top Menu ───────────────────────────────── */
+    /* ── Header / Navigation ───────────────────────────── */
     .site-header {
       position: sticky;
       top: 0;
       z-index: 100;
-      background: rgba(7, 10, 18, 0.84);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: rgba(9, 12, 18, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-bottom: 1px solid var(--border);
     }
     .header-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 64px;
-      gap: 16px;
+      min-height: 60px;
+      gap: var(--space-4);
     }
     .brand {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 800;
-      font-size: 17px;
-      letter-spacing: -0.02em;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
     }
     .brand img {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      border: 1px solid var(--border-gold);
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
     }
     .brand-accent { color: var(--gold); }
 
-    .nav-links {
+    .nav-desktop {
       display: flex;
       align-items: center;
-      gap: 26px;
+      gap: var(--space-5);
     }
-    .nav-links a {
+    .nav-desktop a {
       font-size: 14px;
       font-weight: 500;
-      color: var(--text-dim);
-      transition: color 140ms ease;
+      color: var(--text-secondary);
+      padding: 6px 2px;
+      transition: color 120ms ease;
     }
-    .nav-links a:hover { color: var(--text); }
+    .nav-desktop a:hover { color: var(--text); }
 
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: var(--space-2);
     }
     .lang-btn {
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      color: var(--text-dim);
+      background: transparent;
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
       font-size: 12px;
       font-weight: 600;
+      min-height: 36px;
       padding: 6px 10px;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       cursor: pointer;
-      transition: all 140ms ease;
+      transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
     }
-    .lang-btn:hover { color: var(--text); border-color: rgba(255,255,255,0.2); }
+    .lang-btn:hover {
+      color: var(--text);
+      background: var(--surface);
+    }
 
+    /* Native mobile menu using <details> — accessible, zero JS */
+    .nav-mobile {
+      display: none;
+      position: relative;
+    }
+    .nav-mobile summary {
+      list-style: none;
+      cursor: pointer;
+      min-width: 40px;
+      min-height: 36px;
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-mobile summary::-webkit-details-marker { display: none; }
+    .nav-mobile-panel {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 210px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: var(--space-2);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+    .nav-mobile-panel a {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .nav-mobile-panel a:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    /* ── Buttons ───────────────────────────────────────── */
     .btn-primary {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      background: linear-gradient(135deg, #e0be62, #bd9236);
-      color: #090c14;
-      font-weight: 700;
+      min-height: 44px;
+      padding: 0 20px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: var(--gold);
+      color: var(--gold-ink);
       font-size: 14px;
-      padding: 10px 18px;
-      border-radius: 10px;
-      border: none;
+      font-weight: 700;
       cursor: pointer;
-      transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
-      box-shadow: 0 8px 24px rgba(200, 168, 78, 0.2);
+      transition: background-color 120ms ease, transform 80ms ease;
     }
-    .btn-primary:hover {
-      filter: brightness(1.07);
-      transform: translateY(-1px);
+    .btn-primary:hover { background: var(--gold-hover); }
+    .btn-primary:active { transform: scale(0.985); }
+
+    .btn-header {
+      min-height: 36px;
+      padding: 0 14px;
+      font-size: 13px;
+      border-radius: var(--radius-sm);
     }
+
     .btn-secondary {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      background: rgba(255, 255, 255, 0.05);
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
       color: var(--text);
-      font-weight: 600;
       font-size: 14px;
-      padding: 10px 18px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
+      font-weight: 600;
       cursor: pointer;
-      transition: background 140ms ease, border-color 140ms ease;
+      transition: background-color 120ms ease, border-color 120ms ease;
     }
     .btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.09);
-      border-color: rgba(255, 255, 255, 0.2);
+      background: var(--surface-hover);
+      border-color: #3f506e;
     }
-    .btn-lg { padding: 13px 24px; font-size: 15px; border-radius: 12px; }
 
-    /* ── Hero ──────────────────────────────────────────── */
+    /* ── Split Hero (Product First, Above the Fold) ────── */
     .hero {
-      position: relative;
-      padding: 84px 0 64px;
-      text-align: center;
-      background:
-        radial-gradient(ellipse 70% 50% at 50% -10%, rgba(212, 176, 84, 0.14), transparent 70%),
-        radial-gradient(ellipse 50% 40% at 85% 20%, rgba(56, 189, 248, 0.08), transparent 65%);
+      padding: var(--space-8) 0 var(--space-10);
+      border-bottom: 1px solid var(--border);
     }
-    .version-pill {
-      display: inline-flex;
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: var(--space-8);
       align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(212, 176, 84, 0.1);
-      border: 1px solid var(--border-gold);
-      color: var(--gold-bright);
-      font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 22px;
     }
-    .version-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
+    .hero-meta {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+      margin-bottom: var(--space-3);
     }
     .hero h1 {
-      font-size: clamp(34px, 5.4vw, 56px);
+      font-size: clamp(30px, 3.8vw, 44px);
       font-weight: 800;
-      line-height: 1.12;
-      letter-spacing: -0.03em;
-      max-width: 820px;
-      margin: 0 auto 20px;
+      line-height: 1.14;
+      letter-spacing: -0.025em;
+      margin-bottom: var(--space-4);
     }
-    .hero h1 .gold {
-      background: linear-gradient(135deg, #f5d98a, #c89d3c);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-    .hero-sub {
-      font-size: clamp(15px, 2vw, 18px);
-      color: var(--text-dim);
-      max-width: 660px;
-      margin: 0 auto 32px;
+    .hero-lead {
+      font-size: 16px;
+      color: var(--text-secondary);
+      margin-bottom: var(--space-5);
+      max-width: 52ch;
     }
     .hero-actions {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 12px;
       flex-wrap: wrap;
-      margin-bottom: 28px;
+      gap: var(--space-3);
+      margin-bottom: var(--space-5);
     }
-    .hero-pills {
+    .hero-facts {
       display: flex;
-      justify-content: center;
       flex-wrap: wrap;
-      gap: 10px;
-      margin-bottom: 48px;
-    }
-    .hero-pill {
-      font-size: 12px;
-      color: var(--text-dim);
-      padding: 5px 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.035);
-      border: 1px solid var(--border);
-    }
-    .hero-pill strong { color: var(--text); }
-
-    /* ── Screenshot Showcase ───────────────────────────── */
-    .showcase-wrap {
-      max-width: 980px;
-      margin: 0 auto;
-    }
-    .showcase-tabs {
-      display: inline-flex;
-      gap: 6px;
-      padding: 5px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border);
-      margin-bottom: 18px;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
-    .showcase-tab {
-      background: transparent;
-      border: none;
-      color: var(--text-dim);
+      gap: 6px 18px;
+      list-style: none;
       font-size: 13px;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border);
+      padding-top: var(--space-4);
+    }
+    .hero-facts strong {
+      color: var(--text-secondary);
       font-weight: 600;
-      padding: 8px 16px;
-      border-radius: 8px;
-      cursor: pointer;
-      transition: all 140ms ease;
     }
-    .showcase-tab:hover { color: var(--text); }
-    .showcase-tab.active {
-      background: rgba(212, 176, 84, 0.16);
-      color: var(--gold-bright);
-      box-shadow: inset 0 0 0 1px var(--border-gold);
+
+    /* ── Product Screenshot Switcher ───────────────────── */
+    .shot-panel {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
     }
-    .showcase-frame {
-      position: relative;
-      border-radius: 16px;
+    .shot-frame {
+      border-radius: var(--radius-lg);
       overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      background: #0b101d;
-      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }
-    .showcase-frame img {
+    .shot-frame img {
       width: 100%;
       height: auto;
       display: none;
     }
-    .showcase-frame img.active { display: block; }
+    .shot-frame img.active { display: block; }
 
-    /* ── Sections ──────────────────────────────────────── */
-    section.block {
-      padding: 84px 0;
+    .shot-tabs {
+      display: flex;
+      gap: var(--space-2);
+      flex-wrap: wrap;
     }
-    .section-head {
-      text-align: center;
-      max-width: 640px;
-      margin: 0 auto 48px;
+    .shot-tab {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
     }
-    .section-eyebrow {
-      font-size: 12px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.1em;
+    .shot-tab:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .shot-tab[aria-selected="true"] {
+      background: var(--surface);
       color: var(--gold);
-      margin-bottom: 10px;
+      border-color: var(--gold);
     }
-    .section-head h2 {
-      font-size: clamp(26px, 3.6vw, 36px);
+
+    /* ── Feature Ledger (No Icon-in-Tinted-Square Cards) ─ */
+    .section-block {
+      padding: var(--space-10) 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: var(--space-5);
+      margin-bottom: var(--space-6);
+      flex-wrap: wrap;
+    }
+    .section-header h2 {
+      font-size: clamp(22px, 3vw, 30px);
       font-weight: 800;
       letter-spacing: -0.02em;
-      margin-bottom: 12px;
+      line-height: 1.2;
     }
-    .section-head p {
-      color: var(--text-dim);
-      font-size: 15px;
+    .section-header p {
+      color: var(--text-secondary);
+      max-width: 48ch;
+      font-size: 14.5px;
     }
 
-    /* ── Features Grid ─────────────────────────────────── */
-    .features-grid {
+    .feature-ledger {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 18px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      border-top: 1px solid var(--border);
     }
-    .feature-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 26px 24px;
-      transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+    .feature-row {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: var(--space-3);
+      padding: var(--space-5) var(--space-5) var(--space-5) 0;
+      border-bottom: 1px solid var(--border);
     }
-    .feature-card:hover {
-      border-color: var(--border-gold);
-      background: rgba(255, 255, 255, 0.045);
-      transform: translateY(-2px);
+    .feature-row:nth-child(even) {
+      padding-left: var(--space-5);
+      padding-right: 0;
+      border-left: 1px solid var(--border);
     }
-    .feature-icon {
-      width: 42px;
-      height: 42px;
-      border-radius: 10px;
-      background: rgba(212, 176, 84, 0.12);
-      border: 1px solid var(--border-gold);
-      color: var(--gold-bright);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 16px;
+    .feature-num {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+      padding-top: 2px;
     }
-    .feature-card h3 {
+    .feature-row h3 {
       font-size: 16px;
       font-weight: 700;
-      margin-bottom: 8px;
+      margin-bottom: 6px;
     }
-    .feature-card p {
-      font-size: 13.5px;
-      color: var(--text-dim);
-      line-height: 1.6;
+    .feature-row p {
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.55;
     }
 
     /* ── Download Section ──────────────────────────────── */
-    .download-block {
-      background: linear-gradient(180deg, rgba(14, 19, 32, 0.45), rgba(7, 10, 18, 0.95));
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-    }
     .download-grid {
       display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 20px;
-      align-items: stretch;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+      gap: var(--space-6);
+      align-items: start;
     }
-    .dl-card {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px;
+    .dl-panel {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: var(--space-6);
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-4);
     }
-    .dl-card.featured {
-      border-color: var(--border-gold);
-      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+    .dl-panel-subtle {
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: var(--space-6);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
     }
-    .dl-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      width: fit-content;
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(74, 222, 128, 0.12);
-      color: var(--green);
-      border: 1px solid rgba(74, 222, 128, 0.3);
-    }
-    .dl-card h3 {
-      font-size: 20px;
-      font-weight: 800;
-    }
-    .dl-meta {
+    .dl-kicker {
       font-size: 13px;
-      color: var(--text-dim);
+      font-weight: 600;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
     }
-    .code-box {
+    .dl-panel h3,
+    .dl-panel-subtle h3 {
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .dl-desc {
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .cmd-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      background: #060910;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 12px;
-      color: #cbd5e1;
+      gap: var(--space-3);
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
       overflow-x: auto;
     }
-    .code-box code { white-space: nowrap; }
+    .cmd-bar code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--text);
+      white-space: nowrap;
+    }
     .copy-btn {
       flex-shrink: 0;
-      background: rgba(212, 176, 84, 0.14);
-      border: 1px solid var(--border-gold);
-      color: var(--gold-bright);
-      font-size: 12px;
+      min-height: 32px;
+      padding: 4px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12.5px;
       font-weight: 600;
-      padding: 6px 12px;
-      border-radius: 7px;
       cursor: pointer;
-      transition: background 140ms ease;
+      transition: background-color 120ms ease, border-color 120ms ease;
     }
-    .copy-btn:hover { background: rgba(212, 176, 84, 0.26); }
+    .copy-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--gold);
+    }
+    .copy-status {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      min-height: 18px;
+    }
 
     .steps-list {
-      list-style: none;
+      list-style: decimal;
+      padding-left: 20px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      margin-top: 4px;
+      gap: 8px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
     }
-    .steps-list li {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      font-size: 13px;
-      color: var(--text-dim);
-    }
-    .step-num {
-      flex-shrink: 0;
-      width: 22px;
-      height: 22px;
-      border-radius: 50%;
-      background: rgba(212, 176, 84, 0.16);
-      border: 1px solid var(--border-gold);
-      color: var(--gold-bright);
-      font-size: 11px;
+    .steps-list li::marker {
+      color: var(--gold);
       font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: 1px;
     }
+    .inline-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--text);
+    }
+
+    .doc-links {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .doc-links a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 4px;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      transition: color 120ms ease;
+    }
+    .doc-links a:hover { color: var(--gold); }
 
     /* ── Footer ────────────────────────────────────────── */
     footer {
-      padding: 44px 0 56px;
-      text-align: center;
+      padding: var(--space-6) 0 var(--space-8);
+    }
+    .footer-inner {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
     }
     .footer-links {
       display: flex;
-      justify-content: center;
       flex-wrap: wrap;
-      gap: 20px;
-      margin-bottom: 20px;
-      font-size: 13px;
-      color: var(--text-dim);
+      gap: 10px 22px;
+      font-size: 13.5px;
+      color: var(--text-secondary);
     }
-    .footer-links a:hover { color: var(--gold-bright); }
+    .footer-links a:hover { color: var(--text); }
     .legal {
-      max-width: 760px;
-      margin: 0 auto;
-      font-size: 11.5px;
+      font-size: 12.5px;
       color: var(--text-muted);
+      max-width: 78ch;
       line-height: 1.6;
     }
 
     /* ── Responsive ────────────────────────────────────── */
-    @media (max-width: 900px) {
-      .features-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (max-width: 960px) {
+      .hero-grid { grid-template-columns: 1fr; gap: var(--space-6); }
       .download-grid { grid-template-columns: 1fr; }
     }
-    @media (max-width: 680px) {
-      .nav-links { display: none; }
-      .features-grid { grid-template-columns: 1fr; }
-      .hero { padding: 56px 0 44px; }
-      section.block { padding: 56px 0; }
+    @media (max-width: 720px) {
+      .nav-desktop { display: none; }
+      .nav-mobile { display: block; }
+      .btn-header { display: none; }
+      .feature-ledger { grid-template-columns: 1fr; }
+      .feature-row,
+      .feature-row:nth-child(even) {
+        padding: var(--space-5) 0;
+        border-left: none;
+      }
+      .hero { padding: var(--space-6) 0 var(--space-8); }
+      .section-block { padding: var(--space-8) 0; }
+      .dl-panel, .dl-panel-subtle { padding: var(--space-5); }
+    }
+
+    /* Web floor: respect prefers-reduced-motion */
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
-  <!-- Sticky Navigation Menu -->
+  <a href="#main" class="skip-link" data-i18n="a11y.skip">Chuyển tới nội dung chính</a>
+
+  <!-- Header & Menu -->
   <header class="site-header">
     <div class="container header-inner">
-      <a href="#top" class="brand">
-        <img src="/assets/icon.png" alt="HexForge Companion" />
+      <a href="#main" class="brand">
+        <img src="/assets/icon.png" alt="" width="28" height="28" />
         <span>HexForge <span class="brand-accent">Companion</span></span>
       </a>
 
-      <nav class="nav-links" aria-label="Main navigation">
+      <nav class="nav-desktop" aria-label="Điều hướng chính">
         <a href="#intro" data-i18n="nav.intro">Giới thiệu</a>
         <a href="#features" data-i18n="nav.features">Tính năng</a>
-        <a href="#screenshots" data-i18n="nav.screenshots">Ảnh thực tế</a>
         <a href="#download" data-i18n="nav.download">Tải xuống</a>
         <a href="https://github.com/hungp1601/TFT-Companion" target="_blank" rel="noopener">GitHub</a>
       </nav>
 
       <div class="header-actions">
-        <button type="button" class="lang-btn" id="lang-toggle" title="Switch language">VI / EN</button>
-        <a href="#download" class="btn-primary" data-i18n="nav.cta">Tải về</a>
+        <button type="button" class="lang-btn" id="lang-toggle" aria-label="Chuyển ngôn ngữ Tiếng Việt / English">VI / EN</button>
+        <a href="#download" class="btn-primary btn-header" data-i18n="nav.cta">Tải về</a>
+
+        <details class="nav-mobile">
+          <summary aria-label="Mở menu điều hướng">Menu</summary>
+          <nav class="nav-mobile-panel" aria-label="Điều hướng di động">
+            <a href="#intro" data-i18n="nav.intro">Giới thiệu</a>
+            <a href="#features" data-i18n="nav.features">Tính năng</a>
+            <a href="#download" data-i18n="nav.download">Tải xuống</a>
+            <a href="https://github.com/hungp1601/TFT-Companion" target="_blank" rel="noopener">GitHub</a>
+          </nav>
+        </details>
       </div>
     </div>
   </header>
 
-  <!-- Hero & Introduction -->
-  <main id="top">
+  <main id="main">
+    <!-- Split Hero: Product & Primary Action Above the Fold -->
     <section class="hero" id="intro">
-      <div class="container">
-        <div class="version-pill">
-          <span class="version-dot"></span>
-          <span id="live-version-badge">v0.6.7 · macOS Apple Silicon</span>
-        </div>
+      <div class="container hero-grid">
+        <div>
+          <p class="hero-meta" id="live-version-badge">v0.6.7 · macOS Apple Silicon · Mã nguồn mở</p>
+          <h1 data-i18n="hero.title">Overlay Đấu Trường Chân Lý chạy trực tiếp trên macOS Fullscreen.</h1>
+          <p class="hero-lead" data-i18n="hero.sub">
+            Quét Lõi nâng cấp &amp; Kho Trang Bị bằng Apple Vision OCR, soi Profile 8 người chơi trong trận, theo dõi 1 hồ sơ cố định và đồng bộ đội hình MetaTFT — không cần Overwolf, không telemetry.
+          </p>
 
-        <h1 data-i18n-html="hero.title">
-          Overlay <span class="gold">Đấu Trường Chân Lý</span> siêu nhẹ, chuẩn xác cho macOS
-        </h1>
-
-        <p class="hero-sub" data-i18n="hero.sub">
-          Tự động quét Lõi nâng cấp &amp; Kho Trang Bị bằng Apple Vision OCR, soi Profile 8 người chơi trong trận, theo dõi hồ sơ &amp; đồng bộ MetaTFT trực tiếp. Không Overwolf, không quảng cáo, 0% telemetry.
-        </p>
-
-        <div class="hero-actions">
-          <a href="https://github.com/hungp1601/TFT-Companion/releases/latest" class="btn-primary btn-lg" id="hero-dmg-btn">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span id="hero-dmg-label" data-i18n="hero.downloadDmg">Tải bản macOS (.dmg)</span>
-          </a>
-          <a href="#download" class="btn-secondary btn-lg" data-i18n="hero.installCmd">Cài nhanh 1 dòng lệnh</a>
-          <a href="https://github.com/hungp1601/TFT-Companion" target="_blank" rel="noopener" class="btn-secondary btn-lg">
-            GitHub
-          </a>
-        </div>
-
-        <div class="hero-pills">
-          <span class="hero-pill"><strong>Rust + Tauri v2</strong> · ~25 MB RAM</span>
-          <span class="hero-pill"><strong>Apple Vision OCR</strong> · VI &amp; EN</span>
-          <span class="hero-pill"><strong>Fullscreen Overlay</strong> · macOS NSPanel</span>
-          <span class="hero-pill"><strong>100% Open Source</strong> · MIT</span>
-        </div>
-
-        <!-- Live Screenshots Showcase -->
-        <div class="showcase-wrap" id="screenshots">
-          <div class="showcase-tabs" role="tablist">
-            <button type="button" class="showcase-tab active" data-shot="augments" data-i18n="shot.augments">Overlay Quét Lõi</button>
-            <button type="button" class="showcase-tab" data-shot="comps" data-i18n="shot.comps">Overlay Đội hình</button>
-            <button type="button" class="showcase-tab" data-shot="dashboard" data-i18n="shot.dashboard">Dashboard MetaTFT</button>
+          <div class="hero-actions">
+            <a href="https://github.com/hungp1601/TFT-Companion/releases/latest" class="btn-primary" id="hero-dmg-btn">
+              <span data-i18n="hero.downloadDmg">Tải bản macOS (.dmg)</span>
+            </a>
+            <a href="#download" class="btn-secondary" data-i18n="hero.installCmd">Cài qua Terminal</a>
           </div>
-          <div class="showcase-frame">
-            <img src="/assets/overlay-augments.jpg" alt="HexForge Augment Tier Overlay" data-shot-img="augments" class="active" />
-            <img src="/assets/overlay-comps.jpg" alt="HexForge In-Game Comps Overlay" data-shot-img="comps" />
-            <img src="/assets/dashboard-comps.jpg" alt="HexForge MetaTFT Dashboard" data-shot-img="dashboard" />
+
+          <ul class="hero-facts">
+            <li><strong>Rust + Tauri v2</strong></li>
+            <li><strong>Apple Vision OCR</strong> (VI / EN)</li>
+            <li><strong>NSPanel</strong> Fullscreen Overlay</li>
+            <li><strong>MIT License</strong></li>
+          </ul>
+        </div>
+
+        <!-- Real In-Game Screenshots -->
+        <div class="shot-panel" id="screenshots">
+          <div class="shot-frame" id="shot-tabpanel" role="tabpanel" aria-labelledby="tab-augments">
+            <img src="/assets/overlay-augments.jpg" alt="HexForge Overlay quét và xếp hạng Lõi nâng cấp trực tiếp trong trận TFT" data-shot-img="augments" class="active" width="1280" height="720" />
+            <img src="/assets/overlay-comps.jpg" alt="HexForge Overlay tra cứu đội hình MetaTFT ngay trên màn hình game" data-shot-img="comps" width="1280" height="720" />
+            <img src="/assets/dashboard-comps.jpg" alt="HexForge Dashboard xem đội hình, trang bị và lọc meta Set 19" data-shot-img="dashboard" width="1280" height="720" />
+          </div>
+
+          <div class="shot-tabs" role="tablist" aria-label="Ảnh chụp thực tế ứng dụng">
+            <button type="button" class="shot-tab" id="tab-augments" role="tab" aria-selected="true" aria-controls="shot-tabpanel" data-shot="augments" data-i18n="shot.augments">Overlay Quét Lõi</button>
+            <button type="button" class="shot-tab" id="tab-comps" role="tab" aria-selected="false" aria-controls="shot-tabpanel" data-shot="comps" data-i18n="shot.comps">Overlay Đội hình</button>
+            <button type="button" class="shot-tab" id="tab-dashboard" role="tab" aria-selected="false" aria-controls="shot-tabpanel" data-shot="dashboard" data-i18n="shot.dashboard">Dashboard MetaTFT</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Features Section -->
-    <section class="block" id="features">
+    <!-- Feature Ledger -->
+    <section class="section-block" id="features">
       <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow" data-i18n="feat.eyebrow">Tính năng nổi bật</div>
-          <h2 data-i18n="feat.title">Mọi công cụ leo rank trong 1 ứng dụng siêu gọn</h2>
-          <p data-i18n="feat.sub">Thiết kế riêng cho người chơi TFT muốn tốc độ, độ chính xác cao và không giật lag máy.</p>
+        <div class="section-header">
+          <h2 data-i18n="feat.title">Tính năng thực chiến cho TFT Set 19</h2>
+          <p data-i18n="feat.sub">Tập trung vào dữ liệu hữu ích trong trận và tốc độ phản hồi, bỏ qua mọi thành phần thừa.</p>
         </div>
 
-        <div class="features-grid">
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
+        <div class="feature-ledger">
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">01</span>
+            <div>
+              <h3 data-i18n="feat.ocr.title">Quét Lõi &amp; Kho Trang Bị (Apple Vision OCR)</h3>
+              <p data-i18n="feat.ocr.desc">Nhận diện trực tiếp trên máy cho cả bản Tiếng Việt và Tiếng Anh, chấm Tier S–D, phân loại đúng Giao tranh / Trang bị / Reroll / Kinh tế, hỗ trợ phím tắt Option + A.</p>
             </div>
-            <h3 data-i18n="feat.ocr.title">Quét Lõi &amp; Kho Trang Bị (OCR)</h3>
-            <p data-i18n="feat.ocr.desc">Nhận diện trực tiếp bằng Apple Vision ngay trên máy (hỗ trợ cả Tiếng Việt &amp; Tiếng Anh), chấm Tier S–D, phân loại rõ Giao tranh / Trang bị / Reroll / Kinh tế, phím tắt Option + A.</p>
           </article>
 
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">02</span>
+            <div>
+              <h3 data-i18n="feat.lobby.title">Overlay soi 8 người chơi trong trận</h3>
+              <p data-i18n="feat.lobby.desc">Tự đọc danh sách 8 người chơi qua LCU hoặc Live Client Data (không cần Riot API key), hiển thị Rank hiện tại, Top 4%, tỉ lệ Top 1, hạng trung bình và Rank mùa trước.</p>
             </div>
-            <h3 data-i18n="feat.lobby.title">Overlay soi 8 người chơi trong trận</h3>
-            <p data-i18n="feat.lobby.desc">Tự nhận diện danh sách 8 người trong trận qua LCU / Live Client Data (không cần Riot API key), xem ngay Rank hiện tại, Top 4%, Tỉ lệ thắng, Hạng TB và Rank mùa trước.</p>
           </article>
 
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">03</span>
+            <div>
+              <h3 data-i18n="feat.follow.title">Theo dõi Hồ sơ &amp; Lịch sử đấu trong ngày</h3>
+              <p data-i18n="feat.follow.desc">Ghim cố định 1 tài khoản trong SQLite để tự động tải mỗi lần mở app: hiện Rank hiện tại, đỉnh mùa, mùa trước, số trận hôm nay và tổng LP lời/lỗ trong ngày.</p>
             </div>
-            <h3 data-i18n="feat.follow.title">Theo dõi Hồ sơ &amp; Lịch sử trong ngày</h3>
-            <p data-i18n="feat.follow.desc">Lưu cố định 1 hồ sơ đang theo dõi trong SQLite, tự động tải mỗi khi mở app: xem Rank hiện tại, Đỉnh mùa, Mùa trước, tổng kết số trận &amp; LP lời/lỗ trong ngày.</p>
           </article>
 
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">04</span>
+            <div>
+              <h3 data-i18n="feat.meta.title">Đội hình &amp; Trang bị MetaTFT Live</h3>
+              <p data-i18n="feat.meta.desc">Tự động đồng bộ đội hình và bảng trang bị từ MetaTFT, lọc theo Tier / Fast 8 / Reroll, tìm nhanh theo tướng hoặc tộc hệ và sao chép mã Team Planner với 1 click.</p>
             </div>
-            <h3 data-i18n="feat.meta.title">Đội hình &amp; Trang bị MetaTFT Live</h3>
-            <p data-i18n="feat.meta.desc">Tự đồng bộ đội hình &amp; bảng trang bị Set 19 từ MetaTFT, lọc theo Tier / Fast 8 / Reroll, tìm nhanh theo tướng hoặc tộc hệ và sao chép mã Team Planner chỉ với 1 click.</p>
           </article>
 
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">05</span>
+            <div>
+              <h3 data-i18n="feat.overlay.title">Overlay xuyên chuột trên macOS Fullscreen</h3>
+              <p data-i18n="feat.overlay.desc">Dùng NSPanel nổi trực tiếp trên không gian TFT Fullscreen mà không văng Space, tự ẩn khi chuyển sang cửa sổ khác và giữ trọn từ khoá tìm kiếm khi đóng/mở bảng.</p>
             </div>
-            <h3 data-i18n="feat.overlay.title">Overlay nổi trên macOS Fullscreen</h3>
-            <p data-i18n="feat.overlay.desc">Cửa sổ NSPanel xuyên chuột nổi trực tiếp trên TFT Fullscreen mà không văng Space, tự ẩn khi chuyển sang ứng dụng khác và gõ tìm kiếm mượt mà ngay trong trận.</p>
           </article>
 
-          <article class="feature-card">
-            <div class="feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          <article class="feature-row">
+            <span class="feature-num" aria-hidden="true">06</span>
+            <div>
+              <h3 data-i18n="feat.privacy.title">Tự động ghi Replay &amp; 0% Telemetry</h3>
+              <p data-i18n="feat.privacy.desc">Tự quay lại trận đấu định dạng H.264 MP4 lưu cục bộ trong thư mục Movies. Không gửi dữ liệu theo dõi, không quảng cáo, mã nguồn công khai trên GitHub.</p>
             </div>
-            <h3 data-i18n="feat.privacy.title">Ghi Replay siêu nhẹ &amp; 0% Telemetry</h3>
-            <p data-i18n="feat.privacy.desc">Tự động quay lại trận đấu H.264 MP4 gọn nhẹ (~180 MB / 30 phút), lưu hoàn toàn cục bộ trên máy. Không thu thập dữ liệu, không quảng cáo, mã nguồn mở 100%.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- Download Section -->
-    <section class="block download-block" id="download">
+    <!-- Download & Install -->
+    <section class="section-block" id="download">
       <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow" data-i18n="dl.eyebrow">Tải xuống &amp; Cài đặt</div>
-          <h2 data-i18n="dl.title">Cài đặt HexForge Companion trong 30 giây</h2>
-          <p data-i18n="dl.sub">Miễn phí hoàn toàn. Tự động kiểm tra bản cập nhật mới nhất từ GitHub Releases.</p>
+        <div class="section-header">
+          <h2 data-i18n="dl.title">Tải xuống &amp; cài đặt</h2>
+          <p data-i18n="dl.sub">Chọn cài nhanh 1 dòng lệnh trên macOS hoặc tải trực tiếp file cài đặt từ GitHub Releases.</p>
         </div>
 
         <div class="download-grid">
-          <!-- macOS Primary Card -->
-          <div class="dl-card featured">
-            <span class="dl-badge" id="dl-version-tag">macOS Apple Silicon · v0.6.7</span>
-            <h3 data-i18n="dl.mac.title">macOS (M1 / M2 / M3 / M4)</h3>
-            <p class="dl-meta" data-i18n="dl.mac.sub">Khuyên dùng lệnh 1 dòng bên dưới để cài nhanh và tự bỏ cảnh báo Gatekeeper, hoặc tải trực tiếp file .dmg.</p>
+          <div class="dl-panel">
+            <span class="dl-kicker" id="dl-version-tag">macOS Apple Silicon (M1–M4) · v0.6.7</span>
+            <h3 data-i18n="dl.mac.title">Cài đặt trên macOS</h3>
+            <p class="dl-desc" data-i18n="dl.mac.sub">Chạy lệnh bên dưới trong Terminal để tự tải bản mới nhất, chép vào Applications và bỏ cảnh báo Gatekeeper:</p>
 
-            <div class="code-box">
+            <div class="cmd-bar">
               <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/hungp1601/TFT-Companion/main/install-macos.sh | bash</code>
               <button type="button" class="copy-btn" id="copy-cmd-btn" data-i18n="dl.copy">Sao chép</button>
             </div>
+            <div class="copy-status" id="copy-status" role="status" aria-live="polite"></div>
 
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <div class="hero-actions" style="margin-bottom: 4px;">
               <a href="https://github.com/hungp1601/TFT-Companion/releases/latest" class="btn-primary" id="card-dmg-btn">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span id="card-dmg-label" data-i18n="dl.downloadDmg">Tải file .dmg trực tiếp</span>
+                <span data-i18n="dl.downloadDmg">Tải file .dmg trực tiếp</span>
               </a>
               <a href="https://github.com/hungp1601/TFT-Companion/releases" target="_blank" rel="noopener" class="btn-secondary" data-i18n="dl.allReleases">Tất cả phiên bản</a>
             </div>
 
             <ol class="steps-list">
-              <li>
-                <span class="step-num">1</span>
-                <span data-i18n="dl.step1">Chạy lệnh cài nhanh (hoặc kéo HexForge Companion vào Applications và chạy xattr -cr).</span>
-              </li>
-              <li>
-                <span class="step-num">2</span>
-                <span data-i18n="dl.step2">Mở ứng dụng → cấp quyền Screen &amp; System Audio Recording để bật quét Lõi / Trang bị tự động.</span>
-              </li>
-              <li>
-                <span class="step-num">3</span>
-                <span data-i18n="dl.step3">Vào trận TFT, bấm Bật Overlay và dùng phím tắt Option + A bất cứ lúc nào.</span>
-              </li>
+              <li data-i18n-html="dl.step1">Nếu tải file <span class="inline-code">.dmg</span> thủ công, kéo app vào Applications rồi chạy <span class="inline-code">xattr -cr "/Applications/HexForge Companion.app"</span>.</li>
+              <li data-i18n="dl.step2">Mở HexForge Companion và cấp quyền Screen &amp; System Audio Recording để bật quét Lõi / Kho Trang Bị tự động.</li>
+              <li data-i18n="dl.step3">Vào trận TFT, bấm Bật Overlay hoặc nhấn Option + A khi chọn Lõi.</li>
             </ol>
           </div>
 
-          <!-- Source / Docs Card -->
-          <div class="dl-card">
-            <span class="dl-badge" style="background:rgba(56,189,248,0.12); color:#38bdf8; border-color:rgba(56,189,248,0.3);">Open Source · Rust + Tauri v2</span>
-            <h3 data-i18n="dl.src.title">Build từ mã nguồn / Windows</h3>
-            <p class="dl-meta" data-i18n="dl.src.sub">Toàn bộ mã nguồn công khai trên GitHub. Bạn có thể tự build cho macOS hoặc Windows bằng Tauri CLI.</p>
+          <div class="dl-panel-subtle">
+            <span class="dl-kicker">GitHub · MIT License</span>
+            <h3 data-i18n="dl.src.title">Mã nguồn &amp; tài liệu</h3>
+            <p class="dl-desc" data-i18n="dl.src.sub">Build cục bộ cho macOS hoặc Windows bằng Node.js và Rust / Tauri CLI:</p>
 
-            <div class="code-box">
+            <div class="cmd-bar">
               <code>git clone https://github.com/hungp1601/TFT-Companion</code>
             </div>
 
-            <div style="display:flex; flex-direction:column; gap:10px; margin-top:auto;">
-              <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/RELEASE.md" target="_blank" rel="noopener" class="btn-secondary" data-i18n="dl.releaseNotes">Xem Ghi chú phát hành (Release Notes)</a>
-              <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/INSTALL_MACOS.md" target="_blank" rel="noopener" class="btn-secondary" data-i18n="dl.installGuide">Hướng dẫn cài đặt chi tiết macOS</a>
-              <a href="https://github.com/hungp1601/TFT-Companion/issues" target="_blank" rel="noopener" class="btn-secondary" data-i18n="dl.reportBug">Báo lỗi / Đề xuất tính năng</a>
+            <div class="doc-links">
+              <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/RELEASE.md" target="_blank" rel="noopener">
+                <span data-i18n="dl.releaseNotes">Ghi chú phát hành (Release Notes)</span>
+                <span aria-hidden="true">→</span>
+              </a>
+              <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/INSTALL_MACOS.md" target="_blank" rel="noopener">
+                <span data-i18n="dl.installGuide">Hướng dẫn cài đặt chi tiết macOS</span>
+                <span aria-hidden="true">→</span>
+              </a>
+              <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/COMPLIANCE.md" target="_blank" rel="noopener">
+                <span data-i18n="dl.compliance">Tài liệu tuân thủ Riot Games</span>
+                <span aria-hidden="true">→</span>
+              </a>
+              <a href="https://github.com/hungp1601/TFT-Companion/issues" target="_blank" rel="noopener">
+                <span data-i18n="dl.reportBug">Báo lỗi hoặc góp ý tính năng</span>
+                <span aria-hidden="true">→</span>
+              </a>
             </div>
           </div>
         </div>
@@ -689,12 +792,11 @@
   </main>
 
   <footer>
-    <div class="container">
+    <div class="container footer-inner">
       <div class="footer-links">
         <a href="https://github.com/hungp1601/TFT-Companion" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/hungp1601/TFT-Companion/releases/latest" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/RELEASE.md" target="_blank" rel="noopener">Changelog</a>
-        <a href="https://github.com/hungp1601/TFT-Companion/blob/main/docs/COMPLIANCE.md" target="_blank" rel="noopener">Riot Compliance</a>
         <a href="https://github.com/hungp1601/TFT-Companion/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
       </div>
       <p class="legal">
@@ -707,33 +809,83 @@
     (function () {
       "use strict";
 
-      // ── Screenshot tabs ──
-      var tabs = document.querySelectorAll(".showcase-tab");
+      var currentLang = "vi";
+
+      // ── Screenshot tabs (accessible tablist + arrow keys) ──
+      var tabs = Array.prototype.slice.call(document.querySelectorAll(".shot-tab"));
       var imgs = document.querySelectorAll("[data-shot-img]");
-      tabs.forEach(function (tab) {
-        tab.addEventListener("click", function () {
-          var key = tab.getAttribute("data-shot");
-          tabs.forEach(function (t) { t.classList.toggle("active", t === tab); });
-          imgs.forEach(function (img) {
-            img.classList.toggle("active", img.getAttribute("data-shot-img") === key);
-          });
+      var panel = document.getElementById("shot-tabpanel");
+
+      function selectTab(tab) {
+        var key = tab.getAttribute("data-shot");
+        tabs.forEach(function (t) {
+          t.setAttribute("aria-selected", t === tab ? "true" : "false");
+        });
+        imgs.forEach(function (img) {
+          img.classList.toggle("active", img.getAttribute("data-shot-img") === key);
+        });
+        if (panel && tab.id) {
+          panel.setAttribute("aria-labelledby", tab.id);
+        }
+      }
+
+      tabs.forEach(function (tab, idx) {
+        tab.addEventListener("click", function () { selectTab(tab); });
+        tab.addEventListener("keydown", function (e) {
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+            e.preventDefault();
+            var next = e.key === "ArrowRight"
+              ? (idx + 1) % tabs.length
+              : (idx - 1 + tabs.length) % tabs.length;
+            tabs[next].focus();
+            selectTab(tabs[next]);
+          }
         });
       });
 
-      // ── Copy install command ──
-      var copyBtn = document.getElementById("copy-cmd-btn");
-      var cmdEl = document.getElementById("install-cmd");
-      if (copyBtn && cmdEl) {
-        copyBtn.addEventListener("click", function () {
-          navigator.clipboard.writeText(cmdEl.textContent.trim()).then(function () {
-            var prev = copyBtn.textContent;
-            copyBtn.textContent = currentLang === "vi" ? "Đã chép!" : "Copied!";
-            setTimeout(function () { copyBtn.textContent = prev; }, 1600);
+      // Close mobile <details> menu when a link inside is clicked
+      var mobileMenu = document.querySelector(".nav-mobile");
+      if (mobileMenu) {
+        mobileMenu.querySelectorAll("a").forEach(function (link) {
+          link.addEventListener("click", function () {
+            mobileMenu.removeAttribute("open");
           });
         });
       }
 
-      // ── Fetch latest GitHub Release .dmg link dynamically ──
+      // ── Copy install command with fallback & accessible status ──
+      var copyBtn = document.getElementById("copy-cmd-btn");
+      var cmdEl = document.getElementById("install-cmd");
+      var copyStatus = document.getElementById("copy-status");
+
+      function setCopyFeedback(ok) {
+        if (!copyStatus) return;
+        if (ok) {
+          copyStatus.textContent = currentLang === "vi"
+            ? "Đã sao chép lệnh cài đặt vào clipboard."
+            : "Install command copied to clipboard.";
+        } else {
+          copyStatus.textContent = currentLang === "vi"
+            ? "Không thể tự sao chép — hãy bôi đen và nhấn Cmd + C."
+            : "Clipboard blocked — select the command and press Cmd + C.";
+        }
+        setTimeout(function () { copyStatus.textContent = ""; }, 3000);
+      }
+
+      if (copyBtn && cmdEl) {
+        copyBtn.addEventListener("click", function () {
+          var text = cmdEl.textContent.trim();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text)
+              .then(function () { setCopyFeedback(true); })
+              .catch(function () { setCopyFeedback(false); });
+          } else {
+            setCopyFeedback(false);
+          }
+        });
+      }
+
+      // ── Fetch latest GitHub Release .dmg URL dynamically ──
       fetch("https://api.github.com/repos/hungp1601/TFT-Companion/releases/latest")
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (rel) {
@@ -741,8 +893,12 @@
           var ver = rel.tag_name;
           var badge = document.getElementById("live-version-badge");
           var dlTag = document.getElementById("dl-version-tag");
-          if (badge) badge.textContent = ver + " · macOS Apple Silicon";
-          if (dlTag) dlTag.textContent = "macOS Apple Silicon · " + ver;
+          if (badge) {
+            badge.textContent = currentLang === "vi"
+              ? ver + " · macOS Apple Silicon · Mã nguồn mở"
+              : ver + " · macOS Apple Silicon · Open Source";
+          }
+          if (dlTag) dlTag.textContent = "macOS Apple Silicon (M1–M4) · " + ver;
 
           var dmgAsset = (rel.assets || []).find(function (a) {
             return a.name && a.name.toLowerCase().endsWith(".dmg");
@@ -754,103 +910,100 @@
             if (cardBtn) cardBtn.href = dmgAsset.browser_download_url;
           }
         })
-        .catch(function () { /* fallback to /releases/latest */ });
+        .catch(function () { /* keep fallback link to /releases/latest */ });
 
-      // ── Bilingual VI / EN toggle ──
+      // ── VI / EN language toggle ──
       var dict = {
         vi: {
+          "a11y.skip": "Chuyển tới nội dung chính",
           "nav.intro": "Giới thiệu",
           "nav.features": "Tính năng",
-          "nav.screenshots": "Ảnh thực tế",
           "nav.download": "Tải xuống",
           "nav.cta": "Tải về",
-          "hero.title": 'Overlay <span class="gold">Đấu Trường Chân Lý</span> siêu nhẹ, chuẩn xác cho macOS',
-          "hero.sub": "Tự động quét Lõi nâng cấp & Kho Trang Bị bằng Apple Vision OCR, soi Profile 8 người chơi trong trận, theo dõi hồ sơ & đồng bộ MetaTFT trực tiếp. Không Overwolf, không quảng cáo, 0% telemetry.",
+          "hero.title": "Overlay Đấu Trường Chân Lý chạy trực tiếp trên macOS Fullscreen.",
+          "hero.sub": "Quét Lõi nâng cấp & Kho Trang Bị bằng Apple Vision OCR, soi Profile 8 người chơi trong trận, theo dõi 1 hồ sơ cố định và đồng bộ đội hình MetaTFT — không cần Overwolf, không telemetry.",
           "hero.downloadDmg": "Tải bản macOS (.dmg)",
-          "hero.installCmd": "Cài nhanh 1 dòng lệnh",
+          "hero.installCmd": "Cài qua Terminal",
           "shot.augments": "Overlay Quét Lõi",
           "shot.comps": "Overlay Đội hình",
           "shot.dashboard": "Dashboard MetaTFT",
-          "feat.eyebrow": "Tính năng nổi bật",
-          "feat.title": "Mọi công cụ leo rank trong 1 ứng dụng siêu gọn",
-          "feat.sub": "Thiết kế riêng cho người chơi TFT muốn tốc độ, độ chính xác cao và không giật lag máy.",
-          "feat.ocr.title": "Quét Lõi & Kho Trang Bị (OCR)",
-          "feat.ocr.desc": "Nhận diện trực tiếp bằng Apple Vision ngay trên máy (hỗ trợ cả Tiếng Việt & Tiếng Anh), chấm Tier S–D, phân loại rõ Giao tranh / Trang bị / Reroll / Kinh tế, phím tắt Option + A.",
+          "feat.title": "Tính năng thực chiến cho TFT Set 19",
+          "feat.sub": "Tập trung vào dữ liệu hữu ích trong trận và tốc độ phản hồi, bỏ qua mọi thành phần thừa.",
+          "feat.ocr.title": "Quét Lõi & Kho Trang Bị (Apple Vision OCR)",
+          "feat.ocr.desc": "Nhận diện trực tiếp trên máy cho cả bản Tiếng Việt và Tiếng Anh, chấm Tier S–D, phân loại đúng Giao tranh / Trang bị / Reroll / Kinh tế, hỗ trợ phím tắt Option + A.",
           "feat.lobby.title": "Overlay soi 8 người chơi trong trận",
-          "feat.lobby.desc": "Tự nhận diện danh sách 8 người trong trận qua LCU / Live Client Data (không cần Riot API key), xem ngay Rank hiện tại, Top 4%, Tỉ lệ thắng, Hạng TB và Rank mùa trước.",
-          "feat.follow.title": "Theo dõi Hồ sơ & Lịch sử trong ngày",
-          "feat.follow.desc": "Lưu cố định 1 hồ sơ đang theo dõi trong SQLite, tự động tải mỗi khi mở app: xem Rank hiện tại, Đỉnh mùa, Mùa trước, tổng kết số trận & LP lời/lỗ trong ngày.",
+          "feat.lobby.desc": "Tự đọc danh sách 8 người chơi qua LCU hoặc Live Client Data (không cần Riot API key), hiển thị Rank hiện tại, Top 4%, tỉ lệ Top 1, hạng trung bình và Rank mùa trước.",
+          "feat.follow.title": "Theo dõi Hồ sơ & Lịch sử đấu trong ngày",
+          "feat.follow.desc": "Ghim cố định 1 tài khoản trong SQLite để tự động tải mỗi lần mở app: hiện Rank hiện tại, đỉnh mùa, mùa trước, số trận hôm nay và tổng LP lời/lỗ trong ngày.",
           "feat.meta.title": "Đội hình & Trang bị MetaTFT Live",
-          "feat.meta.desc": "Tự đồng bộ đội hình & bảng trang bị Set 19 từ MetaTFT, lọc theo Tier / Fast 8 / Reroll, tìm nhanh theo tướng hoặc tộc hệ và sao chép mã Team Planner chỉ với 1 click.",
-          "feat.overlay.title": "Overlay nổi trên macOS Fullscreen",
-          "feat.overlay.desc": "Cửa sổ NSPanel xuyên chuột nổi trực tiếp trên TFT Fullscreen mà không văng Space, tự ẩn khi chuyển sang ứng dụng khác và gõ tìm kiếm mượt mà ngay trong trận.",
-          "feat.privacy.title": "Ghi Replay siêu nhẹ & 0% Telemetry",
-          "feat.privacy.desc": "Tự động quay lại trận đấu H.264 MP4 gọn nhẹ (~180 MB / 30 phút), lưu hoàn toàn cục bộ trên máy. Không thu thập dữ liệu, không quảng cáo, mã nguồn mở 100%.",
-          "dl.eyebrow": "Tải xuống & Cài đặt",
-          "dl.title": "Cài đặt HexForge Companion trong 30 giây",
-          "dl.sub": "Miễn phí hoàn toàn. Tự động kiểm tra bản cập nhật mới nhất từ GitHub Releases.",
-          "dl.mac.title": "macOS (M1 / M2 / M3 / M4)",
-          "dl.mac.sub": "Khuyên dùng lệnh 1 dòng bên dưới để cài nhanh và tự bỏ cảnh báo Gatekeeper, hoặc tải trực tiếp file .dmg.",
+          "feat.meta.desc": "Tự động đồng bộ đội hình và bảng trang bị từ MetaTFT, lọc theo Tier / Fast 8 / Reroll, tìm nhanh theo tướng hoặc tộc hệ và sao chép mã Team Planner với 1 click.",
+          "feat.overlay.title": "Overlay xuyên chuột trên macOS Fullscreen",
+          "feat.overlay.desc": "Dùng NSPanel nổi trực tiếp trên không gian TFT Fullscreen mà không văng Space, tự ẩn khi chuyển sang cửa sổ khác và giữ trọn từ khoá tìm kiếm khi đóng/mở bảng.",
+          "feat.privacy.title": "Tự động ghi Replay & 0% Telemetry",
+          "feat.privacy.desc": "Tự quay lại trận đấu định dạng H.264 MP4 lưu cục bộ trong thư mục Movies. Không gửi dữ liệu theo dõi, không quảng cáo, mã nguồn công khai trên GitHub.",
+          "dl.title": "Tải xuống & cài đặt",
+          "dl.sub": "Chọn cài nhanh 1 dòng lệnh trên macOS hoặc tải trực tiếp file cài đặt từ GitHub Releases.",
+          "dl.mac.title": "Cài đặt trên macOS",
+          "dl.mac.sub": "Chạy lệnh bên dưới trong Terminal để tự tải bản mới nhất, chép vào Applications và bỏ cảnh báo Gatekeeper:",
           "dl.copy": "Sao chép",
           "dl.downloadDmg": "Tải file .dmg trực tiếp",
           "dl.allReleases": "Tất cả phiên bản",
-          "dl.step1": "Chạy lệnh cài nhanh (hoặc kéo HexForge Companion vào Applications và chạy xattr -cr).",
-          "dl.step2": "Mở ứng dụng → cấp quyền Screen & System Audio Recording để bật quét Lõi / Trang bị tự động.",
-          "dl.step3": "Vào trận TFT, bấm Bật Overlay và dùng phím tắt Option + A bất cứ lúc nào.",
-          "dl.src.title": "Build từ mã nguồn / Windows",
-          "dl.src.sub": "Toàn bộ mã nguồn công khai trên GitHub. Bạn có thể tự build cho macOS hoặc Windows bằng Tauri CLI.",
-          "dl.releaseNotes": "Xem Ghi chú phát hành (Release Notes)",
+          "dl.step1": 'Nếu tải file <span class="inline-code">.dmg</span> thủ công, kéo app vào Applications rồi chạy <span class="inline-code">xattr -cr "/Applications/HexForge Companion.app"</span>.',
+          "dl.step2": "Mở HexForge Companion và cấp quyền Screen & System Audio Recording để bật quét Lõi / Kho Trang Bị tự động.",
+          "dl.step3": "Vào trận TFT, bấm Bật Overlay hoặc nhấn Option + A khi chọn Lõi.",
+          "dl.src.title": "Mã nguồn & tài liệu",
+          "dl.src.sub": "Build cục bộ cho macOS hoặc Windows bằng Node.js và Rust / Tauri CLI:",
+          "dl.releaseNotes": "Ghi chú phát hành (Release Notes)",
           "dl.installGuide": "Hướng dẫn cài đặt chi tiết macOS",
-          "dl.reportBug": "Báo lỗi / Đề xuất tính năng"
+          "dl.compliance": "Tài liệu tuân thủ Riot Games",
+          "dl.reportBug": "Báo lỗi hoặc góp ý tính năng"
         },
         en: {
+          "a11y.skip": "Skip to main content",
           "nav.intro": "Overview",
           "nav.features": "Features",
-          "nav.screenshots": "Screenshots",
           "nav.download": "Download",
           "nav.cta": "Download",
-          "hero.title": 'Lightweight <span class="gold">Teamfight Tactics</span> Overlay for macOS',
-          "hero.sub": "On-device Apple Vision OCR for Augments & Armories, in-game 8-player Lobby Scout, persistent Profile Follow with Today's Session, and live MetaTFT comps. No Overwolf, no ads, zero telemetry.",
+          "hero.title": "A Teamfight Tactics overlay built for native macOS Fullscreen.",
+          "hero.sub": "On-device Apple Vision OCR for Augments and Armories, 8-player in-game Lobby Scout, persistent 1-profile follow with Today's Session, and live MetaTFT comps — no Overwolf, zero telemetry.",
           "hero.downloadDmg": "Download macOS (.dmg)",
-          "hero.installCmd": "1-Line Terminal Install",
-          "shot.augments": "Augment OCR Overlay",
+          "hero.installCmd": "Terminal Install",
+          "shot.augments": "Augment OCR",
           "shot.comps": "In-Game Comps",
           "shot.dashboard": "MetaTFT Dashboard",
-          "feat.eyebrow": "Core Features",
-          "feat.title": "Everything you need to climb in one fast app",
-          "feat.sub": "Built in Rust + Tauri v2 for TFT players who want instant speed without Overwolf bloat.",
-          "feat.ocr.title": "Augment & Armory OCR",
-          "feat.ocr.desc": "On-device Apple Vision recognition (EN & VI), S–D tier badges, accurate Combat / Item / Reroll / Economy classification, and Option + A on-demand scanning.",
-          "feat.lobby.title": "In-Game 8-Player Lobby Overlay",
-          "feat.lobby.desc": "Detects current match players locally via LCU / Live Client Data (no Riot API key needed) and shows current rank, Top 4%, Win%, avg placement, and previous season rank.",
+          "feat.title": "Built for Set 19 ranked sessions",
+          "feat.sub": "Fast in-game lookup and zero clutter — only what helps you make decisions between rounds.",
+          "feat.ocr.title": "Augment & Armory OCR (Apple Vision)",
+          "feat.ocr.desc": "On-device Vietnamese and English recognition with S–D tier badges, Combat / Item / Reroll / Economy classification, and Option + A on-demand scanning.",
+          "feat.lobby.title": "In-game 8-player Lobby Overlay",
+          "feat.lobby.desc": "Reads current match players locally via LCU or Live Client Data (no Riot API key needed) and shows current rank, Top 4%, 1st%, avg placement, and previous season rank.",
           "feat.follow.title": "Follow Profile & Today's Session",
-          "feat.follow.desc": "Persist 1 followed profile in SQLite with auto-sync on launch: current rank, peak, previous season rank, and daily match count, avg placement & net LP delta.",
+          "feat.follow.desc": "Saves 1 followed account in SQLite and auto-loads on startup with current rank, peak, previous season rank, games played today, and daily net LP.",
           "feat.meta.title": "Live MetaTFT Comps & Items",
-          "feat.meta.desc": "Auto-syncs Set 19 team comps and item tier lists from MetaTFT with Tier / Fast 8 / Reroll filters and 1-click Team Planner code copy.",
-          "feat.overlay.title": "macOS Fullscreen Space Overlay",
-          "feat.overlay.desc": "Click-through NSPanel floats cleanly above native Fullscreen TFT without leaving your Space, auto-hides on alt-tab, and keeps overlay search responsive.",
-          "feat.privacy.title": "Lite Auto-Replay & Zero Telemetry",
-          "feat.privacy.desc": "Records lightweight H.264 MP4 match replays (~180 MB / 30m) locally. Zero tracking, zero ads, 100% open source.",
-          "dl.eyebrow": "Download & Install",
-          "dl.title": "Get HexForge Companion in 30 seconds",
-          "dl.sub": "Completely free and open source. Always links directly to the latest GitHub Release.",
-          "dl.mac.title": "macOS (Apple Silicon M1–M4)",
-          "dl.mac.sub": "Use the 1-line installer below to download and bypass Gatekeeper automatically, or grab the .dmg directly.",
+          "feat.meta.desc": "Syncs Set 19 comps and item tier lists from MetaTFT with Tier / Fast 8 / Reroll filters, instant search, and 1-click Team Planner code copy.",
+          "feat.overlay.title": "Click-through macOS Fullscreen Overlay",
+          "feat.overlay.desc": "Uses NSPanel to float directly over native Fullscreen TFT without leaving your Space, auto-hides on alt-tab, and keeps overlay search state intact.",
+          "feat.privacy.title": "Auto-Replay & Zero Telemetry",
+          "feat.privacy.desc": "Records local H.264 MP4 match replays into your Movies folder. No tracking, no ads, MIT open source on GitHub.",
+          "dl.title": "Download & install",
+          "dl.sub": "Install with one Terminal command on macOS or download the .dmg directly from GitHub Releases.",
+          "dl.mac.title": "Install on macOS",
+          "dl.mac.sub": "Run this command in Terminal to fetch the latest release, install to Applications, and clear Gatekeeper:",
           "dl.copy": "Copy",
           "dl.downloadDmg": "Download .dmg directly",
-          "dl.allReleases": "All Releases",
-          "dl.step1": "Run the 1-line command (or drag HexForge Companion to Applications and run xattr -cr).",
-          "dl.step2": "Launch the app and grant Screen & System Audio Recording permission for on-device OCR.",
-          "dl.step3": "Enter a TFT match, click Launch Overlay, or press Option + A anytime.",
-          "dl.src.title": "Build from Source / Windows",
-          "dl.src.sub": "Full source code is available on GitHub. Build locally for macOS or Windows with Tauri CLI.",
-          "dl.releaseNotes": "Read Release Notes",
+          "dl.allReleases": "All releases",
+          "dl.step1": 'If downloading the <span class="inline-code">.dmg</span> manually, drag the app to Applications and run <span class="inline-code">xattr -cr "/Applications/HexForge Companion.app"</span>.',
+          "dl.step2": "Open HexForge Companion and grant Screen & System Audio Recording permission for on-device OCR.",
+          "dl.step3": "Enter a TFT match, click Launch Overlay, or press Option + A during Augment selection.",
+          "dl.src.title": "Source & documentation",
+          "dl.src.sub": "Build locally for macOS or Windows with Node.js and Rust / Tauri CLI:",
+          "dl.releaseNotes": "Release Notes",
           "dl.installGuide": "Detailed macOS Install Guide",
-          "dl.reportBug": "Report a Bug / Request Feature"
+          "dl.compliance": "Riot Games Compliance",
+          "dl.reportBug": "Report a bug or request a feature"
         }
       };
 
-      var currentLang = "vi";
       var langBtn = document.getElementById("lang-toggle");
       function applyLang(lang) {
         currentLang = lang;
