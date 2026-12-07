@@ -473,6 +473,9 @@ pub fn run() {
             commands::delete_replay,
             commands::open_replay,
             commands::copy_to_clipboard,
+            commands::get_app_version,
+            commands::check_app_update,
+            commands::open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building HexForge Companion")

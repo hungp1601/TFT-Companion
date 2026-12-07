@@ -51,22 +51,50 @@ function tierColor(tier?: string): string {
   }
 }
 
-function shortRankText(text: string): string {
-  if (!text) return "—";
-  return text
-    .replace(/CHALLENGER\s*I?\s*/i, "Chal ")
-    .replace(/GRANDMASTER\s*I?\s*/i, "GM ")
-    .replace(/MASTER\s*I?\s*/i, "M ")
-    .replace(/DIAMOND\s*/i, "D")
-    .replace(/EMERALD\s*/i, "E")
-    .replace(/PLATINUM\s*/i, "P")
-    .replace(/GOLD\s*/i, "G")
-    .replace(/SILVER\s*/i, "S")
-    .replace(/BRONZE\s*/i, "B")
-    .replace(/IRON\s*/i, "I")
-    .replace(/\s*LP/i, " LP")
-    .trim();
+function extractTierFromText(text: string): string | null {
+  if (!text) return null;
+  const first = text.trim().split(/\s+/)[0]?.toUpperCase();
+  if (
+    first &&
+    [
+      "CHALLENGER",
+      "GRANDMASTER",
+      "MASTER",
+      "DIAMOND",
+      "EMERALD",
+      "PLATINUM",
+      "GOLD",
+      "SILVER",
+      "BRONZE",
+      "IRON",
+    ].includes(first)
+  ) {
+    return first;
+  }
+  return null;
 }
+
+function compactDivLp(text: string, tier?: string): string {
+  if (!text) return "—";
+  const t = (tier || extractTierFromText(text) || "").toUpperCase();
+  const lpMatch = text.match(/(\d+)\s*LP/i);
+  const divMatch = text.match(/\b(IV|III|II|I)\b/);
+  const lp = lpMatch ? `${lpMatch[1]} LP` : "";
+  if (t === "CHALLENGER" || t === "GRANDMASTER" || t === "MASTER") {
+    return lp || t.slice(0, 1);
+  }
+  if (divMatch && lp) return `${divMatch[1]} · ${lp}`;
+  if (divMatch) return divMatch[1];
+  return lp || "—";
+}
+
+function rankCrestUrl(tier?: string | null): string | null {
+  if (!tier || tier.toUpperCase() === "UNRANKED") return null;
+  return `https://cdn.metatft.com/file/metatft/ranks/${tier.toLowerCase()}.png`;
+}
+
+// Module-level cache so closing & reopening the same lobby renders in 0ms
+let cachedLobbyResult: LobbyScoutResult | null = null;
 
 async function invokeLobby(platform?: string, force = false): Promise<LobbyScoutResult> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -85,16 +113,19 @@ export function LobbyOverlayPanel({
 }) {
   const { t } = useI18n();
   const drag = useDraggable(true, { x: 14, y: 52 });
-  const [data, setData] = useState<LobbyScoutResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<LobbyScoutResult | null>(() => cachedLobbyResult);
+  const [loading, setLoading] = useState(() => !cachedLobbyResult);
   const [error, setError] = useState<string | null>(null);
 
   const loadLobby = useCallback(
     async (force = false) => {
-      setLoading(true);
+      if (force || !cachedLobbyResult) setLoading(true);
       setError(null);
       try {
         const res = await invokeLobby(platform, force);
+        if (res.in_game && res.players.length > 0) {
+          cachedLobbyResult = res;
+        }
         setData(res);
         if (res.error) setError(res.error);
       } catch (err) {
@@ -131,11 +162,27 @@ export function LobbyOverlayPanel({
         <div className="hex-meta-actions">
           <button
             type="button"
-            className="hex-small-btn"
+            className="hex-lobby-icon-btn"
             onClick={() => loadLobby(true)}
             disabled={loading}
+            title={t("action.refresh")}
+            aria-label={t("action.refresh")}
           >
-            {loading ? t("action.syncing") : t("action.refresh")}
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={loading ? "hex-spin-icon" : undefined}
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
           </button>
           <button
             type="button"
@@ -176,11 +223,11 @@ export function LobbyOverlayPanel({
             </thead>
             <tbody>
               {data.players.map((p) => {
-                const crestUrl =
-                  p.tier && p.tier !== "UNRANKED"
-                    ? `https://cdn.metatft.com/file/metatft/ranks/${p.tier.toLowerCase()}.png`
-                    : null;
+                const curCrest = rankCrestUrl(p.tier);
                 const prevText = p.prev_season_peak || p.prev_season_rank;
+                const prevTier = extractTierFromText(prevText);
+                const prevCrest = rankCrestUrl(prevTier);
+                const prevSetShort = p.prev_season_set.replace(/^Set\s*/i, "S");
                 return (
                   <tr
                     key={p.riot_id}
@@ -212,16 +259,21 @@ export function LobbyOverlayPanel({
                       </div>
                     </td>
                     <td>
-                      <div className="hex-lobby-rank-cell">
-                        {crestUrl && (
+                      <div
+                        className="hex-lobby-rank-cell"
+                        title={p.rating_text || "Unranked"}
+                      >
+                        {curCrest ? (
                           <img
-                            src={crestUrl}
+                            src={curCrest}
                             alt={p.tier}
-                            className="hex-lobby-crest"
+                            className="hex-lobby-crest-lg"
                             onError={(e) => {
                               (e.currentTarget as HTMLImageElement).style.display = "none";
                             }}
                           />
+                        ) : (
+                          <span className="hex-lobby-unranked-dot" title="Unranked">—</span>
                         )}
                         <div>
                           <div
@@ -229,11 +281,11 @@ export function LobbyOverlayPanel({
                             style={{ color: tierColor(p.tier) }}
                           >
                             {p.tier === "UNRANKED"
-                              ? "Unranked"
-                              : shortRankText(p.rating_text)}
+                              ? "—"
+                              : compactDivLp(p.rating_text, p.tier)}
                           </div>
                           {p.games > 0 && (
-                            <div className="hex-lobby-sub">{p.games} {t("comps.games")}</div>
+                            <div className="hex-lobby-sub">{p.games}G</div>
                           )}
                         </div>
                       </div>
@@ -252,10 +304,10 @@ export function LobbyOverlayPanel({
                                   : "#f87171",
                             }}
                           >
-                            {p.top4_rate.toFixed(1)}%
+                            {p.top4_rate.toFixed(0)}%
                           </span>
                           <span className="hex-lobby-sub">
-                            1st {p.win_rate.toFixed(1)}%
+                            #1 {p.win_rate.toFixed(0)}%
                           </span>
                         </div>
                       ) : (
@@ -283,11 +335,31 @@ export function LobbyOverlayPanel({
                     </td>
                     <td>
                       {prevText ? (
-                        <div className="hex-lobby-prev-cell">
-                          <span className="hex-lobby-prev-rank">{shortRankText(prevText)}</span>
-                          {p.prev_season_set && (
-                            <span className="hex-lobby-sub">{p.prev_season_set}</span>
+                        <div
+                          className="hex-lobby-rank-cell"
+                          title={`${p.prev_season_set}: ${prevText}`}
+                        >
+                          {prevCrest && (
+                            <img
+                              src={prevCrest}
+                              alt={prevTier || ""}
+                              className="hex-lobby-crest"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLImageElement).style.display = "none";
+                              }}
+                            />
                           )}
+                          <div>
+                            <div
+                              className="hex-lobby-prev-rank"
+                              style={{ color: tierColor(prevTier || undefined) }}
+                            >
+                              {compactDivLp(prevText, prevTier || undefined)}
+                            </div>
+                            {prevSetShort && (
+                              <div className="hex-lobby-sub">{prevSetShort}</div>
+                            )}
+                          </div>
                         </div>
                       ) : (
                         <span className="hex-lobby-sub">—</span>

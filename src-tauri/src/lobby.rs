@@ -1,5 +1,6 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -616,50 +617,24 @@ async fn fetch_single_lobby_profile(
     fallback
 }
 
-/// Parse standalone macOS TFT (`TFTClient-Mac-Shipping`) live log at `~/Library/Logs/TFT/TFT.log`.
-/// Standalone macOS TFT does not run LCU (`LeagueClientUx`) or port 2999; instead it logs the exact
-/// Riot Messaging Service `teambuilder/v1/tbdGameDtoV1/tft` payload with all 8 players (`gameName`,
-/// `tagLine`, `localPlayerCellId`) and region claim (`rgn_VN2`, `rgn_KR`, etc.) at match start.
-fn detect_standalone_tft_log_players(
+#[derive(Debug, Clone)]
+struct TftLogCache {
+    file_len: u64,
+    players: Vec<DetectedPlayer>,
+    platform: Option<String>,
+}
+
+static TFT_LOG_CACHE: Mutex<Option<TftLogCache>> = Mutex::new(None);
+
+fn parse_tbd_payload_from_text(
+    text: &str,
     self_riot_id: Option<&str>,
-) -> Option<(Vec<DetectedPlayer>, Option<String>)> {
-    let home = dirs::home_dir()?;
-    let log_path = home.join("Library/Logs/TFT/TFT.log");
-    let meta = std::fs::metadata(&log_path).ok()?;
-
-    // Only use TFT.log if TFT is actively running OR the log was written within the last 90 minutes
-    let tft_running = crate::process_watcher::is_tft_process_running();
-    let recently_modified = meta
-        .modified()
-        .ok()
-        .and_then(|m| m.elapsed().ok())
-        .map(|e| e < Duration::from_secs(90 * 60))
-        .unwrap_or(false);
-    if !tft_running && !recently_modified {
-        return None;
-    }
-
-    let content = std::fs::read_to_string(&log_path).ok()?;
-
-    // Extract region claim if present (e.g. `"rgn_VN2"` -> `"vn2"`)
-    let mut detected_platform: Option<String> = None;
-    if let Some(pos) = content.find("\"rgn_") {
-        let rest = &content[pos + 5..];
-        if let Some(end) = rest.find('"') {
-            let plat = rest[..end].trim();
-            if !plat.is_empty() && plat.len() <= 8 {
-                detected_platform = Some(plat.to_lowercase());
-            }
-        }
-    }
-
-    // Find the LAST `teambuilder/v1/tbdGameDtoV1/tft` RMS payload containing `alliedTeam`
+) -> Option<Vec<DetectedPlayer>> {
     let mut latest_payload: Option<serde_json::Value> = None;
-    for line in content.lines().rev() {
+    for line in text.lines().rev() {
         if !line.contains("teambuilder/v1/tbdGameDtoV1/tft") || !line.contains("alliedTeam") {
             continue;
         }
-        // Preferred format: `RGIOPRms: Received RMS message ... payload '{...}'`
         if let Some(idx) = line.find("payload '{") {
             let json_start = idx + "payload '".len();
             let rest = &line[json_start..];
@@ -670,7 +645,6 @@ fn detect_standalone_tft_log_players(
                 }
             }
         }
-        // Fallback format: `Got message '{"payload":{...,"payload":"{...}"}}'`
         if let Some(idx) = line.find("Got message '{") {
             let json_start = idx + "Got message '".len();
             let rest = &line[json_start..];
@@ -691,7 +665,6 @@ fn detect_standalone_tft_log_players(
     let local_cell_id = root
         .pointer("/championSelectState/localPlayerCellId")
         .and_then(|v| v.as_i64());
-
     let allied = root
         .pointer("/championSelectState/cells/alliedTeam")
         .and_then(|v| v.as_array())?;
@@ -733,12 +706,94 @@ fn detect_standalone_tft_log_players(
             is_self,
         });
     }
+    if players.is_empty() { None } else { Some(players) }
+}
 
-    if players.is_empty() {
-        None
-    } else {
-        Some((players, detected_platform))
+/// Parse standalone macOS TFT (`TFTClient-Mac-Shipping`) live log at `~/Library/Logs/TFT/TFT.log`.
+/// Uses incremental byte-offset caching so reopening the same lobby takes <1ms instead of re-reading MBs.
+fn detect_standalone_tft_log_players(
+    self_riot_id: Option<&str>,
+) -> Option<(Vec<DetectedPlayer>, Option<String>)> {
+    let home = dirs::home_dir()?;
+    let log_path = home.join("Library/Logs/TFT/TFT.log");
+    let meta = std::fs::metadata(&log_path).ok()?;
+
+    // Only use TFT.log if TFT is actively running OR the log was written within the last 90 minutes
+    let tft_running = crate::process_watcher::is_tft_process_running();
+    let recently_modified = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .map(|e| e < Duration::from_secs(90 * 60))
+        .unwrap_or(false);
+    if !tft_running && !recently_modified {
+        return None;
     }
+
+    let file_len = meta.len();
+
+    // Fast path: if file grew since last scan, read ONLY newly appended bytes!
+    if let Ok(guard) = TFT_LOG_CACHE.lock() {
+        if let Some(ref cached) = *guard {
+            if file_len == cached.file_len && !cached.players.is_empty() {
+                return Some((cached.players.clone(), cached.platform.clone()));
+            }
+            if file_len > cached.file_len && !cached.players.is_empty() {
+                if let Ok(mut f) = std::fs::File::open(&log_path) {
+                    if f.seek(SeekFrom::Start(cached.file_len)).is_ok() {
+                        let mut delta = String::new();
+                        if f.read_to_string(&mut delta).is_ok() {
+                            if let Some(new_players) = parse_tbd_payload_from_text(&delta, self_riot_id) {
+                                let plat = cached.platform.clone();
+                                drop(guard);
+                                if let Ok(mut w) = TFT_LOG_CACHE.lock() {
+                                    *w = Some(TftLogCache {
+                                        file_len,
+                                        players: new_players.clone(),
+                                        platform: plat.clone(),
+                                    });
+                                }
+                                return Some((new_players, plat));
+                            } else {
+                                let res = (cached.players.clone(), cached.platform.clone());
+                                drop(guard);
+                                if let Ok(mut w) = TFT_LOG_CACHE.lock() {
+                                    if let Some(ref mut c) = *w {
+                                        c.file_len = file_len;
+                                    }
+                                }
+                                return Some(res);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let content = std::fs::read_to_string(&log_path).ok()?;
+
+    // Extract region claim if present (e.g. `"rgn_VN2"` -> `"vn2"`)
+    let mut detected_platform: Option<String> = None;
+    if let Some(pos) = content.find("\"rgn_") {
+        let rest = &content[pos + 5..];
+        if let Some(end) = rest.find('"') {
+            let plat = rest[..end].trim();
+            if !plat.is_empty() && plat.len() <= 8 {
+                detected_platform = Some(plat.to_lowercase());
+            }
+        }
+    }
+
+    let players = parse_tbd_payload_from_text(&content, self_riot_id)?;
+    if let Ok(mut w) = TFT_LOG_CACHE.lock() {
+        *w = Some(TftLogCache {
+            file_len,
+            players: players.clone(),
+            platform: detected_platform.clone(),
+        });
+    }
+    Some((players, detected_platform))
 }
 
 /// Detect current TFT match lobby players (Standalone TFT.log -> LCU -> Live Client Data)
@@ -782,7 +837,8 @@ pub async fn scout_current_lobby(
     if !force_refresh {
         if let Ok(guard) = LOBBY_CACHE.lock() {
             if let Some(ref cached) = *guard {
-                if cached.key == cache_key && cached.fetched_at.elapsed() < Duration::from_secs(180) {
+                // Keep same-lobby profiles cached for the entire match (45 mins); new matches have a different key.
+                if cached.key == cache_key && cached.fetched_at.elapsed() < Duration::from_secs(2700) {
                     return cached.result.clone();
                 }
             }
