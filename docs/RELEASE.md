@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v0.6.6 (Latest)
+## What's New in v0.6.7 (Latest)
+
+- **Accurate Augment Playstyle Classification (`augment_scanner.rs` + `meta_data.rs`)**: Replaced greedy substring checks (which caused `"xp"` to match `"explode"`/`"expand"`, `"level"` to match `"star level"`, and minor gold bonuses to override Combat/Item augments) with word-boundary weighted scoring across **Combat**, **Item**, **Reroll**, and **Econ**.
+- **Separate Reroll vs Economy Labels**: Split Reroll augments (e.g. *Prismatic Ticket*, *Trade Sector*, *Pandora's Bench*) into a dedicated **Reroll** label instead of mislabeling them as `Fast 8 / Econ`.
+- **Set 19 Augment Recognition Priority (`meta_data.rs`)**: Prioritized Set 19 `DA_*` / `TFT19_*` augment IDs over legacy set duplicates so tier & category lookups hit the current set, and added length-ratio scaling to fuzzy matching to prevent short substring false matches.
+
+### Ghi chú phát hành v0.6.7 (VI)
+
+- **Sửa lỗi phân loại lối chơi Lõi nâng cấp**: Chuyển sang chấm điểm có trọng số + kiểm tra ranh giới từ (khắc phục lỗi `"xp"` match nhầm `"explode"`/`"expand"`, `"level"` match nhầm `"star level"`, hoặc lõi giao tranh có kèm 2 vàng bị đẩy nhầm thành Kinh tế).
+- **Tách riêng nhãn Reroll và Kinh tế / Lên cấp**: Các lõi roll tướng (Vé Kim Cương, Khu Giao Dịch, Hàng Chờ Pandora...) hiển thị đúng **Reroll / Roll tướng** thay vì `Fast 8 / Kinh tế`.
+- **Sửa lỗi nhận diện trùng tên lõi mùa cũ & substring ngắn**: Ưu tiên lõi Set 19 (`DA_*`, `TFT19_*`) khi trùng tên với mùa cũ để tra đúng tier/nhóm hiện tại, đồng thời siết tỉ lệ độ dài khi fuzzy-match tên lõi và trang bị.
+
+---
+
+## What's New in v0.6.6
 
 - **Follow Profile & Today's Session (Tab Profile)**: Follow and persist 1 TFT profile in SQLite (auto-loads on startup), showing current rank, peak rank, previous season rank, and a **Today's Session** summary strip (games played today, avg placement, Top 4%, net LP delta, placement pills) + **Today** match filter.
 - **In-Game Lobby Profile Overlay**: Added a **Lobby** button to the floating overlay bar that detects players in the current TFT match via local LCU / Live Client Data API (no Riot API key required) and fetches their current rank, Top 4% / Win%, avg placement, and previous season rank concurrently.

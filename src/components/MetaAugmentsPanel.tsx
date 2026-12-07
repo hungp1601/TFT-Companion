@@ -144,6 +144,7 @@ export function MetaAugmentsPanel({
             placeholder={t("augments.searchPlaceholder")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
             autoFocus={overlayMode}
           />
           {!overlayMode && (

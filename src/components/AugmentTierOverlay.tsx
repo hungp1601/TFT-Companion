@@ -73,6 +73,7 @@ function cardLabel(
     return { main: t("augment.strongEarly"), sub };
   }
   if (slot.category === "Econ") return { main: t("augment.econ"), sub };
+  if (slot.category === "Reroll") return { main: t("augment.reroll"), sub };
   if (slot.category === "Combat") return { main: t("augment.combat"), sub };
   if (slot.category === "Item") return { main: t("augment.item"), sub };
   if (slot.category === "Trait") return { main: t("augment.trait"), sub };

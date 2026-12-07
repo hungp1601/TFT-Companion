@@ -884,13 +884,16 @@ pub fn parse_metatft_augment_tiers_json(raw: &str) -> Result<Vec<AugmentTierEntr
                 .and_then(|m| m.get(id))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let category = if tag_str.to_lowercase().contains("econ") {
+            let tag_lower = tag_str.to_lowercase();
+            let category = if tag_lower.contains("reroll") {
+                "Reroll"
+            } else if tag_lower.contains("econ") {
                 "Econ"
-            } else if tag_str.to_lowercase().contains("item") {
+            } else if tag_lower.contains("item") {
                 "Item"
-            } else if tag_str.to_lowercase().contains("trait") {
+            } else if tag_lower.contains("trait") {
                 "Trait"
-            } else if tag_str.to_lowercase().contains("combat") {
+            } else if tag_lower.contains("combat") {
                 "Combat"
             } else {
                 ""
@@ -1117,7 +1120,7 @@ pub fn seed_default_tiers_if_empty(conn: &Connection) -> Result<(), rusqlite::Er
         ("DA_RadiantRelic", "S", Some("A"), Some("S"), Some("S"), "Item", "Game-winning Radiant carry item"),
         ("DA_HedgeFund", "S", Some("S"), Some("A"), None, "Econ", "Massive interest scaling for Fast 9"),
         ("DA_LevelUp", "S", Some("S"), Some("S"), Some("A"), "Econ", "Fast 9/10 cap board"),
-        ("DA_PrismaticTicket", "S", Some("S"), Some("S"), Some("A"), "Econ", "Top-tier reroll economy"),
+        ("DA_PrismaticTicket", "S", Some("S"), Some("S"), Some("A"), "Reroll", "Top-tier reroll economy"),
         ("DA_BirthdayPresent", "S", Some("S"), Some("A"), None, "Econ", "Free 2-star unit every level up"),
         ("DA_JeweledLotus_II", "S", Some("A"), Some("S"), Some("S"), "Combat", "Teamwide spell crit scaling"),
         ("DA_BuriedTreasuresIII", "S", Some("S"), Some("A"), Some("B"), "Item", "Massive early item tempo"),
@@ -1135,12 +1138,12 @@ pub fn seed_default_tiers_if_empty(conn: &Connection) -> Result<(), rusqlite::Er
         ("DA_TheTraitTreePlus", "S", Some("S"), Some("A"), None, "Trait", "Dual random Emblems+"),
         // ── A-Tier Strong Picks ──────────────────────────────────────
         ("DA_BirthdayReunion", "A", Some("S"), Some("A"), Some("B"), "Econ", "Strong tempo & unit upgrades"),
-        ("DA_TradeSector", "A", Some("S"), Some("A"), Some("B"), "Econ", "Free reroll every round"),
-        ("DA_TradeSectorPlus", "A", Some("S"), Some("A"), Some("B"), "Econ", "Free reroll + bonus gold"),
+        ("DA_TradeSector", "A", Some("S"), Some("A"), Some("B"), "Reroll", "Free reroll every round"),
+        ("DA_TradeSectorPlus", "A", Some("S"), Some("A"), Some("B"), "Reroll", "Free reroll + bonus gold"),
         ("DA_PandorasItemsI", "A", Some("S"), Some("A"), Some("B"), "Item", "BIS item flexibility"),
         ("DA_PandorasItemsIIPlus", "A", Some("S"), Some("A"), Some("B"), "Item", "BIS completed item flexibility"),
         ("DA_PandorasItemsIII", "A", Some("S"), Some("A"), Some("B"), "Item", "Radiant BIS flexibility"),
-        ("DA_PandorasBench", "A", Some("A"), Some("A"), Some("B"), "Econ", "3-star 4-cost / reroll line"),
+        ("DA_PandorasBench", "A", Some("A"), Some("A"), Some("B"), "Reroll", "3-star 4-cost / reroll line"),
         ("DA_ClearMind", "A", Some("S"), Some("A"), None, "Econ", "Fast 8/9 tempo XP"),
         ("DA_ClutteredMind", "A", Some("S"), Some("A"), None, "Econ", "Fast 8 tempo with full bench"),
         ("DA_PatientStudy", "A", Some("S"), Some("A"), None, "Econ", "Loss-streak to Fast 8/9"),
@@ -1424,6 +1427,29 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
     snap
 }
 
+fn score_normalized_match(norm_query: &str, norm_cand: &str) -> f64 {
+    if norm_cand.is_empty() {
+        return 0.0;
+    }
+    if norm_query == norm_cand {
+        return 1.0;
+    }
+    let min_len = norm_query.len().min(norm_cand.len()) as f64;
+    let max_len = norm_query.len().max(norm_cand.len()) as f64;
+    let ratio = min_len / max_len;
+
+    if norm_query.starts_with(norm_cand) && norm_cand.len() >= 5 && ratio >= 0.60 {
+        return 0.88 + 0.10 * ratio;
+    }
+    if (norm_query.contains(norm_cand) || norm_cand.contains(norm_query))
+        && min_len >= 5.0
+        && ratio >= 0.55
+    {
+        return 0.82 + 0.12 * ratio;
+    }
+    strsim::jaro_winkler(norm_query, norm_cand)
+}
+
 /// Fast fuzzy-match OCR text against cached Set 19 MetaItems (for Item Anvil / Armory overlay).
 pub fn match_item_cached<'a>(
     ocr_text: &str,
@@ -1437,18 +1463,7 @@ pub fn match_item_cached<'a>(
     let mut best: Option<(&MetaItem, f64)> = None;
     for cached in items {
         for norm_cand in [&cached.norm_vi, &cached.norm_en] {
-            if norm_cand.is_empty() {
-                continue;
-            }
-            let score = if norm_query == *norm_cand {
-                1.0
-            } else if norm_query.starts_with(norm_cand.as_str()) && norm_cand.len() >= 5 {
-                0.96
-            } else if norm_query.contains(norm_cand.as_str()) || norm_cand.contains(norm_query.as_str()) {
-                0.90
-            } else {
-                strsim::jaro_winkler(&norm_query, norm_cand)
-            };
+            let score = score_normalized_match(&norm_query, norm_cand);
             if score >= 0.78 && best.map(|(_, s)| score > s).unwrap_or(true) {
                 best = Some((&cached.item, score));
             }
@@ -1469,21 +1484,10 @@ pub fn match_augment_cached<'a>(
 
     let mut best: Option<(&AugmentDictEntry, f64, u32)> = None;
     for cached in dict {
-        // Extract numeric set priority (e.g. TFT19_ -> 19, TFT_ -> 100 generic) so newer/generic sets win ties
+        // Prioritize Set 19 (`DA_*`, `TFT19_*`) over older sets when titles collide
         let set_prio = extract_set_priority(&cached.entry.api_name);
         for norm_cand in [&cached.norm_vi, &cached.norm_en] {
-            if norm_cand.is_empty() {
-                continue;
-            }
-            let score = if norm_query == *norm_cand {
-                1.0
-            } else if norm_query.starts_with(norm_cand.as_str()) && norm_cand.len() >= 5 {
-                0.96
-            } else if norm_query.contains(norm_cand.as_str()) || norm_cand.contains(norm_query.as_str()) {
-                0.90
-            } else {
-                strsim::jaro_winkler(&norm_query, norm_cand)
-            };
+            let score = score_normalized_match(&norm_query, norm_cand);
             if score >= 0.78 {
                 let better = match best {
                     None => true,
@@ -1499,6 +1503,12 @@ pub fn match_augment_cached<'a>(
 }
 
 fn extract_set_priority(api_name: &str) -> u32 {
+    if api_name.starts_with("DA_") {
+        return 200;
+    }
+    if api_name.starts_with("TFT19_") {
+        return 190;
+    }
     if api_name.starts_with("TFT_Augment_") {
         return 100;
     }
