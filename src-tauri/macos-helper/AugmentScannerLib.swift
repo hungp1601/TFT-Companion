@@ -50,10 +50,24 @@ private func cropUiCentered(_ image: CGImage, box: CropBox) -> CGImage? {
     return image.cropping(to: rect)
 }
 
-private func recognizeTextWithMidY(in image: CGImage, languages: [String], fast: Bool) -> (String, Float, Double?) {
+/// Crop using full-image normalized coordinates (0..1 on width and height).
+private func cropFullNormalized(_ image: CGImage, box: CropBox) -> CGImage? {
+    let imgW = Double(image.width)
+    let imgH = Double(image.height)
+    let rect = CGRect(
+        x: max(0, min(imgW - 1, box.x * imgW)),
+        y: max(0, min(imgH - 1, box.y * imgH)),
+        width: max(1, min(imgW, box.w * imgW)),
+        height: max(1, min(imgH, box.h * imgH))
+    )
+    return image.cropping(to: rect)
+}
+
+private func recognizeHeaderWithMidY(in image: CGImage, languages: [String], fast: Bool) -> (String, Float, Double?) {
     var recognizedLines: [String] = []
     var totalConf: Float = 0
     var count: Int = 0
+    var matchedMidYFromTop: Double? = nil
     var firstMidYFromTop: Double? = nil
 
     let request = VNRecognizeTextRequest { req, _ in
@@ -62,8 +76,12 @@ private func recognizeTextWithMidY(in image: CGImage, languages: [String], fast:
             if let top = obs.topCandidates(1).first {
                 let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
+                    let yFromTop = 1.0 - Double(obs.boundingBox.midY)
                     if firstMidYFromTop == nil {
-                        firstMidYFromTop = 1.0 - Double(obs.boundingBox.midY)
+                        firstMidYFromTop = yFromTop
+                    }
+                    if matchedMidYFromTop == nil && looksLikeAugmentHeader(trimmed) {
+                        matchedMidYFromTop = yFromTop
                     }
                     recognizedLines.append(trimmed)
                     totalConf += top.confidence
@@ -81,7 +99,7 @@ private func recognizeTextWithMidY(in image: CGImage, languages: [String], fast:
 
     let text = recognizedLines.joined(separator: " ")
     let avgConf = count > 0 ? (totalConf / Float(count)) : 0.0
-    return (text, avgConf, firstMidYFromTop)
+    return (text, avgConf, matchedMidYFromTop ?? firstMidYFromTop)
 }
 
 private func looksLikeAugmentHeader(_ text: String) -> Bool {
@@ -110,7 +128,8 @@ private func recognizeCardSlotsSinglePass(
     fullImage: CGImage,
     bandBox: CropBox,
     languages: [String],
-    isBottomArmory: Bool
+    isBottomArmory: Bool,
+    useFullNormalized: Bool = false
 ) -> [SlotResult] {
     struct ObsItem {
         let text: String
@@ -198,22 +217,33 @@ private func recognizeCardSlotsSinglePass(
     var rawSlots: [(text: String, conf: Float, x: Double, y: Double)] = []
     for cluster in clusters {
         let ordered = cluster.sorted { $0.midYFromTop < $1.midYFromTop }
-        let maxH = ordered.map { $0.height }.max() ?? 0
-        let titleItems = ordered.filter { $0.height >= maxH * 0.72 }
-        let chosen = titleItems.isEmpty ? ordered : titleItems
+        let topLineY = ordered.first?.midYFromTop ?? 0.0
+        // Keep only the card title band near the top line; exclude description body lines below
+        let nearTop = ordered.filter { $0.midYFromTop <= topLineY + 0.28 }
+        let pool = nearTop.isEmpty ? ordered : nearTop
+        let maxH = pool.map { $0.height }.max() ?? 0
+        let titleItems = pool.filter { $0.height >= maxH * 0.72 }
+        let chosen = titleItems.isEmpty ? pool : titleItems
         let text = chosen.map { $0.text }.joined(separator: " ")
         let conf = chosen.reduce(Float(0)) { $0 + $1.conf } / Float(chosen.count)
         let avgMidX = chosen.reduce(0.0) { $0 + $1.midX } / Double(chosen.count)
         let avgMidY = chosen.reduce(0.0) { $0 + $1.midYFromTop } / Double(chosen.count)
-        let normX = (uiLeft + (bandBox.x + avgMidX * bandBox.w) * uiW) / imgW
-        let titleNormY = (uiTop + (bandBox.y + avgMidY * bandBox.h) * uiH) / imgH
+        let normX: Double
+        let titleNormY: Double
+        if useFullNormalized {
+            normX = bandBox.x + avgMidX * bandBox.w
+            titleNormY = bandBox.y + avgMidY * bandBox.h
+        } else {
+            normX = (uiLeft + (bandBox.x + avgMidX * bandBox.w) * uiW) / imgW
+            titleNormY = (uiTop + (bandBox.y + avgMidY * bandBox.h) * uiH) / imgH
+        }
         let badgeNormY: Double
         if isBottomArmory {
             // Place item tier card directly ABOVE the bottom Armory modal so it never blocks clicking items
             badgeNormY = (uiTop + 0.655 * uiH) / imgH
         } else {
-            // Place augment tier card at bottom of each augment card (0.185 * 16:9 height below title)
-            badgeNormY = min(0.84, max(0.55, titleNormY + 0.185 * (uiH / imgH)))
+            // Place augment tier card near the bottom of each augment card
+            badgeNormY = min(0.84, max(0.55, titleNormY + 0.195))
         }
         rawSlots.append((text, conf, normX, badgeNormY))
     }
@@ -272,24 +302,28 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     var headerText = ""
     var headerMatched = false
     var isBottomArmory = false
-    var effectiveYOffset = yOffset
+    var headerFullNormY: Double? = nil
 
-    // 1. Check top Augment header first
+    // 1. Check top Augment header first using accurate OCR so Vietnamese diacritics ("Chọn Một") never fail
     if let hImg = topHeaderImg {
-        let (txt, _, midYInCrop) = recognizeTextWithMidY(in: hImg, languages: languages, fast: true)
+        let (txt, _, midYInCrop) = recognizeHeaderWithMidY(in: hImg, languages: languages, fast: false)
         if looksLikeAugmentHeader(txt) {
             headerText = txt
             headerMatched = true
-            if let relY = midYInCrop, abs(yOffset) < 0.0001 {
+            if let relY = midYInCrop {
+                let imgW = max(1.0, Double(image.width))
+                let imgH = max(1.0, Double(image.height))
+                let uiH = min(imgH, imgW * (9.0 / 16.0))
+                let uiTop = (imgH - uiH) * 0.5
                 let frameHeaderY = topHeaderBox.y + relY * topHeaderBox.h
-                effectiveYOffset = max(-0.10, min(0.10, frameHeaderY - 0.210))
+                headerFullNormY = (uiTop + frameHeaderY * uiH) / imgH
             }
         }
     }
 
     // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.79)
     if !headerMatched, let aImg = armoryHeaderImg {
-        let (txt, _, _) = recognizeTextWithMidY(in: aImg, languages: languages, fast: false)
+        let (txt, _, _) = recognizeHeaderWithMidY(in: aImg, languages: languages, fast: false)
         if looksLikeAugmentHeader(txt) {
             headerText = txt
             headerMatched = true
@@ -302,21 +336,39 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         return ScanOutput(ok: true, error: nil, is_augment_screen: false, skipped_unchanged: false, header_hash: curHashHex, header_text: headerText, slots: [], elapsed_ms: elapsed)
     }
 
-    let bandBox = isBottomArmory
-        ? CropBox(x: 0.15, y: 0.825, w: 0.70, h: 0.145)
-        : CropBox(x: 0.18, y: max(0.10, 0.466 + effectiveYOffset), w: 0.64, h: 0.095)
-
     let slots: [SlotResult]
-    if let bandImg = cropUiCentered(image, box: bandBox) {
-        slots = recognizeCardSlotsSinglePass(
-            in: bandImg,
-            fullImage: image,
-            bandBox: bandBox,
-            languages: languages,
-            isBottomArmory: isBottomArmory
-        )
+    if isBottomArmory {
+        let bandBox = CropBox(x: 0.15, y: 0.825, w: 0.70, h: 0.145)
+        if let bandImg = cropUiCentered(image, box: bandBox) {
+            slots = recognizeCardSlotsSinglePass(
+                in: bandImg,
+                fullImage: image,
+                bandBox: bandBox,
+                languages: languages,
+                isBottomArmory: true,
+                useFullNormalized: false
+            )
+        } else {
+            slots = []
+        }
     } else {
-        slots = []
+        // TFT scales the Augment modal vertically relative to full window height across 16:9, 16:10, and 3024x1964:
+        // card titles sit ~0.300 * imgH below the "Chọn Một" / "Choose One" header.
+        let baseHeaderY = headerFullNormY ?? 0.215
+        let bandY = max(0.35, min(0.65, baseHeaderY + 0.258 + yOffset))
+        let bandBox = CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.088)
+        if let bandImg = cropFullNormalized(image, box: bandBox) {
+            slots = recognizeCardSlotsSinglePass(
+                in: bandImg,
+                fullImage: image,
+                bandBox: bandBox,
+                languages: languages,
+                isBottomArmory: false,
+                useFullNormalized: true
+            )
+        } else {
+            slots = []
+        }
     }
 
     let nonEmptySlots = slots.filter { !$0.text.isEmpty }.count
