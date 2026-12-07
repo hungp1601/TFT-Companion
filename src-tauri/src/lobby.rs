@@ -671,7 +671,7 @@ pub async fn scout_current_lobby(
 
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(9))
-        .user_agent("HexForge-Companion/0.6.7")
+        .user_agent("HexForge-Companion/0.6.8")
         .build()
     {
         Ok(c) => c,

@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v0.6.7 (Latest)
+## What's New in v0.6.8 (Latest)
+
+- **Fix Augment OCR on 3024×1964 / 16:10 MacBook Displays (`AugmentScannerLib.swift`)**:
+  - Switched top header detection to `.accurate` OCR so Vietnamese `"Chọn Một"` is reliably recognized instead of being garbled in `.fast` mode.
+  - Anchored the augment title crop band relative to full-frame height (`headerNormY + 0.258`, height `0.088`) and filtered out description lines below the title so all 3 augment cards and anchors align accurately on `3024×1964`, `16:10`, and `16:9` displays.
+
+### Ghi chú phát hành v0.6.8 (VI)
+
+- **Sửa lỗi không bắt được Lõi nâng cấp trên màn MacBook 3024×1964 / 16:10 (`AugmentScannerLib.swift`)**:
+  - Chuyển OCR nhận diện tiêu đề `"Chọn Một"` sang chế độ `.accurate` để đọc chuẩn dấu tiếng Việt.
+  - Căn vùng cắt tên 3 lõi theo chiều cao toàn khung hình tính từ dòng `"Chọn Một"` và lọc bỏ phần mô tả phía dưới, giúp nhận đủ 3 lõi và căn đúng tọa độ trên mọi tỉ lệ màn hình (`3024×1964`, `16:10`, `16:9`).
+
+---
+
+## What's New in v0.6.7
 
 - **Accurate Augment Playstyle Classification (`augment_scanner.rs` + `meta_data.rs`)**: Replaced greedy substring checks (which caused `"xp"` to match `"explode"`/`"expand"`, `"level"` to match `"star level"`, and minor gold bonuses to override Combat/Item augments) with word-boundary weighted scoring across **Combat**, **Item**, **Reroll**, and **Econ**.
 - **Separate Reroll vs Economy Labels**: Split Reroll augments (e.g. *Prismatic Ticket*, *Trade Sector*, *Pandora's Bench*) into a dedicated **Reroll** label instead of mislabeling them as `Fast 8 / Econ`.
