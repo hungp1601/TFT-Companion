@@ -106,6 +106,12 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
 
         CREATE INDEX IF NOT EXISTS idx_meta_items_avg
             ON meta_items(avg_placement ASC);
+
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now'))
+        );
     ")?;
 
     // Safe migration for existing DBs created before name_en/name_vi were added to meta_items
@@ -181,5 +187,30 @@ pub fn match_exists(conn: &Connection, match_id: &str) -> Result<bool, rusqlite:
 pub fn purge_player(conn: &Connection, puuid: &str) -> Result<(), rusqlite::Error> {
     conn.execute("PRAGMA foreign_keys = ON", [])?;
     conn.execute("DELETE FROM players WHERE puuid = ?1", params![puuid])?;
+    Ok(())
+}
+
+/// Read a string setting from `app_settings`.
+pub fn get_setting(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT value FROM app_settings WHERE key = ?1",
+        params![key],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
+/// Persist a string setting into `app_settings`.
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+/// Remove a setting from `app_settings`.
+pub fn delete_setting(conn: &Connection, key: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
     Ok(())
 }

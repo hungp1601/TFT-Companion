@@ -280,6 +280,8 @@ function buildTeamPlannerCode(
   return `02${codes.join("")}${suffix}`;
 }
 
+let savedOverlayCompsFilter = "";
+
 export function MetaCompsPanel({
   compact = false,
   overlayMode = false,
@@ -292,7 +294,7 @@ export function MetaCompsPanel({
   const { t } = useI18n();
   const [comps, setComps] = useState<MetaComp[]>([]);
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(() => (overlayMode ? savedOverlayCompsFilter : ""));
   const [tierFilter, setTierFilter] = useState<"ALL" | "S" | "A" | "B" | "C">("ALL");
   const [playstyleFilter, setPlaystyleFilter] = useState<"ALL" | "FAST8" | "FAST9" | "REROLL" | "STANDARD">("ALL");
   const [hideSituational, setHideSituational] = useState(true);
@@ -437,7 +439,14 @@ export function MetaCompsPanel({
               className="hex-meta-filter"
               placeholder={t("comps.searchPlaceholder")}
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFilter(v);
+                if (overlayMode) savedOverlayCompsFilter = v;
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+              }}
               autoFocus={overlayMode}
             />
           )}

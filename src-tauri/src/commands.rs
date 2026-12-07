@@ -2,7 +2,7 @@ use crate::api::RiotApiClient;
 use crate::db;
 use crate::AppState;
 use crate::hlog;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 use tauri::Manager;
 use tauri::State;
@@ -97,6 +97,19 @@ pub struct RankInfo {
     pub queue_type: String,
     pub rating_numeric: i64,
     pub peak_rating: String,
+    pub prev_season_set: String,
+    pub prev_season_rank: String,
+    pub prev_season_peak: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FollowedProfile {
+    pub game_name: String,
+    pub tag_line: String,
+    pub platform: String,
+    pub puuid: String,
+    pub summoner_level: i64,
+    pub profile_icon_id: i64,
 }
 
 #[derive(Serialize)]
@@ -115,7 +128,7 @@ pub struct RefreshResult {
 
 /// ── ACCOUNT-V1 + TFT-SUMMONER-V1 ─────────────────────────
 
-fn url_encode_segment(s: &str) -> String {
+pub(crate) fn url_encode_segment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.as_bytes() {
         match *b {
@@ -131,7 +144,7 @@ fn url_encode_segment(s: &str) -> String {
 }
 
 /// Parse MetaTFT `rating_text` (e.g. "PLATINUM IV 28 LP", "MASTER 142 LP") into (tier, rank, lp).
-fn parse_rating_text(text: &str) -> (String, String, i64) {
+pub(crate) fn parse_rating_text(text: &str) -> (String, String, i64) {
     let parts: Vec<&str> = text.split_whitespace().collect();
     if parts.is_empty() {
         return ("UNRANKED".into(), String::new(), 0);
@@ -244,6 +257,9 @@ async fn fetch_metatft_profile(
     let wins: i64 = placements.iter().take(4).sum();
     let losses: i64 = placements.iter().skip(4).take(4).sum();
 
+    let (prev_season_set, prev_season_rank, prev_season_peak) =
+        crate::lobby::parse_previous_season(&root);
+
     if let Ok(mut rank_guard) = state.cached_rank.lock() {
         *rank_guard = Some(RankInfo {
             tier,
@@ -254,6 +270,9 @@ async fn fetch_metatft_profile(
             queue_type: "RANKED_TFT".into(),
             rating_numeric,
             peak_rating,
+            prev_season_set,
+            prev_season_rank,
+            prev_season_peak,
         });
     }
 
@@ -685,6 +704,9 @@ pub async fn get_player_rank(
         queue_type: e.queue_type.unwrap_or_else(|| "RANKED_TFT".into()),
         rating_numeric: 0,
         peak_rating: String::new(),
+        prev_season_set: String::new(),
+        prev_season_rank: String::new(),
+        prev_season_peak: String::new(),
     }).collect();
 
     Ok(ranks)
@@ -975,6 +997,113 @@ pub fn set_panel_size(
         crate::overlay::set_overlay_key_focus(&overlay, want_key);
     }
     hlog!("Command: set_panel_size(x={}, y={}, width={}, height={})", rx, ry, width, height);
+}
+
+/// Re-acquire macOS NSPanel key-window focus when clicking a search input inside an overlay drawer.
+#[tauri::command]
+pub fn focus_overlay_input(app_handle: tauri::AppHandle) {
+    if let Some(overlay) = app_handle.get_webview_window("overlay") {
+        crate::overlay::set_overlay_key_focus(&overlay, true);
+    }
+}
+
+/// ── FOLLOWED PROFILE (single persistent profile) ─────────
+
+const FOLLOWED_PROFILE_KEY: &str = "followed_profile";
+
+#[tauri::command]
+pub fn get_followed_profile(state: State<'_, AppState>) -> Result<Option<FollowedProfile>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let Some(raw) = db::get_setting(&conn, FOLLOWED_PROFILE_KEY) else {
+        return Ok(None);
+    };
+    let parsed: FollowedProfile =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid followed profile JSON: {}", e))?;
+    Ok(Some(parsed))
+}
+
+#[tauri::command]
+pub fn follow_profile(
+    state: State<'_, AppState>,
+    game_name: String,
+    tag_line: String,
+    platform: String,
+    puuid: Option<String>,
+    summoner_level: Option<i64>,
+    profile_icon_id: Option<i64>,
+) -> Result<FollowedProfile, String> {
+    let profile = FollowedProfile {
+        game_name: game_name.trim().to_string(),
+        tag_line: tag_line.trim().trim_start_matches('#').to_string(),
+        platform: platform.trim().to_lowercase(),
+        puuid: puuid.unwrap_or_default(),
+        summoner_level: summoner_level.unwrap_or(0),
+        profile_icon_id: profile_icon_id.unwrap_or(0),
+    };
+    let json = serde_json::to_string(&profile).map_err(|e| e.to_string())?;
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::set_setting(&conn, FOLLOWED_PROFILE_KEY, &json).map_err(|e| e.to_string())?;
+    hlog!(
+        "Followed profile saved: {}#{} ({})",
+        profile.game_name,
+        profile.tag_line,
+        profile.platform
+    );
+    Ok(profile)
+}
+
+#[tauri::command]
+pub fn unfollow_profile(state: State<'_, AppState>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::delete_setting(&conn, FOLLOWED_PROFILE_KEY).map_err(|e| e.to_string())?;
+    hlog!("Followed profile cleared");
+    Ok(())
+}
+
+/// ── IN-GAME LOBBY SCOUT OVERLAY ──────────────────────────
+
+#[tauri::command]
+pub async fn get_lobby_players(
+    state: State<'_, AppState>,
+    platform: Option<String>,
+    force: Option<bool>,
+) -> Result<crate::lobby::LobbyScoutResult, String> {
+    let fallback_platform = platform
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            // Prefer followed profile platform, then active_platform
+            if let Ok(conn) = state.db.lock() {
+                if let Some(raw) = db::get_setting(&conn, FOLLOWED_PROFILE_KEY) {
+                    if let Ok(fp) = serde_json::from_str::<FollowedProfile>(&raw) {
+                        if !fp.platform.is_empty() {
+                            return fp.platform;
+                        }
+                    }
+                }
+            }
+            current_platform(&state)
+        });
+
+    let self_riot_id = state
+        .active_player_info
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .map(|p| format!("{}#{}", p.game_name, p.tag_line))
+        .or_else(|| {
+            state.db.lock().ok().and_then(|conn| {
+                db::get_setting(&conn, FOLLOWED_PROFILE_KEY)
+                    .and_then(|raw| serde_json::from_str::<FollowedProfile>(&raw).ok())
+                    .map(|fp| format!("{}#{}", fp.game_name, fp.tag_line))
+            })
+        });
+
+    Ok(crate::lobby::scout_current_lobby(
+        &fallback_platform,
+        self_riot_id.as_deref(),
+        force.unwrap_or(false),
+    )
+    .await)
 }
 
 /// Get the current API mode string for display in the dashboard header

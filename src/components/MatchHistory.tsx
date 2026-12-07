@@ -29,7 +29,19 @@ interface DetailedMatch {
   units: MatchUnit[];
 }
 
-type QueueFilter = "ALL" | "RANKED" | "NORMAL" | "DOUBLE_UP";
+type QueueFilter = "TODAY" | "ALL" | "RANKED" | "NORMAL" | "DOUBLE_UP";
+
+function isMatchToday(ts: number): boolean {
+  if (!ts) return false;
+  const ms = ts < 1e12 ? ts * 1000 : ts;
+  const d = new Date(ms);
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
 
 function queueCategory(queueId: number): Exclude<QueueFilter, "ALL"> | "OTHER" {
   if (queueId === 1100) return "RANKED";
@@ -110,11 +122,28 @@ export function MatchHistory() {
     );
   }
 
+  const todayMatches = matches.filter((m) => isMatchToday(m.game_datetime));
+  const todayCount = todayMatches.length;
+  const todayAvg =
+    todayCount > 0
+      ? (todayMatches.reduce((acc, m) => acc + m.placement, 0) / todayCount).toFixed(2)
+      : "—";
+  const todayTop4 =
+    todayCount > 0
+      ? Math.round((todayMatches.filter((m) => m.placement <= 4).length / todayCount) * 100)
+      : 0;
+  const todayLpDelta = todayMatches.reduce(
+    (acc, m) => acc + (typeof m.lp_delta === "number" ? m.lp_delta : 0),
+    0
+  );
+  const hasTodayLp = todayMatches.some((m) => typeof m.lp_delta === "number" && m.lp_delta !== 0);
+
   const rankedCount = matches.filter((m) => m.queue_id === 1100).length;
   const normalCount = matches.filter((m) => m.queue_id === 1090).length;
   const doubleUpCount = matches.filter((m) => m.queue_id === 1160).length;
 
   const filteredMatches = matches.filter((m) => {
+    if (queueFilter === "TODAY") return isMatchToday(m.game_datetime);
     if (queueFilter === "ALL") return true;
     return queueCategory(m.queue_id) === queueFilter;
   });
@@ -129,9 +158,61 @@ export function MatchHistory() {
 
   return (
     <div className="hex-widget hex-hud-interactive">
+      {/* Today's Session Summary Strip */}
+      <div className="hex-today-strip">
+        <div className="hex-today-left">
+          <span className="hex-today-title">{t("profile.todayTitle")}</span>
+          {todayCount === 0 ? (
+            <span className="hex-today-muted">{t("profile.todayEmpty")}</span>
+          ) : (
+            <>
+              <span className="hex-today-stat">
+                <strong>{todayCount}</strong> {t("profile.todayGames")}
+              </span>
+              <span className="hex-today-stat">
+                {t("profile.todayAvg")}: <strong>{todayAvg}</strong>
+              </span>
+              <span className="hex-today-stat">
+                {t("profile.todayTop4")}: <strong>{todayTop4}%</strong>
+              </span>
+              {hasTodayLp && (
+                <span
+                  className={`hex-lp-delta ${
+                    todayLpDelta >= 0 ? "hex-lp-pos" : "hex-lp-neg"
+                  }`}
+                >
+                  {todayLpDelta > 0 ? `+${todayLpDelta}` : todayLpDelta} {t("profile.lpUnit")}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+        {todayCount > 0 && (
+          <div className="hex-today-pills">
+            {todayMatches.slice(0, 12).map((m) => (
+              <span
+                key={m.match_id}
+                className="hex-today-place-pill"
+                style={{ background: placementColor(m.placement), color: "#0b0e17" }}
+                title={`#${m.placement}${m.lp_delta ? ` (${m.lp_delta > 0 ? "+" : ""}${m.lp_delta} LP)` : ""}`}
+              >
+                {m.placement}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="hex-match-header-row">
         <div className="hex-widget-header">{t("profile.matchHistory")}</div>
         <div className="hex-tier-filters" role="tablist" aria-label={t("profile.matchHistory")}>
+          <button
+            type="button"
+            className={`hex-tier-filter-btn ${queueFilter === "TODAY" ? "hex-tier-filter-active" : ""}`}
+            onClick={() => setQueueFilter("TODAY")}
+          >
+            {t("profile.todayFilter")} ({todayCount})
+          </button>
           <button
             type="button"
             className={`hex-tier-filter-btn ${queueFilter === "ALL" ? "hex-tier-filter-active" : ""}`}

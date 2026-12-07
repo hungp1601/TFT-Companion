@@ -52,6 +52,8 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
   return invoke<T>(cmd, args);
 }
 
+let savedOverlayItemsSearch = "";
+
 export function MetaItemsPanel({
   overlayMode = false,
   onClose,
@@ -63,7 +65,7 @@ export function MetaItemsPanel({
   const [items, setItems] = useState<MetaItem[]>([]);
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [selectedType, setSelectedType] = useState<string>("All");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => (overlayMode ? savedOverlayItemsSearch : ""));
   const [syncing, setSyncing] = useState(false);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
@@ -102,6 +104,8 @@ export function MetaItemsPanel({
     try {
       await invokeCmd("sync_meta_data");
       await loadItems();
+    } catch {
+      // Ignore in browser preview or transient network failure
     } finally {
       setSyncing(false);
     }
@@ -152,7 +156,14 @@ export function MetaItemsPanel({
             className="hex-meta-filter"
             placeholder={t("items.searchPlaceholder")}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearch(v);
+              if (overlayMode) savedOverlayItemsSearch = v;
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+            }}
             style={overlayMode ? { width: 140 } : undefined}
           />
           {!overlayMode && (
