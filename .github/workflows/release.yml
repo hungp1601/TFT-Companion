@@ -85,11 +85,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Certificate is pre-imported & trusted in the step above; pass only identity
           # so Tauri uses the trusted keychain instead of creating an untrusted temp keychain.
+          # Do NOT pass empty APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID env vars, or Tauri
+          # will attempt Apple Notarization and fail on empty Team ID.
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # Optional Apple Notarization (only when using an Apple Developer ID cert)
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           # Optional Tauri Updater signing key (generates latest.json + .app.tar.gz.sig)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
