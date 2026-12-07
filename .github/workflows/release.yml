@@ -35,6 +35,38 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Import & trust macOS signing certificate
+        if: env.APPLE_CERTIFICATE != ''
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KC_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KC_PASS="$(openssl rand -base64 24)"
+          P12_PATH="$RUNNER_TEMP/signing.p12"
+          CRT_PATH="$RUNNER_TEMP/signing.crt"
+
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$P12_PATH"
+
+          security create-keychain -p "$KC_PASS" "$KC_PATH"
+          security set-keychain-settings -lut 21600 "$KC_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+          security import "$P12_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KC_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC_PATH" >/dev/null
+          security list-keychains -d user -s "$KC_PATH" login.keychain-db
+          security default-keychain -s "$KC_PATH"
+
+          # Trust self-signed code signing certificate on this runner so
+          # `security find-identity -v -p codesigning` (used by Tauri) resolves it.
+          (/usr/bin/openssl pkcs12 -in "$P12_PATH" -clcerts -nokeys -out "$CRT_PATH" -passin "pass:$APPLE_CERTIFICATE_PASSWORD" 2>/dev/null \
+            || openssl pkcs12 -legacy -in "$P12_PATH" -clcerts -nokeys -out "$CRT_PATH" -passin "pass:$APPLE_CERTIFICATE_PASSWORD")
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$CRT_PATH"
+
+          rm -f "$P12_PATH" "$CRT_PATH"
+          security find-identity -v -p codesigning
+
       - name: Determine Tauri build args
         id: build_args
         shell: bash
@@ -51,10 +83,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Persistent macOS code signing (Developer ID or fixed self-signed .p12)
-          # Prevents macOS TCC from re-prompting Screen Recording on every update.
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # Certificate is pre-imported & trusted in the step above; pass only identity
+          # so Tauri uses the trusted keychain instead of creating an untrusted temp keychain.
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           # Optional Apple Notarization (only when using an Apple Developer ID cert)
           APPLE_ID: ${{ secrets.APPLE_ID }}
