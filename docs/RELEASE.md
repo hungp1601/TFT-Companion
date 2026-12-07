@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v0.6.8 (Latest)
+## What's New in v0.6.9 (Latest)
+
+- **Fix Augment Playstyle Showing "Flex" for All Augments (`meta_data.rs`)**: Populated `desc_en` and `desc_vi` from Data Dragon `tft-augments.json` (previously empty), preserved curated categories during MetaTFT tier sync, and auto-resyncs stale caches missing descriptions.
+- **Standalone macOS TFT Lobby Scout (`lobby.rs`)**: Added live parsing of `~/Library/Logs/TFT/TFT.log` (`teambuilder/v1/tbdGameDtoV1/tft`) to detect all 8 players (`gameName#tagLine`, `localPlayerCellId`, and region) on standalone macOS `Teamfight Tactics.app`, with LCU and Live Client Data fallbacks.
+- **Item Armory OCR on 3024×1964 & Per-Category Item Tiers (`AugmentScannerLib.swift`, `meta_data.rs`)**: Anchored bottom Armory header/title crops in full-frame coordinates (fixes bottom clipping on `3024×1964` / `16:10`) and switched item tiering to per-type percentiles (`Craftable`, `Radiant`, `Artifact`, `Emblem`) so top picks stand out clearly.
+
+### Ghi chú phát hành v0.6.9 (VI)
+
+- **Sửa lỗi toàn bộ Lõi nâng cấp bị hiện "Linh hoạt"**: Lưu đầy đủ mô tả `desc_en`/`desc_vi` từ Data Dragon `tft-augments.json`, giữ nguyên nhóm lõi khi đồng bộ MetaTFT và tự động sync lại cache cũ.
+- **Sửa lỗi Lobby Overlay không nhận trận trên macOS TFT standalone**: Đọc trực tiếp danh sách 8 người chơi (`gameName#tagLine`, `localPlayerCellId` và server) từ `~/Library/Logs/TFT/TFT.log`, giữ fallback sang LCU và Live Client Data.
+- **Chuẩn hoá ROI Kho Trang Bị (3024×1964) & Phân tầng Tier Trang bị**: Chuyển vùng cắt Kho Trang Bị sang tọa độ toàn khung hình để không bị hụt mép dưới, đồng thời tính Tier S/A/B/C/D theo phân vị riêng từng nhóm (`Ghép được`, `Ánh sáng`, `Tạo tác`, `Ấn`).
+
+---
+
+## What's New in v0.6.8
 
 - **Fix Augment OCR on 3024×1964 / 16:10 MacBook Displays (`AugmentScannerLib.swift`)**:
   - Switched top header detection to `.accurate` OCR so Vietnamese `"Chọn Một"` is reliably recognized instead of being garbled in `.fast` mode.
