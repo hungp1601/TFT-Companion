@@ -616,17 +616,144 @@ async fn fetch_single_lobby_profile(
     fallback
 }
 
-/// Detect current TFT match lobby players (Live Client Data -> LCU fallback)
+/// Parse standalone macOS TFT (`TFTClient-Mac-Shipping`) live log at `~/Library/Logs/TFT/TFT.log`.
+/// Standalone macOS TFT does not run LCU (`LeagueClientUx`) or port 2999; instead it logs the exact
+/// Riot Messaging Service `teambuilder/v1/tbdGameDtoV1/tft` payload with all 8 players (`gameName`,
+/// `tagLine`, `localPlayerCellId`) and region claim (`rgn_VN2`, `rgn_KR`, etc.) at match start.
+fn detect_standalone_tft_log_players(
+    self_riot_id: Option<&str>,
+) -> Option<(Vec<DetectedPlayer>, Option<String>)> {
+    let home = dirs::home_dir()?;
+    let log_path = home.join("Library/Logs/TFT/TFT.log");
+    let meta = std::fs::metadata(&log_path).ok()?;
+
+    // Only use TFT.log if TFT is actively running OR the log was written within the last 90 minutes
+    let tft_running = crate::process_watcher::is_tft_process_running();
+    let recently_modified = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .map(|e| e < Duration::from_secs(90 * 60))
+        .unwrap_or(false);
+    if !tft_running && !recently_modified {
+        return None;
+    }
+
+    let content = std::fs::read_to_string(&log_path).ok()?;
+
+    // Extract region claim if present (e.g. `"rgn_VN2"` -> `"vn2"`)
+    let mut detected_platform: Option<String> = None;
+    if let Some(pos) = content.find("\"rgn_") {
+        let rest = &content[pos + 5..];
+        if let Some(end) = rest.find('"') {
+            let plat = rest[..end].trim();
+            if !plat.is_empty() && plat.len() <= 8 {
+                detected_platform = Some(plat.to_lowercase());
+            }
+        }
+    }
+
+    // Find the LAST `teambuilder/v1/tbdGameDtoV1/tft` RMS payload containing `alliedTeam`
+    let mut latest_payload: Option<serde_json::Value> = None;
+    for line in content.lines().rev() {
+        if !line.contains("teambuilder/v1/tbdGameDtoV1/tft") || !line.contains("alliedTeam") {
+            continue;
+        }
+        // Preferred format: `RGIOPRms: Received RMS message ... payload '{...}'`
+        if let Some(idx) = line.find("payload '{") {
+            let json_start = idx + "payload '".len();
+            let rest = &line[json_start..];
+            if let Some(end_quote) = rest.rfind('\'') {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&rest[..end_quote]) {
+                    latest_payload = Some(val);
+                    break;
+                }
+            }
+        }
+        // Fallback format: `Got message '{"payload":{...,"payload":"{...}"}}'`
+        if let Some(idx) = line.find("Got message '{") {
+            let json_start = idx + "Got message '".len();
+            let rest = &line[json_start..];
+            if let Some(end_quote) = rest.rfind('\'') {
+                if let Ok(outer) = serde_json::from_str::<serde_json::Value>(&rest[..end_quote]) {
+                    if let Some(inner_str) = outer.pointer("/payload/payload").and_then(|v| v.as_str()) {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(inner_str) {
+                            latest_payload = Some(val);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let root = latest_payload?;
+    let local_cell_id = root
+        .pointer("/championSelectState/localPlayerCellId")
+        .and_then(|v| v.as_i64());
+
+    let allied = root
+        .pointer("/championSelectState/cells/alliedTeam")
+        .and_then(|v| v.as_array())?;
+
+    let mut players = Vec::new();
+    for cell in allied {
+        let game_name = cell
+            .get("gameName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let tag_line = cell
+            .get("tagLine")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if game_name.is_empty() {
+            continue;
+        }
+        let cell_id = cell.get("cellId").and_then(|v| v.as_i64());
+        let full_id = if tag_line.is_empty() {
+            game_name.clone()
+        } else {
+            format!("{}#{}", game_name, tag_line)
+        };
+        let is_self = local_cell_id
+            .zip(cell_id)
+            .map(|(a, b)| a == b)
+            .unwrap_or(false)
+            || self_riot_id
+                .map(|s| s.eq_ignore_ascii_case(&full_id))
+                .unwrap_or(false);
+
+        players.push(DetectedPlayer {
+            game_name,
+            tag_line,
+            is_self,
+        });
+    }
+
+    if players.is_empty() {
+        None
+    } else {
+        Some((players, detected_platform))
+    }
+}
+
+/// Detect current TFT match lobby players (Standalone TFT.log -> LCU -> Live Client Data)
 /// and fetch their public profiles concurrently from MetaTFT.
 pub async fn scout_current_lobby(
     platform_fallback: &str,
     self_riot_id: Option<&str>,
     force_refresh: bool,
 ) -> LobbyScoutResult {
-    // 1. Try LCU first (works from loading screen AND provides exact platform ID),
-    //    then fallback to Live Client Data API (port 2999).
+    // 1. Try standalone macOS TFT.log first (instant, exact 8 players + localPlayerCellId + region),
+    //    then LCU (League Client), then Live Client Data API (port 2999).
     let (source, detected, detected_platform) =
-        if let Some((players, plat)) = detect_lcu_players(self_riot_id).await {
+        if let Some((players, plat)) = detect_standalone_tft_log_players(self_riot_id) {
+            ("tft_log".to_string(), players, plat)
+        } else if let Some((players, plat)) = detect_lcu_players(self_riot_id).await {
             ("lcu".to_string(), players, plat)
         } else if let Some((players, plat)) = detect_live_client_players(self_riot_id).await {
             ("live_client".to_string(), players, plat)
@@ -671,7 +798,7 @@ pub async fn scout_current_lobby(
 
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(9))
-        .user_agent("HexForge-Companion/0.6.8")
+        .user_agent("HexForge-Companion/0.6.9")
         .build()
     {
         Ok(c) => c,

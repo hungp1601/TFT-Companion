@@ -265,10 +265,11 @@ pub fn apply_metatft_comps_stats(comps: &mut [MetaComp], raw_stats: &str) -> Res
 }
 
 /// Parse Riot Data Dragon `tft-augments.json` (only active current-set augments, ~90KB).
+/// Returns map of `api_name -> (name, icon_url, description)`.
 pub fn parse_ddragon_augments(
     raw: &str,
     dd_version: &str,
-) -> Result<HashMap<String, (String, String)>, String> {
+) -> Result<HashMap<String, (String, String, String)>, String> {
     let root: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| format!("Invalid Data Dragon JSON: {}", e))?;
 
@@ -287,6 +288,13 @@ pub fn parse_ddragon_augments(
         if api_name.is_empty() || name.is_empty() {
             continue;
         }
+        let desc = obj
+            .get("description")
+            .or_else(|| obj.get("desc"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let img_full = obj
             .pointer("/image/full")
             .and_then(|v| v.as_str())
@@ -299,7 +307,7 @@ pub fn parse_ddragon_augments(
                 dd_version, img_full
             )
         };
-        map.insert(api_name.clone(), (name.to_string(), icon));
+        map.insert(api_name.clone(), (name.to_string(), icon, desc));
     }
 
     Ok(map)
@@ -315,6 +323,41 @@ fn classify_item_type(item_name: &str) -> String {
         "Artifact".into()
     } else {
         "Craftable".into()
+    }
+}
+
+/// Assign S/A/B/C/D tiers by percentile within each `item_type` group (`Craftable`, `Radiant`,
+/// `Artifact`, `Emblem`) so Radiant/Emblem/completed items don't all clump into S-tier.
+fn assign_relative_item_tiers(items: &mut [MetaItem]) {
+    let mut by_type: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, it) in items.iter().enumerate() {
+        by_type.entry(it.item_type.clone()).or_default().push(idx);
+    }
+    for indices in by_type.values_mut() {
+        indices.sort_by(|&a, &b| {
+            items[a]
+                .avg_placement
+                .partial_cmp(&items[b].avg_placement)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let n = indices.len();
+        if n == 0 {
+            continue;
+        }
+        for (rank, &idx) in indices.iter().enumerate() {
+            let pct = (rank as f64) / (n as f64);
+            items[idx].tier = if pct < 0.15 {
+                "S".into()
+            } else if pct < 0.40 {
+                "A".into()
+            } else if pct < 0.70 {
+                "B".into()
+            } else if pct < 0.90 {
+                "C".into()
+            } else {
+                "D".into()
+            };
+        }
     }
 }
 
@@ -432,6 +475,8 @@ pub fn parse_metatft_items_json(raw: &str, comps: &[MetaComp]) -> Result<Vec<Met
             popular_units,
         });
     }
+
+    assign_relative_item_tiers(&mut items);
 
     items.sort_by(|a, b| {
         a.avg_placement
@@ -614,10 +659,10 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
             Ok(body) => match parse_metatft_items_json(&body, &parsed_comps) {
                 Ok(mut items) => {
                     for it in &mut items {
-                        if let Some((n_en, _)) = dd_item_en.get(&it.item_name) {
+                        if let Some((n_en, _, _)) = dd_item_en.get(&it.item_name) {
                             it.name_en = n_en.clone();
                         }
-                        if let Some((n_vi, _)) = dd_item_vi.get(&it.item_name) {
+                        if let Some((n_vi, _, _)) = dd_item_vi.get(&it.item_name) {
                             it.name_vi = n_vi.clone();
                         }
                     }
@@ -690,7 +735,7 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
 
     if !en_map.is_empty() || !vi_map.is_empty() {
         let mut merged: HashMap<String, AugmentDictEntry> = HashMap::new();
-        for (api_name, (name_en, icon)) in en_map {
+        for (api_name, (name_en, icon, desc_en)) in en_map {
             let tier_type = infer_augment_rarity(&api_name, &icon);
             merged.insert(
                 api_name.clone(),
@@ -698,18 +743,21 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
                     api_name,
                     name_en,
                     name_vi: String::new(),
-                    desc_en: String::new(),
+                    desc_en,
                     desc_vi: String::new(),
                     icon,
                     tier_type,
                 },
             );
         }
-        for (api_name, (name_vi, icon)) in vi_map {
+        for (api_name, (name_vi, icon, desc_vi)) in vi_map {
             merged
                 .entry(api_name.clone())
                 .and_modify(|e| {
                     e.name_vi = name_vi.clone();
+                    if !desc_vi.is_empty() {
+                        e.desc_vi = desc_vi.clone();
+                    }
                     if e.icon.is_empty() {
                         e.icon = icon.clone();
                     }
@@ -721,7 +769,7 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
                         name_en: String::new(),
                         name_vi,
                         desc_en: String::new(),
-                        desc_vi: String::new(),
+                        desc_vi,
                         icon,
                         tier_type,
                     }
@@ -841,6 +889,17 @@ pub fn is_meta_cache_stale(conn: &Connection, max_age_mins: i64) -> bool {
         )
         .unwrap_or(0);
     if curated_count == 0 {
+        return true;
+    }
+    // Trigger immediate sync if augment descriptions haven't been populated yet (needed for playstyle classification)
+    let desc_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM augments_dict WHERE desc_en != ''",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if desc_count == 0 {
         return true;
     }
     false
@@ -1068,9 +1127,18 @@ pub fn save_augment_tiers(conn: &Connection, tiers: &[AugmentTierEntry]) -> Resu
     let tx = conn.unchecked_transaction()?;
     for t in tiers {
         tx.execute(
-            "INSERT OR REPLACE INTO augment_tiers
+            "INSERT INTO augment_tiers
              (api_name, tier, stage_2_1, stage_3_2, stage_4_2, category, notes, source, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'))
+             ON CONFLICT(api_name) DO UPDATE SET
+               tier = excluded.tier,
+               stage_2_1 = COALESCE(excluded.stage_2_1, augment_tiers.stage_2_1),
+               stage_3_2 = COALESCE(excluded.stage_3_2, augment_tiers.stage_3_2),
+               stage_4_2 = COALESCE(excluded.stage_4_2, augment_tiers.stage_4_2),
+               category = CASE WHEN excluded.category != '' THEN excluded.category ELSE augment_tiers.category END,
+               notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE augment_tiers.notes END,
+               source = excluded.source,
+               updated_at = datetime('now')",
             params![
                 t.api_name,
                 t.tier.to_uppercase(),

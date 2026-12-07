@@ -129,7 +129,8 @@ private func recognizeCardSlotsSinglePass(
     bandBox: CropBox,
     languages: [String],
     isBottomArmory: Bool,
-    useFullNormalized: Bool = false
+    useFullNormalized: Bool = false,
+    armoryBadgeNormY: Double? = nil
 ) -> [SlotResult] {
     struct ObsItem {
         let text: String
@@ -240,7 +241,7 @@ private func recognizeCardSlotsSinglePass(
         let badgeNormY: Double
         if isBottomArmory {
             // Place item tier card directly ABOVE the bottom Armory modal so it never blocks clicking items
-            badgeNormY = (uiTop + 0.655 * uiH) / imgH
+            badgeNormY = armoryBadgeNormY ?? ((uiTop + 0.655 * uiH) / imgH)
         } else {
             // Place augment tier card near the bottom of each augment card
             badgeNormY = min(0.84, max(0.55, titleNormY + 0.195))
@@ -284,10 +285,10 @@ private func computeRegionFingerprint(_ image: CGImage) -> UInt64 {
 
 private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
-    let armoryHeaderBox = CropBox(x: 0.34, y: 0.68, w: 0.32, h: 0.16)
+    let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
 
     let topHeaderImg = cropUiCentered(image, box: topHeaderBox)
-    let armoryHeaderImg = cropUiCentered(image, box: armoryHeaderBox)
+    let armoryHeaderImg = cropFullNormalized(image, box: armoryHeaderBox)
 
     let topHash: UInt64 = topHeaderImg.map { computeRegionFingerprint($0) } ?? 0
     let armoryHash: UInt64 = armoryHeaderImg.map { computeRegionFingerprint($0) } ?? 0
@@ -321,13 +322,17 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         }
     }
 
-    // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.79)
+    // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.80)
+    var armoryHeaderFullNormY: Double? = nil
     if !headerMatched, let aImg = armoryHeaderImg {
-        let (txt, _, _) = recognizeHeaderWithMidY(in: aImg, languages: languages, fast: false)
+        let (txt, _, midYInCrop) = recognizeHeaderWithMidY(in: aImg, languages: languages, fast: false)
         if looksLikeAugmentHeader(txt) {
             headerText = txt
             headerMatched = true
             isBottomArmory = true
+            if let relY = midYInCrop {
+                armoryHeaderFullNormY = armoryHeaderBox.y + relY * armoryHeaderBox.h
+            }
         }
     }
 
@@ -338,15 +343,22 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     let slots: [SlotResult]
     if isBottomArmory {
-        let bandBox = CropBox(x: 0.15, y: 0.825, w: 0.70, h: 0.145)
-        if let bandImg = cropUiCentered(image, box: bandBox) {
+        // Anchor item title band below the detected bottom Armory header in full-image coordinates
+        // (works accurately across 16:9, 16:10, and 3024x1964 without clipping the bottom 6.7%).
+        let baseArmoryY = armoryHeaderFullNormY ?? 0.755
+        let bandY = max(0.74, min(0.86, baseArmoryY + 0.040))
+        let bandH = min(0.145, max(0.08, 0.99 - bandY))
+        let bandBox = CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH)
+        let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
+        if let bandImg = cropFullNormalized(image, box: bandBox) {
             slots = recognizeCardSlotsSinglePass(
                 in: bandImg,
                 fullImage: image,
                 bandBox: bandBox,
                 languages: languages,
                 isBottomArmory: true,
-                useFullNormalized: false
+                useFullNormalized: true,
+                armoryBadgeNormY: badgeY
             )
         } else {
             slots = []
