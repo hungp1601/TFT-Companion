@@ -863,9 +863,16 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
                   <div className="hex-loading-pulse" />
                 )}
                 {scoreboardError[m.match_id] && (
-                  <div style={{ fontSize: 11, color: "var(--status-err, #f87171)" }}>
-                    {scoreboardError[m.match_id]}
-                  </div>
+                  scoreboardError[m.match_id] === "REQUIRES_RIOT_API_KEY" ? (
+                    <div className="hex-empty-state" style={{ padding: "12px 10px", fontSize: 12 }}>
+                      Bảng 8 người chơi cần <code>RGAPI_KEY</code> (hoặc <code>RIOT_PROXY_URL</code>) trong{" "}
+                      <code>~/Library/Application Support/HexForge/.env</code> vì dữ liệu công khai (MetaTFT) chỉ trả thông tin trận của bạn.
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11, color: "var(--status-err, #f87171)" }}>
+                      {scoreboardError[m.match_id]}
+                    </div>
+                  )
                 )}
                 {scoreboard && (() => {
                   const avgLobby = computeAvgLobbyRank(scoreboard.participants);

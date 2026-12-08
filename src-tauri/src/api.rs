@@ -13,12 +13,14 @@ pub enum ApiMode {
     Proxy { proxy_base: String },
 }
 
+pub const DEFAULT_RIOT_PROXY_URL: &str = "https://hexforge-riot-proxy.hungkb16.workers.dev";
+
 impl ApiMode {
     /// Auto-detect mode from environment:
     /// 1. If `USE_MOCK=true` → Mock
     /// 2. If `RIOT_PROXY_URL` is set → Proxy
     /// 3. If `RGAPI_KEY` is set → Direct
-    /// 4. Otherwise → Mock (safe fallback)
+    /// 4. Otherwise → Default Cloudflare Worker Proxy (safe keyless prod fallback)
     pub fn from_env() -> Self {
         if std::env::var("USE_MOCK").unwrap_or_default() == "true" {
             return Self::Mock;
@@ -41,7 +43,9 @@ impl ApiMode {
                 return Self::Direct { api_key: key, region, platform };
             }
         }
-        Self::Mock
+        Self::Proxy {
+            proxy_base: DEFAULT_RIOT_PROXY_URL.to_string(),
+        }
     }
 }
 
@@ -306,7 +310,7 @@ fn shared_http_client() -> reqwest::Client {
     SHARED_HTTP_CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .user_agent("HexForge-Companion/1.0.4")
+                .user_agent("HexForge-Companion/1.0.5")
                 .timeout(std::time::Duration::from_secs(12))
                 .pool_max_idle_per_host(6)
                 .build()
@@ -344,10 +348,14 @@ impl RiotApiClient {
         &self,
         url: &str,
         api_key: Option<&str>,
+        proxy_target: Option<&str>,
     ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
         let mut req = self.client.get(url);
         if let Some(key) = api_key {
             req = req.header("X-Riot-Token", key);
+        }
+        if let Some(target) = proxy_target {
+            req = req.header("X-Riot-Target", target);
         }
         Ok(req.send().await?)
     }
@@ -362,12 +370,13 @@ impl RiotApiClient {
         match &self.mode {
             ApiMode::Mock => read_mock_json(mock_file),
             ApiMode::Direct { api_key, .. } => {
-                let resp = self.send_get(&direct_url, Some(api_key)).await?;
+                let resp = self.send_get(&direct_url, Some(api_key), None).await?;
                 Self::decode_json_checked::<T>(resp).await
             }
             ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1{}", proxy_base, proxy_path);
-                let resp = self.send_get(&url, None).await?;
+                let base = proxy_base.trim_end_matches('/');
+                let url = format!("{}/api/riot/v1{}", base, proxy_path);
+                let resp = self.send_get(&url, None, Some(&direct_url)).await?;
                 Self::decode_json_checked::<T>(resp).await
             }
         }
@@ -383,15 +392,16 @@ impl RiotApiClient {
         match &self.mode {
             ApiMode::Mock => Ok(Some(read_mock_json::<T>(mock_file)?)),
             ApiMode::Direct { api_key, .. } => {
-                let resp = self.send_get(&direct_url, Some(api_key)).await?;
+                let resp = self.send_get(&direct_url, Some(api_key), None).await?;
                 if resp.status() == reqwest::StatusCode::NOT_FOUND {
                     return Ok(None);
                 }
                 Ok(Some(Self::decode_json_checked::<T>(resp).await?))
             }
             ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1{}", proxy_base, proxy_path);
-                let resp = self.send_get(&url, None).await?;
+                let base = proxy_base.trim_end_matches('/');
+                let url = format!("{}/api/riot/v1{}", base, proxy_path);
+                let resp = self.send_get(&url, None, Some(&direct_url)).await?;
                 if resp.status() == reqwest::StatusCode::NOT_FOUND {
                     return Ok(None);
                 }

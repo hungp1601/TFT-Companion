@@ -1,0 +1,7 @@
+name = "hexforge-riot-proxy"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+[vars]
+# Optional: restrict allowed Riot hosts if needed (handled in code)
+ENVIRONMENT = "production"
