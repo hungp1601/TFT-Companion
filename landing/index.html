@@ -509,6 +509,31 @@
       color: var(--text-muted);
       font-weight: 600;
     }
+    .support-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-top: 4px;
+    }
+    .support-paypal-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(200, 168, 78, 0.55);
+      background: rgba(200, 168, 78, 0.14);
+      color: #f3d47a;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .support-paypal-btn:hover {
+      background: rgba(200, 168, 78, 0.26);
+      transform: translateY(-1px);
+    }
     .copy-btn {
       flex-shrink: 0;
       min-height: 32px;
@@ -831,12 +856,21 @@
 
         <div class="support-card" id="support">
           <div class="support-copy">
-            <span class="dl-kicker" data-i18n="support.kicker">☕ Buy Me a Coffee · MoMo / VietQR</span>
+            <span class="dl-kicker" data-i18n="support.kicker">☕ Buy Me a Coffee · PayPal / MoMo / VietQR</span>
             <h3 data-i18n="support.title">Ủng hộ phát triển HexForge Companion</h3>
             <p class="dl-desc" data-i18n="support.desc">
-              Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua MoMo hoặc VietQR.
+              Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua PayPal (quốc tế) hoặc MoMo / VietQR.
             </p>
-            <span class="support-meta">PHAM VIET HUNG · MoMo / VietQR (Napas 247)</span>
+            <div class="support-actions">
+              <a class="support-paypal-btn" href="https://paypal.me/eddypahm" target="_blank" rel="noopener noreferrer">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 19H4.8a1 1 0 0 1-1-1.2l2.1-13A2 2 0 0 1 7.9 3h6.4a4.5 4.5 0 0 1 4.4 5.3A5 5 0 0 1 13.8 12h-2.5l-1 7H7Z" />
+                  <path d="M11 19h2.2l.8-4.5h1.8a4 4 0 0 0 3.9-3.2" />
+                </svg>
+                <span>PayPal · paypal.me/eddypahm</span>
+              </a>
+              <span class="support-meta">PHAM VIET HUNG · MoMo / VietQR (VN)</span>
+            </div>
           </div>
           <div class="support-qr-wrap">
             <img class="support-qr" src="assets/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" loading="lazy" />
@@ -1012,9 +1046,9 @@
           "dl.installGuide": "Hướng dẫn cài đặt chi tiết macOS",
           "dl.compliance": "Tài liệu tuân thủ Riot Games",
           "dl.reportBug": "Báo lỗi hoặc góp ý tính năng",
-          "support.kicker": "☕ Mời ly cà phê · MoMo / VietQR",
+          "support.kicker": "☕ Mời ly cà phê · PayPal / MoMo / VietQR",
           "support.title": "Ủng hộ phát triển HexForge Companion",
-          "support.desc": "Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua MoMo hoặc VietQR."
+          "support.desc": "Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua PayPal (quốc tế) hoặc MoMo / VietQR."
         },
         en: {
           "a11y.skip": "Skip to main content",
@@ -1059,9 +1093,9 @@
           "dl.installGuide": "Detailed macOS Install Guide",
           "dl.compliance": "Riot Games Compliance",
           "dl.reportBug": "Report a bug or request a feature",
-          "support.kicker": "☕ Buy Me a Coffee · MoMo / VietQR",
+          "support.kicker": "☕ Buy Me a Coffee · PayPal / MoMo / VietQR",
           "support.title": "Support HexForge Companion",
-          "support.desc": "HexForge Companion is free, open-source, and ad-free. If it helps you climb, feel free to buy me a coffee via MoMo or VietQR."
+          "support.desc": "HexForge Companion is free, open-source, and ad-free. If it helps you climb, feel free to buy me a coffee via PayPal (international) or MoMo / VietQR."
         }
       };
 
