@@ -13,7 +13,7 @@ export interface MatchRoundRecord {
   id: number;
   session_id: string;
   stage: string;
-  result: "WIN" | "LOSS" | "PVE" | "UNKNOWN" | string;
+  result: "WIN" | "LOSS" | "PVE" | "CAROUSEL" | "UNKNOWN" | string;
   opponent: string;
   self_hp: number | null;
   hp_delta: number | null;
@@ -79,10 +79,33 @@ const IconLoss = () => (
   </svg>
 );
 
+function isPveStage(stage: string): boolean {
+  const [s, r] = stage.split("-").map(Number);
+  return s === 1 || r === 7;
+}
+
+function isCarouselStage(stage: string): boolean {
+  const [s, r] = stage.split("-").map(Number);
+  return s >= 2 && r === 4;
+}
+
+function normalizedResult(r: MatchRoundRecord): string {
+  if (r.result === "PVE" || isPveStage(r.stage)) return "PVE";
+  if (r.result === "CAROUSEL" || isCarouselStage(r.stage)) return "CAROUSEL";
+  return r.result;
+}
+
+function effectiveOpponent(r: MatchRoundRecord): string {
+  const res = normalizedResult(r);
+  if (res === "PVE" || res === "CAROUSEL") return "";
+  return r.opponent || "";
+}
+
 function resultShort(res: string): string {
   if (res === "WIN") return "W";
   if (res === "LOSS") return "L";
   if (res === "PVE") return "PvE";
+  if (res === "CAROUSEL") return "Chợ";
   return "—";
 }
 
@@ -90,6 +113,7 @@ function resultFullVi(res: string): string {
   if (res === "WIN") return "Thắng";
   if (res === "LOSS") return "Thua";
   if (res === "PVE") return "Quái (PvE)";
+  if (res === "CAROUSEL") return "Đi chợ";
   return "Chưa rõ";
 }
 
@@ -109,9 +133,10 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     let totalRolls = 0;
     const levelUpEvents: string[] = [];
     for (const r of rounds) {
-      if (r.result === "WIN") wins++;
-      else if (r.result === "LOSS") losses++;
-      else if (r.result === "PVE") pve++;
+      const res = normalizedResult(r);
+      if (res === "WIN") wins++;
+      else if (res === "LOSS") losses++;
+      else if (res === "PVE") pve++;
       if (typeof r.self_gold === "number" && r.self_gold > maxGold) maxGold = r.self_gold;
       if (typeof r.roll_count === "number" && r.roll_count > 0) totalRolls += r.roll_count;
       if (r.leveled_up && r.self_level != null) {
@@ -200,7 +225,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         rolls: rc,
         leveledUp: Boolean(r.leveled_up),
         level: r.self_level,
-        result: r.result,
+        result: normalizedResult(r),
       });
     });
 
@@ -281,15 +306,18 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
 
       {/* Round-by-Round Clickable Strip */}
       <div className="rh-strip" role="tablist" aria-label="Danh sách các round trong trận">
-        {rounds.map((r, i) => (
+        {rounds.map((r, i) => {
+          const res = normalizedResult(r);
+          const opp = effectiveOpponent(r);
+          return (
           <button
             key={`${r.stage}-${r.id}`}
             type="button"
             role="tab"
             aria-selected={i === safeIdx}
-            className={`rh-round-btn rh-round-${r.result} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
+            className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
             onClick={() => setSelectedIdx(i)}
-            title={`${r.stage}: ${resultFullVi(r.result)}${r.opponent ? ` vs ${r.opponent}` : ""}${
+            title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
               r.self_hp != null ? ` · ${r.self_hp} HP` : ""
             }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}`}
           >
@@ -297,13 +325,14 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               {r.stage}
               {r.leveled_up ? " ↑" : ""}
             </span>
-            <span className={`rh-round-res-${r.result}`}>
-              {resultShort(r.result)}
+            <span className={`rh-round-res-${res}`}>
+              {resultShort(res)}
               {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
             </span>
-            <span className="rh-round-opp">{r.opponent || (r.self_hp != null ? `${r.self_hp}♥` : "—")}</span>
+            <span className="rh-round-opp">{opp || (r.self_hp != null ? `${r.self_hp}♥` : "—")}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
 
       {/* Pure SVG Interactive Graph (HP, Lobby Avg, Gold, Rolls) */}
@@ -618,18 +647,24 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                   </svg>
                 </button>
               </div>
-              <span
-                className={`rh-pill ${
-                  current.result === "WIN"
-                    ? "rh-pill-win"
-                    : current.result === "LOSS"
-                    ? "rh-pill-loss"
-                    : ""
-                }`}
-              >
-                {resultFullVi(current.result)}
-                {current.opponent ? ` vs ${current.opponent}` : ""}
-              </span>
+              {(() => {
+                const curRes = normalizedResult(current);
+                const curOpp = effectiveOpponent(current);
+                return (
+                  <span
+                    className={`rh-pill ${
+                      curRes === "WIN"
+                        ? "rh-pill-win"
+                        : curRes === "LOSS"
+                        ? "rh-pill-loss"
+                        : ""
+                    }`}
+                  >
+                    {resultFullVi(curRes)}
+                    {curOpp ? ` vs ${curOpp}` : ""}
+                  </span>
+                );
+              })()}
             </div>
             <div className="rh-summary-pills">
               <span className="rh-pill" title="Máu bản thân">
@@ -664,9 +699,10 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
           {current.lobby_hp.length > 0 && (
             <div className="rh-lobby-table">
               {current.lobby_hp.map((p, idx) => {
+                const curOpp = effectiveOpponent(current);
                 const isOpp =
-                  Boolean(current.opponent) &&
-                  p.name.toLowerCase() === current.opponent.toLowerCase();
+                  Boolean(curOpp) &&
+                  p.name.toLowerCase() === curOpp.toLowerCase();
                 const barCls =
                   p.hp <= 25 ? "rh-hp-bar-fill-low" : p.hp <= 55 ? "rh-hp-bar-fill-mid" : "";
                 return (

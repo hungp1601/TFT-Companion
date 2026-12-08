@@ -94,6 +94,13 @@ fn is_pve_stage(stage: &str) -> bool {
     s == 1 || r == 7
 }
 
+fn is_carousel_stage(stage: &str) -> bool {
+    let mut parts = stage.split('-');
+    let s: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let r: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    s >= 2 && r == 4
+}
+
 fn parse_stage_parts(stage: &str) -> Option<(i32, i32)> {
     let mut parts = stage.split('-');
     let s: i32 = parts.next()?.parse().ok()?;
@@ -249,7 +256,12 @@ fn extract_opponent(
             if pn.len() < 2 || pn == self_norm {
                 continue;
             }
-            if ln.contains(&pn) || (ln.len() >= 4 && pn.contains(&ln)) {
+            let matched = if pn.len() <= 3 {
+                ln == pn
+            } else {
+                ln.contains(&pn) || (ln.len() >= 4 && pn.contains(&ln))
+            };
+            if matched {
                 return Some(p_short);
             }
         }
@@ -775,6 +787,14 @@ async fn capture_round_tick_internal(
         }
     };
 
+    let is_pve = is_pve_stage(&stage);
+    let is_carousel = is_carousel_stage(&stage);
+    let opponent = if is_pve || is_carousel {
+        String::new()
+    } else {
+        opponent
+    };
+
     // During active PvP combat (opponent banner visible), cache Damage Meter portrait patches
     // so Overlay Team Builder can auto-fill the fielded board in 1 click during planning phase.
     if !opponent.is_empty() && !combat_patches.is_empty() {
@@ -804,8 +824,10 @@ async fn capture_round_tick_internal(
         _ => None,
     };
 
-    let result = if is_pve_stage(&stage) {
+    let result = if is_pve {
         "PVE".to_string()
+    } else if is_carousel {
+        "CAROUSEL".to_string()
     } else if let Some(delta) = hp_delta {
         if delta < 0 {
             "LOSS".to_string()
@@ -1043,5 +1065,36 @@ mod tests {
         assert_eq!(snaps[0].name, "bear1");
         assert_eq!(snaps[0].hp, 88);
         assert!(snaps[0].is_self);
+    }
+
+    #[test]
+    fn pve_and_carousel_stage_classification() {
+        assert!(is_pve_stage("1-2"));
+        assert!(is_pve_stage("1-4"));
+        assert!(is_pve_stage("2-7"));
+        assert!(is_pve_stage("4-7"));
+        assert!(!is_pve_stage("2-1"));
+        assert!(!is_pve_stage("2-4"));
+
+        assert!(is_carousel_stage("2-4"));
+        assert!(is_carousel_stage("3-4"));
+        assert!(is_carousel_stage("5-4"));
+        assert!(!is_carousel_stage("1-4"));
+        assert!(!is_carousel_stage("2-7"));
+    }
+
+    #[test]
+    fn extract_opponent_ignores_short_name_substrings() {
+        let lobby = vec!["ai#VN2".to_string(), "da#VN2".to_string(), "ProPlayer#VN2".to_string()];
+        // "Quái" contains "ai" and "Người Đá" contains "da" — neither should match 2-char names
+        assert_eq!(extract_opponent(&[line("Quai Vat", 0.5, 0.05)], &lobby, "self"), None);
+        assert_eq!(extract_opponent(&[line("Nguoi Da", 0.5, 0.05)], &lobby, "self"), None);
+        // Exact match for short name still works
+        assert_eq!(extract_opponent(&[line("ai", 0.5, 0.05)], &lobby, "self"), Some("ai".into()));
+        // Normal player name still matches
+        assert_eq!(
+            extract_opponent(&[line("vs ProPlayer", 0.5, 0.05)], &lobby, "self"),
+            Some("ProPlayer".into())
+        );
     }
 }

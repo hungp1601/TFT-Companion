@@ -291,7 +291,6 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("ALL");
   const [roundSessions, setRoundSessions] = useState<MatchRoundSession[]>([]);
-  const [expandedLocalId, setExpandedLocalId] = useState<string | null>(null);
   const [expandedScoreboardId, setExpandedScoreboardId] = useState<string | null>(null);
   const [detailTabByMatch, setDetailTabByMatch] = useState<Record<string, "scoreboard" | "rounds">>({});
   const [scoreboards, setScoreboards] = useState<Record<string, MatchScoreboard>>({});
@@ -388,49 +387,62 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
     };
   }, []);
 
-  // Auto-match local recorded sessions to Riot DetailedMatch cards by match_id or timestamp proximity (±55 min)
-  const { sessionByMatchId, unmatchedSessions } = useMemo(() => {
+  // Auto-match local recorded sessions to Riot DetailedMatch cards by match_id or best timestamp proximity
+  const sessionByMatchId = useMemo(() => {
     const map: Record<string, MatchRoundSession> = {};
-    const used = new Set<string>();
+    const usedSessions = new Set<string>();
+    const usedMatches = new Set<string>();
     const matchList = matches ?? [];
+    const validSessions = roundSessions.filter((s) => s.rounds.length > 0);
 
+    // 1. Exact match_id links first
     for (const m of matchList) {
-      const mMs = m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime;
-      let hit = roundSessions.find(
-        (s) => !used.has(s.session_id) && s.matched_match_id === m.match_id
+      const hit = validSessions.find(
+        (s) => !usedSessions.has(s.session_id) && s.matched_match_id === m.match_id
       );
-      if (!hit) {
-        let bestDiff = 55 * 60 * 1000;
-        for (const s of roundSessions) {
-          if (used.has(s.session_id) || s.rounds.length === 0) continue;
-          const diff = Math.abs(s.started_at - mMs);
-          if (diff < bestDiff) {
-            bestDiff = diff;
-            hit = s;
-          }
-        }
-      }
       if (hit) {
         map[m.match_id] = hit;
-        used.add(hit.session_id);
+        usedSessions.add(hit.session_id);
+        usedMatches.add(m.match_id);
       }
     }
 
-    const unmatched = roundSessions.filter(
-      (s) => !used.has(s.session_id) && s.rounds.length > 0
-    );
-    return { sessionByMatchId: map, unmatchedSessions: unmatched };
-  }, [matches, roundSessions]);
+    // 2. Globally optimal timestamp proximity matching (handles game_datetime as either start or end time)
+    const MAX_DIFF_MS = 90 * 60 * 1000;
+    const candidates: Array<{ matchId: string; session: MatchRoundSession; diff: number }> = [];
 
-  const handleDeleteLocalSession = async (sessionId: string) => {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("delete_round_session", { sessionId });
-      setRoundSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
-    } catch {
-      // ignore
+    for (const m of matchList) {
+      if (usedMatches.has(m.match_id)) continue;
+      const mMs = m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime;
+      const durMs = m.game_duration > 0 ? m.game_duration * 1000 : 0;
+
+      for (const s of validSessions) {
+        if (usedSessions.has(s.session_id)) continue;
+        const sStart = s.started_at;
+        const lastRec = s.rounds[s.rounds.length - 1]?.recorded_at;
+        const sEnd = s.ended_at ?? lastRec ?? sStart;
+
+        const diffs = [Math.abs(sStart - mMs), Math.abs(sEnd - mMs)];
+        if (durMs > 0) {
+          diffs.push(Math.abs(sStart - (mMs - durMs)), Math.abs(sEnd - (mMs + durMs)));
+        }
+        const diff = Math.min(...diffs);
+        if (diff <= MAX_DIFF_MS) {
+          candidates.push({ matchId: m.match_id, session: s, diff });
+        }
+      }
     }
-  };
+
+    candidates.sort((a, b) => a.diff - b.diff || b.session.rounds.length - a.session.rounds.length);
+    for (const c of candidates) {
+      if (usedMatches.has(c.matchId) || usedSessions.has(c.session.session_id)) continue;
+      map[c.matchId] = c.session;
+      usedMatches.add(c.matchId);
+      usedSessions.add(c.session.session_id);
+    }
+
+    return map;
+  }, [matches, roundSessions]);
 
   const handleCopyUnits = async (key: string, units: MatchUnit[]) => {
     if (!assets) return;
@@ -507,7 +519,7 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
     return <div className="hex-loading-pulse" />;
   }
 
-  if ((!matches || matches.length === 0) && unmatchedSessions.length === 0) {
+  if (!matches || matches.length === 0) {
     return (
       <div className="hex-empty-state">{t("profile.noMatches")}</div>
     );
@@ -607,72 +619,6 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
           )}
         </div>
       </div>
-      {/* Unmatched Local Round Sessions (just finished / live / Normal) */}
-      {unmatchedSessions.length > 0 && (
-        <div className="rh-local-box">
-          <div className="rh-local-head">
-            <h4 className="rh-local-title">
-              Nhật ký Round vừa ghi nhận ({unmatchedSessions.length} trận)
-            </h4>
-            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Tự động ghép vào lịch sử đấu khi Riot đồng bộ trận
-            </span>
-          </div>
-          {unmatchedSessions.slice(0, 5).map((sess) => {
-            const isOpen = expandedLocalId === sess.session_id;
-            const wins = sess.rounds.filter((r) => r.result === "WIN").length;
-            const losses = sess.rounds.filter((r) => r.result === "LOSS").length;
-            return (
-              <div key={sess.session_id} className="rh-match-card-wrap">
-                <div className="rh-local-row">
-                  <div className="rh-summary-pills">
-                    {sess.final_placement != null && (
-                      <span
-                        className="hex-placement-badge"
-                        style={{
-                          background: placementColor(sess.final_placement),
-                          color: "#0b0e17",
-                        }}
-                      >
-                        #{sess.final_placement}
-                      </span>
-                    )}
-                    <span className="rh-pill">
-                      {new Date(sess.started_at).toLocaleString()}
-                    </span>
-                    <span className="rh-pill rh-pill-win">{wins}W</span>
-                    <span className="rh-pill rh-pill-loss">{losses}L</span>
-                    <span className="rh-pill">{sess.rounds.length} round</span>
-                  </div>
-                  <div className="rh-summary-pills">
-                    <button
-                      type="button"
-                      className="rh-toggle-btn"
-                      onClick={() =>
-                        setExpandedLocalId((cur) =>
-                          cur === sess.session_id ? null : sess.session_id
-                        )
-                      }
-                    >
-                      {isOpen ? "Ẩn chi tiết" : "Xem từng Round"}
-                    </button>
-                    <button
-                      type="button"
-                      className="hex-small-btn"
-                      onClick={() => void handleDeleteLocalSession(sess.session_id)}
-                      title="Xóa bản ghi local"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-                {isOpen && <MatchRoundDetail session={sess} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       <div className="hex-match-list">
         {filteredMatches.length === 0 && (
           <div className="hex-empty-state">{t("profile.noMatches")}</div>
