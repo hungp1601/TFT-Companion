@@ -14,7 +14,17 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.3 (Latest)
+## What's New in v1.0.4 (Latest)
+
+- **Signed In-App Auto-Updater (`tauri.conf.json`)**: Updated the Tauri updater public key and enabled signed updater artifacts (`latest.json` + `.app.tar.gz.sig`) for one-click in-app updates.
+
+### Ghi chú phát hành v1.0.4 (VI)
+
+- **Bật Auto-Updater có chữ ký trong app (`tauri.conf.json`)**: Cập nhật khóa công khai Tauri updater để hỗ trợ tạo `latest.json` và cập nhật trực tiếp trong ứng dụng.
+
+---
+
+## What's New in v1.0.3
 
 - **Buy Me a Coffee (MoMo / VietQR) (`App.tsx`, `README.md`, `landing/index.html`)**: Added a compact coffee icon button + QR modal in the Dashboard header as well as support sections in the repository READMEs and landing page.
 
