@@ -5,6 +5,7 @@ import { PlayerSearch } from "./components/PlayerSearch";
 import { MatchHistory } from "./components/MatchHistory";
 import { PlayerStats } from "./components/PlayerStats";
 import { RankDisplay } from "./components/RankDisplay";
+import { RankGraph } from "./components/RankGraph";
 import { PlatformStatus } from "./components/PlatformStatus";
 import { PinnedWidget } from "./components/PinnedWidget";
 import { AugmentTierOverlay } from "./components/AugmentTierOverlay";
@@ -17,6 +18,7 @@ import { MacOsSetupCard } from "./components/MacOsSetupCard";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useDraggable } from "./hooks/useDraggable";
 import { useI18n } from "./i18n";
+import { useTheme } from "./hooks/useTheme";
 import { isTeamBuilderEnabled } from "./config/features";
 import "./styles/tokens.css";
 import "./App.css";
@@ -30,6 +32,7 @@ interface PlayerInfo {
   summoner_level: number;
   summoner_id: string;
   profile_icon_id?: number;
+  platform?: string;
 }
 
 interface RankInfo {
@@ -104,6 +107,7 @@ function App() {
   const [followBusy, setFollowBusy] = useState(false);
 
   const { locale, setLocale, t } = useI18n();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const windowLabel = useWindowLabel();
   const isOverlay = windowLabel === "overlay";
   const pillDrag = useDraggable(isOverlay, { x: 14, y: 10 });
@@ -120,17 +124,26 @@ function App() {
 
   // Listen for clear-puuid event — reset player state after 30s detach
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     async function setup() {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen<{ reason: string }>("clear-puuid", () => {
+        const fn = await listen<{ reason: string }>("clear-puuid", () => {
           setPinned(false);
         });
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch { /* not in Tauri */ }
     }
     setup();
-    return () => { unlisten?.(); };
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -139,24 +152,36 @@ function App() {
     // (overlay.rs spawn_hit_test_loop) — no JS listeners needed
   }, []);
 
-  // Poll rank + game status for pin widget
+  // Poll live game status (and rank when pinned); auto-refresh matches when a game ends
   useEffect(() => {
-    if (!pinned || !player) return;
+    if (!player) return;
+    if (isOverlay && !pinned) return;
+    let wasInGame = false;
     const interval = setInterval(async () => {
+      if (document.visibilityState === "hidden") return;
       try {
-        const [ranks, gameStatus] = await Promise.all([
-          tauriInvoke<RankInfo[]>("get_player_rank"),
-          tauriInvoke<{ in_game: boolean }>("get_active_game_status"),
-        ]);
-        const tft = (ranks ?? []).find(
-          (r) => r.queue_type === "RANKED_TFT" || r.queue_type === "RANKED_TFT_TURBO"
-        );
-        if (tft?.tier) setPinnedRank(`${tft.tier} ${tft.rank ?? ""} ${tft.league_points ?? 0}LP`);
-        setPinnedInGame(gameStatus?.in_game ?? false);
+        const gameStatus = await tauriInvoke<{ in_game: boolean }>("get_active_game_status");
+        const isInGame = gameStatus?.in_game ?? false;
+        setPinnedInGame(isInGame);
+
+        if (wasInGame && !isInGame) {
+          // Live game just ended — auto-sync post-game match history
+          await tauriInvoke<any>("refresh_matches", { count: 20 });
+          setRefreshCounter((c) => c + 1);
+        }
+        wasInGame = isInGame;
+
+        if (pinned) {
+          const ranks = await tauriInvoke<RankInfo[]>("get_player_rank");
+          const tft = (ranks ?? []).find(
+            (r) => r.queue_type === "RANKED_TFT" || r.queue_type === "RANKED_TFT_TURBO"
+          );
+          if (tft?.tier) setPinnedRank(`${tft.tier} ${tft.rank ?? ""} ${tft.league_points ?? 0}LP`);
+        }
       } catch { /* poll silently */ }
     }, 30000);
     return () => clearInterval(interval);
-  }, [pinned, player]);
+  }, [pinned, player, isOverlay]);
 
   // ── Handlers ─────────────────────────────────────────
 
@@ -293,8 +318,24 @@ function App() {
         }
         if (active) {
           setPlayer(active);
+          if (active.platform) setActivePlatform(active.platform.toLowerCase());
         } else if (followed && !isOverlay) {
           handleLoadFollowedProfile(followed);
+        } else if (!isOverlay) {
+          const detected = await tauriInvoke<{
+            game_name: string;
+            tag_line: string;
+            platform?: string | null;
+          } | null>("detect_client_player").catch(() => null);
+          if (cancelled || !detected) return;
+          const plat = detected.platform || "auto";
+          const resolved = await tauriInvoke<PlayerInfo>("resolve_player", {
+            gameName: detected.game_name,
+            tagLine: detected.tag_line,
+            platform: plat,
+          }).catch(() => null);
+          if (cancelled || !resolved) return;
+          handlePlayerResolved(resolved, resolved.platform || detected.platform || undefined);
         }
       } else {
         try {
@@ -359,6 +400,51 @@ function App() {
         </nav>
 
         <div className="hex-shell-actions">
+          <div className="hex-theme-switcher" role="group" aria-label="Theme">
+            <button
+              type="button"
+              className={`hex-theme-btn ${themeMode === "system" ? "hex-theme-btn-active" : ""}`}
+              onClick={() => setThemeMode("system")}
+              aria-label="Theo hệ thống (Auto)"
+              title="Theo hệ thống (Auto)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`hex-theme-btn ${themeMode === "light" ? "hex-theme-btn-active" : ""}`}
+              onClick={() => setThemeMode("light")}
+              aria-label="Chế độ sáng (Light)"
+              title="Chế độ sáng (Light)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`hex-theme-btn ${themeMode === "dark" ? "hex-theme-btn-active" : ""}`}
+              onClick={() => setThemeMode("dark")}
+              aria-label="Chế độ tối (Dark)"
+              title="Chế độ tối (Dark)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </button>
+          </div>
           <select
             aria-label={t("settings.language")}
             className="hex-lang-select"
@@ -771,6 +857,7 @@ function App() {
 
                 <PlatformStatus key={`status-${refreshCounter}`} />
                 <RankDisplay key={`rank-${refreshCounter}`} />
+                <RankGraph key={`graph-${refreshCounter}`} />
                 <PlayerStats key={`stats-${refreshCounter}`} />
 
                 <div className="hex-refresh-bar">
@@ -790,7 +877,21 @@ function App() {
                   </button>
                 </div>
 
-                <MatchHistory key={`history-${refreshCounter}`} />
+                <MatchHistory
+                  key={`history-${refreshCounter}`}
+                  onInspectPlayer={async (gn, tl) => {
+                    try {
+                      const resolved = await tauriInvoke<PlayerInfo>("resolve_player", {
+                        gameName: gn,
+                        tagLine: tl,
+                        platform: activePlatform || "auto",
+                      });
+                      handlePlayerResolved(resolved, resolved.platform || activePlatform);
+                    } catch (err) {
+                      setError(`Inspect player failed: ${err}`);
+                    }
+                  }}
+                />
               </div>
             )}
 

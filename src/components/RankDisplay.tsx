@@ -87,7 +87,7 @@ export function RankDisplay() {
               {tftRank.league_points || 0} {t("profile.lpUnit")}
             </span>
             <span className="hex-rank-wr">
-              {tftRank.wins || 0}W {tftRank.losses || 0}L ({wr}%) · {total} {t("comps.games")}
+              {tftRank.wins || 0}W {tftRank.losses || 0}L ({wr}%)
             </span>
           </div>
           {(peak || tftRank.prev_season_rank || tftRank.prev_season_peak) && (

@@ -14,7 +14,37 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v0.6.9 (Latest)
+## What's New in v1.0.2 (Latest)
+
+- **Round-by-Round Tracker OCR Fallback & Burst Roll Tracking (`round_tracker.rs`, `process_watcher.rs`, `MatchRoundDetail.tsx`)**:
+  - Uses `get_tft_game_window_id()` on macOS to detect active in-game windows cleanly and falls back to OCR-only tracking when Riot's Live Client API (`127.0.0.1:2999`) is unavailable, ensuring matches and rounds are still recorded into SQLite.
+  - Adds burst-mode shop polling (`220ms` after a reroll) for more accurate roll counts, plus interactive round-by-round timelines (stage, W/L/PVE, opponent, HP, gold, level, XP, roll count, and lobby HP).
+- **Interactive Team Builder & Live Board Capture (`TeamBuilderPanel.tsx`, `ChampionTile.tsx`)**:
+  - Full Set 19 hex board planner in both Dashboard and Overlay with trait synergies, item equip slots, star levels, and Riot Team Code import/export (`02...TFTSet19`).
+  - One-click **Live Board Capture** from the active combat Damage Meter portrait strip.
+- **Full 8-Player Match Scoreboard & Rank Progression Graph (`MatchHistory.tsx`, `RankGraph.tsx`, `commands.rs`)**:
+  - Expand any match to inspect all 8 players' placements, traits, augments, units, items, and copy any player's team code; automatically pairs local Round Tracker sessions with Riot match cards.
+  - Added an LP & tier progression chart (`RankGraph`) in the Profile view.
+- **Global Riot API, Client Auto-Detection & Theme Switcher (`api.rs`, `commands.rs`, `useTheme.ts`)**:
+  - Auto-detects logged-in accounts from local Riot Client / LCU lockfiles, supports global `auto` routing (`americas`/`europe`/`asia`/`sea`), Hyper Roll & tier-division leaderboards, and System/Light/Dark themes synced across Dashboard and Overlay.
+
+### Ghi chú phát hành v1.0.2 (VI)
+
+- **Sửa lỗi Round Tracker không ghi trận đấu & nâng cấp đếm Roll (`round_tracker.rs`, `process_watcher.rs`, `MatchRoundDetail.tsx`)**:
+  - Dùng `get_tft_game_window_id()` trên macOS để nhận diện đúng cửa sổ trong trận và bổ sung cơ chế **OCR-only fallback** khi Live Client API (`127.0.0.1:2999`) không khả dụng, giúp vẫn tạo session và ghi đầy đủ từng round vào SQLite.
+  - Thêm chế độ burst-polling (`220ms` sau khi reroll) để đếm số lần roll chính xác hơn, kèm chi tiết từng round (vòng, thắng/thua/quái, đối thủ, máu, vàng, cấp, XP, số lần roll và máu cả sảnh).
+- **Team Builder tương tác & Chụp đội hình trực tiếp (`TeamBuilderPanel.tsx`, `ChampionTile.tsx`)**:
+  - Bàn cờ lục giác Set 19 ngay trên Dashboard & Overlay với tính mốc Tộc/Hệ, gắn trang bị, nâng sao và nhập/xuất mã đội hình chuẩn Riot (`02...TFTSet19`).
+  - Hỗ trợ chụp nhanh đội hình đang giao tranh từ bảng sát thương để điền lên bàn cờ chỉ với 1 click.
+- **Bảng xếp hạng 8 người chơi trong trận & Biểu đồ Rank (`MatchHistory.tsx`, `RankGraph.tsx`, `commands.rs`)**:
+  - Mở rộng từng trận trong Lịch sử đấu để xem đủ 8 người chơi (hạng, tộc/hệ, lõi, tướng, trang bị, sao) và sao chép mã đội hình của từng người; tự động ghép nhật ký Round local vào thẻ trận Riot.
+  - Bổ sung biểu đồ biến động điểm LP / bậc rank (`RankGraph`) ở tab Hồ sơ.
+- **Tự động nhận diện Client, Riot API toàn cầu & Đổi giao diện Sáng/Tối (`api.rs`, `commands.rs`, `useTheme.ts`)**:
+  - Tự động lấy tài khoản từ lockfile Riot Client / LCU, định tuyến toàn cầu (`auto`), hỗ trợ bảng xếp hạng Hyper Roll / từng bậc rank, và chuyển đổi theme System / Light / Dark đồng bộ giữa Dashboard và Overlay.
+
+---
+
+## What's New in v0.6.9
 
 - **Fix Augment Playstyle Showing "Flex" for All Augments (`meta_data.rs`)**: Populated `desc_en` and `desc_vi` from Data Dragon `tft-augments.json` (previously empty), preserved curated categories during MetaTFT tier sync, and auto-resyncs stale caches missing descriptions.
 - **Standalone macOS TFT Lobby Scout (`lobby.rs`)**: Added live parsing of `~/Library/Logs/TFT/TFT.log` (`teambuilder/v1/tbdGameDtoV1/tft`) to detect all 8 players (`gameName#tagLine`, `localPlayerCellId`, and region) on standalone macOS `Teamfight Tactics.app`, with LCU and Live Client Data fallbacks.

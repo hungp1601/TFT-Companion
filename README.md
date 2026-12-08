@@ -22,7 +22,14 @@ Most TFT overlays depend on Overwolf and do not run natively on macOS. HexForge 
   - Global shortcut `Option + A` (`⌥A`) triggers an immediate scan.
 - **Lightweight Auto Match Recorder (macOS)**: Automatically detects match start/end (`TFTClient-Mac-Shipping`, ignoring lobby) and records hardware-encoded H.264 MP4 replays to `~/Movies/HexForge Replays/` (`Lite 720p 10fps ~150 MB/30m` default, or Balanced/High in Settings).
 - **Local meta cache & icon cache**: Syncs MetaTFT comps/items/augment tiers and Riot Data Dragon (EN + VI) into SQLite (WAL mode) every 30 minutes, with an in-memory `RwLock` snapshot. Icons are cached on disk via a custom `hexasset://` URI scheme.
-- **Bilingual UI (VI / EN)**: Switches between Vietnamese and English and syncs across Dashboard and Overlay windows.
+- **Interactive Team Builder & Live Board Capture**: Plan Set 19 comps on a full hex board in both Dashboard and Overlay with live trait synergies, item slots, star levels, Riot Team Code (`02...TFTSet19`) import/export, and 1-click combat board capture. See [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md).
+- **Automatic Round-by-Round Match Tracker**: Records each round's stage, W/L/PVE result, opponent, HP, gold, level, XP, reroll count, and lobby HP into SQLite (with OCR-only fallback when Live Client API is unavailable) and automatically pairs sessions with Riot match history.
+- **8-Player Match Scoreboard & Rank Progression Graph**: Inspect all 8 players' boards, traits, augments, and items in Match History with 1-click team code copy, plus an interactive LP/tier progression chart (`RankGraph`) in Profile.
+- **Bilingual UI (VI / EN) & Synced Theme Switcher**: Switches between Vietnamese and English, and between System, Light, and Dark themes, synced across Dashboard and Overlay windows.
+- **Global Riot API & Local Client Auto-Detection**:
+  - Auto-detects the logged-in account from the local **Riot Client** or **LoL/TFT Client (LCU)** lockfile on startup (or via the **Detect** button in Profile).
+  - Global routing across `americas`, `europe`, `asia`, and `sea` (`Auto` server search automatically detects the player's active TFT platform).
+  - Automatically refreshes match history when a live game ends (`spectator-tft-v5`), and includes Challenger, Grandmaster, Master, and **Hyper Roll** (`tft-league-v1`) leaderboards.
 - **Offline Mock mode & privacy**: Works without a Riot API key for testing. Sends no telemetry; includes one-click local data deletion (`request_account_deletion`).
 
 ---
@@ -108,8 +115,8 @@ Create `~/Library/Application Support/HexForge/.env`:
 
 ```env
 RGAPI_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-RIOT_REGION=sea
-RIOT_PLATFORM=vn2
+RIOT_REGION=auto
+RIOT_PLATFORM=auto
 ```
 
 Restart the app to switch from Mock mode to Direct mode.

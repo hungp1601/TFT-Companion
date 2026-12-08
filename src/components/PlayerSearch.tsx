@@ -7,6 +7,7 @@ interface PlayerInfo {
   tag_line: string;
   summoner_level: number;
   summoner_id: string;
+  platform?: string;
 }
 
 interface Props {
@@ -57,6 +58,7 @@ async function invokePlayer(
 }
 
 const SERVERS = [
+  { id: "auto", label: "Auto" },
   { id: "vn2", label: "VN2" },
   { id: "kr", label: "KR" },
   { id: "sg2", label: "SG2" },
@@ -71,10 +73,38 @@ const SERVERS = [
 
 export function PlayerSearch({ onPlayerResolved, onError }: Props) {
   const { t } = useI18n();
-  const [server, setServer] = useState("vn2");
+  const [server, setServer] = useState("auto");
   const [gameName, setGameName] = useState("");
   const [tagLine, setTagLine] = useState("");
   const [loading, setLoading] = useState(false);
+
+  const handleDetectClient = async () => {
+    if (!isTauri()) return;
+    setLoading(true);
+    onError(null);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const detected = await invoke<{
+        game_name: string;
+        tag_line: string;
+        platform?: string | null;
+      } | null>("detect_client_player");
+      if (!detected) {
+        onError("League/TFT Client not detected. Open the game client first.");
+        return;
+      }
+      const plat = detected.platform || "auto";
+      setServer(plat);
+      setGameName(detected.game_name);
+      setTagLine(detected.tag_line);
+      const player = await invokePlayer(detected.game_name, detected.tag_line, plat);
+      onPlayerResolved(player, player.platform || plat);
+    } catch (err) {
+      onError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -86,7 +116,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         tagLine.trim(),
         server
       );
-      onPlayerResolved(player, server);
+      onPlayerResolved(player, player.platform || server);
     } catch (err) {
       onError(String(err));
     } finally {
@@ -137,6 +167,18 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
       >
         {loading ? "..." : t("profile.linkAccount")}
       </button>
+      {isTauri() && (
+        <button
+          type="button"
+          onClick={handleDetectClient}
+          disabled={loading}
+          title="Auto-detect from running LoL/TFT Client"
+          className="hex-small-btn hex-btn-nowrap"
+          style={{ cursor: loading ? "wait" : "pointer" }}
+        >
+          Detect
+        </button>
+      )}
     </form>
   );
 }

@@ -94,3 +94,48 @@
   --hex-warn: var(--status-warn);
   --hex-danger: var(--status-danger);
 }
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* ── Surface & Background Roles (Muted Soft Light) ───── */
+  --bg-canvas: #dce1ea;
+  --bg-elevated: #e4e8f0;
+  --bg-surface: #eceff5;
+  --bg-surface-hover: #e1e5ee;
+  --bg-surface-subtle: rgba(46, 52, 64, 0.06);
+  --bg-input: #e4e8f0;
+  --bg-overlay-panel: rgba(228, 232, 240, 0.96);
+  --bg-overlay-card: rgba(236, 239, 245, 0.96);
+
+  /* ── Border Roles (Crisp & Defined) ──────────────────── */
+  --border-subtle: rgba(46, 52, 64, 0.18);
+  --border-default: rgba(46, 52, 64, 0.26);
+  --border-strong: rgba(46, 52, 64, 0.38);
+  --border-accent: rgba(154, 111, 20, 0.60);
+
+  /* ── Brand & Semantic Roles (Soft Contrast) ──────────── */
+  --accent: #8f6510;
+  --accent-hover: #78530a;
+  --accent-soft: rgba(143, 101, 16, 0.15);
+  --accent-ink: #f8fafc;
+
+  --text-primary: #2e3440;
+  --text-secondary: #4c566a;
+  --text-muted: #5e6a7e;
+  --text-faint: #7b879c;
+
+  --status-ok: #15803d;
+  --status-ok-soft: rgba(21, 128, 61, 0.13);
+  --status-warn: #b45309;
+  --status-warn-soft: rgba(180, 83, 9, 0.13);
+  --status-danger: #b91c1c;
+  --status-danger-soft: rgba(185, 28, 28, 0.13);
+  --status-info: #0369a1;
+  --status-info-soft: rgba(3, 105, 161, 0.13);
+
+  /* ── Elevation (Soft Light) ──────────────────────────── */
+  --shadow-sm: 0 2px 6px rgba(30, 41, 59, 0.08);
+  --shadow-md: 0 6px 18px rgba(30, 41, 59, 0.12);
+  --shadow-lg: 0 12px 28px rgba(30, 41, 59, 0.16);
+}

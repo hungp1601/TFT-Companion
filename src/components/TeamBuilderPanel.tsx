@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GameTooltip, type TooltipData } from "./GameTooltip";
+import { ChampionTile } from "./ChampionTile";
 import { copyTextToClipboard } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
@@ -194,14 +195,12 @@ function ChampionPicker({
 
   const matches = useMemo(() => {
     const q = normalizeSearch(query);
-    return dataset.champions
-      .filter((u) => {
-        if (selectedSet.has(u.id)) return false;
-        if (!q) return true;
-        const hay = normalizeSearch(`${u.name} ${u.enName}`);
-        return hay.includes(q);
-      })
-      .slice(0, 14);
+    return dataset.champions.filter((u) => {
+      if (selectedSet.has(u.id)) return false;
+      if (!q) return true;
+      const hay = normalizeSearch(`${u.name} ${u.enName}`);
+      return hay.includes(q);
+    });
   }, [dataset.champions, query, selectedSet]);
 
   return (
@@ -220,85 +219,78 @@ function ChampionPicker({
             const u = dataset.championById[uid];
             if (!u) return null;
             return (
-              <span key={uid} className="tb-champ-chip">
-                {u.imageUrl && (
-                  <img
-                    src={u.imageUrl}
-                    alt={u.name}
-                    className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
-                    loading="lazy"
-                  />
-                )}
-                <span>{u.name}</span>
-                <button
-                  type="button"
-                  className="tb-chip-remove"
-                  aria-label={`Bỏ ${u.name}`}
-                  onClick={() => onRemove(uid)}
-                >
-                  ×
-                </button>
-              </span>
+              <ChampionTile
+                key={uid}
+                name={u.name}
+                cost={u.cost}
+                imageUrl={u.imageUrl}
+                tags={u.traits}
+                showName
+                size="sm"
+                onRemove={() => onRemove(uid)}
+              />
             );
           })}
         </div>
       )}
 
-      <input
-        id={id}
-        type="text"
-        className="tb-input"
-        value={query}
-        placeholder={placeholder}
-        onFocus={() => setOpen(true)}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setOpen(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setOpen(false);
-          if (e.key === "Enter" && matches.length > 0) {
-            e.preventDefault();
-            onAdd(matches[0].id);
-            setQuery("");
-          }
-        }}
-      />
+      <div className="tb-picker-input-wrap">
+        <input
+          id={id}
+          type="text"
+          className="tb-input"
+          value={query}
+          placeholder={placeholder}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+            if (e.key === "Enter" && matches.length > 0) {
+              e.preventDefault();
+              onAdd(matches[0].id);
+              setQuery("");
+            }
+          }}
+        />
 
-      {open && matches.length > 0 && (
-        <div className="tb-picker-dropdown" role="listbox" aria-label={label}>
-          {matches.map((u) => (
-            <button
-              key={u.id}
-              type="button"
-              role="option"
-              aria-selected={false}
-              className="tb-picker-option"
-              onClick={() => {
-                onAdd(u.id);
-                setQuery("");
-                setOpen(false);
-              }}
-            >
-              {u.imageUrl && (
-                <img
-                  src={u.imageUrl}
-                  alt=""
-                  className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
-                  loading="lazy"
-                />
-              )}
-              <span>{u.name}</span>
-              <span className="tb-picker-opt-meta">
-                <span>{u.cost}g</span>
-                <span className={`tb-utier-${u.tier}`} style={{ padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
-                  {u.tier}
+        {open && matches.length > 0 && (
+          <div className="tb-picker-dropdown" role="listbox" aria-label={label}>
+            {matches.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                role="option"
+                aria-selected={false}
+                className="tb-picker-option"
+                onClick={() => {
+                  onAdd(u.id);
+                  setQuery("");
+                  setOpen(false);
+                }}
+              >
+                {u.imageUrl && (
+                  <img
+                    src={u.imageUrl}
+                    alt=""
+                    className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
+                    loading="lazy"
+                  />
+                )}
+                <span>{u.name}</span>
+                <span className="tb-picker-opt-meta">
+                  <span>{u.cost}g</span>
+                  <span className={`tb-utier-${u.tier}`} style={{ padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                    {u.tier}
+                  </span>
                 </span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -395,7 +387,18 @@ export function TeamBuilderPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [roadmaps, setRoadmaps] = useState<Record<string, RoadmapStep[]>>({});
   const [openRoadmapId, setOpenRoadmapId] = useState<string | null>(null);
-  const [pickerTab, setPickerTab] = useState<"include" | "carry" | "exclude">("include");
+  const [collabDropdownOpen, setCollabDropdownOpen] = useState(false);
+  const collabBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (collabBoxRef.current && !collabBoxRef.current.contains(e.target as Node)) {
+        setCollabDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
 
   // Load dataset once
   useEffect(() => {
@@ -456,7 +459,11 @@ export function TeamBuilderPanel({
     import("@tauri-apps/api/event")
       .then(({ listen }) => listen("combat-board-captured", () => void loadCombatBoard()))
       .then((fn) => {
-        unlisten = fn;
+        if (alive) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
       })
       .catch(() => {});
 
@@ -970,22 +977,22 @@ export function TeamBuilderPanel({
         </div>
       )}
 
-      <div className={overlayMode ? "tb-overlay-scroll" : "tb-split-layout"}>
-        {/* Left Control Rail (Sticky on Desktop) */}
-        <aside className={overlayMode ? "tb-rail-overlay" : "tb-rail"} aria-label="Bộ lọc ghép đội hình">
+      <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
+        {/* Top Control Workbench (Full-width on Desktop, compact stack on Overlay) */}
+        <section className={overlayMode ? "tb-rail-overlay" : "tb-workbench"} aria-label="Bảng điều khiển Xưởng Ghép Bài">
           {!overlayMode && (
-            <div className="tb-rail-brand">
+            <div className="tb-wb-top">
               <div className="tb-heading-group">
                 <h2 className="tb-title">Xưởng Ghép Bài</h2>
                 <p className="tb-subtitle">{modeSubtitle}</p>
               </div>
-              <div className="tb-mode-rail" role="tablist" aria-label="Chế độ ghép đội hình">
+              <div className="tb-mode-tabs" role="tablist" aria-label="Chế độ ghép đội hình">
                 {enabledModes.includes("smeech") && (
                   <button
                     type="button"
                     role="tab"
                     aria-selected={mode === "smeech"}
-                    className="tb-mode-rail-btn"
+                    className={`tb-mode-tab ${mode === "smeech" ? "tb-mode-tab-active" : ""}`}
                     onClick={() => handleSwitchMode("smeech")}
                   >
                     <IconUnlock />
@@ -997,7 +1004,7 @@ export function TeamBuilderPanel({
                     type="button"
                     role="tab"
                     aria-selected={mode === "ladder"}
-                    className="tb-mode-rail-btn"
+                    className={`tb-mode-tab ${mode === "ladder" ? "tb-mode-tab-active" : ""}`}
                     onClick={() => handleSwitchMode("ladder")}
                   >
                     <IconLadder />
@@ -1009,7 +1016,7 @@ export function TeamBuilderPanel({
                     type="button"
                     role="tab"
                     aria-selected={mode === "collab"}
-                    className="tb-mode-rail-btn"
+                    className={`tb-mode-tab ${mode === "collab" ? "tb-mode-tab-active" : ""}`}
                     onClick={() => handleSwitchMode("collab")}
                   >
                     <IconCollab />
@@ -1020,29 +1027,8 @@ export function TeamBuilderPanel({
             </div>
           )}
 
-          {/* Primary Solve + Level Strip (Top of Rail for zero-scroll access) */}
-          <div className="tb-rail-card">
-            <div className="tb-rail-solve-row">
-              <button
-                type="button"
-                className="tb-btn tb-btn-primary tb-btn-solve-full"
-                disabled={!canSolve}
-                onClick={() => runSolve()}
-              >
-                <IconSearchGrid />
-                <span>{solving ? "Đang tính đội hình..." : "Ghép đội hình"}</span>
-              </button>
-              <button
-                type="button"
-                className="tb-btn tb-btn-ghost"
-                onClick={handleResetAll}
-                title="Đặt lại toàn bộ lựa chọn"
-                aria-label="Đặt lại toàn bộ lựa chọn"
-              >
-                <IconReset />
-              </button>
-            </div>
-
+          {/* Action Bar: Level Strip + Mode Goal + Primary Solve */}
+          <div className="tb-action-bar">
             <div className="tb-level-strip" role="radiogroup" aria-label="Cấp độ đội hình">
               {levelChoices.map((lv) => (
                 <button
@@ -1057,37 +1043,90 @@ export function TeamBuilderPanel({
                 </button>
               ))}
             </div>
-          </div>
 
-          {/* Quick Capture & Planner Code */}
-          <div className="tb-rail-card">
-            <div className="tb-capture-actions">
+            {mode === "smeech" && (
+              <div className="tb-adv-row">
+                <span className="tb-field-label">Tộc cần bật</span>
+                <Stepper label="Tộc cần bật" value={targetTraits} min={1} max={14} onChange={setTargetTraits} />
+              </div>
+            )}
+
+            {mode === "ladder" && (
+              <div className="tb-adv-row">
+                <span className="tb-field-label">Mốc tộc</span>
+                <div className="tb-seg-group" role="group" aria-label="Mốc lõi Thứ Hạng Tộc Hệ">
+                  {TRAIT_LADDER_MILESTONES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`tb-seg-btn ${targetTraits === m ? "tb-seg-btn-active" : ""}`}
+                      onClick={() => setTargetTraits(m)}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className={`tb-seg-btn ${tacticianSlot ? "tb-seg-btn-active" : ""}`}
+                  onClick={handleToggleTactician}
+                  aria-pressed={tacticianSlot}
+                >
+                  {tacticianSlot ? "✓ +1 Ô" : "+1 Ô"}
+                </button>
+                <span className="tb-hint-text">{currentSlots} ô</span>
+              </div>
+            )}
+
+            <div className="tb-rail-solve-row" style={{ marginLeft: "auto" }}>
               <button
                 type="button"
-                className="tb-btn tb-btn-capture tb-btn-sm"
-                style={{ flex: 1 }}
-                disabled={capturing}
-                onClick={() => void handleCaptureBoard()}
+                className="tb-btn tb-btn-ghost"
+                onClick={handleResetAll}
+                title="Đặt lại toàn bộ lựa chọn"
+                aria-label="Đặt lại toàn bộ lựa chọn"
               >
-                <IconCapture />
-                <span>{capturing ? "Đang quét..." : "Bắt đội hình"}</span>
+                <IconReset />
               </button>
               <button
                 type="button"
-                className="tb-btn tb-btn-sm"
-                style={{ flex: 1 }}
-                onClick={() => void handlePasteFromClipboard()}
+                className="tb-btn tb-btn-primary"
+                disabled={!canSolve}
+                onClick={() => runSolve()}
               >
-                <IconClipboard />
-                <span>Clipboard</span>
+                <IconSearchGrid />
+                <span>{solving ? "Đang tính..." : "Ghép đội hình"}</span>
               </button>
             </div>
+          </div>
 
-            <div className="tb-code-row">
-              <label htmlFor="tb-planner-code" className="tb-sr-only">
-                Dán mã đội hình Team Planner
-              </label>
-              <div className="tb-code-input-wrap">
+          {/* Quick Capture & Planner Code Row */}
+          <div className="tb-capture-bar">
+            <div className="tb-wb-capture-row">
+              <div className="tb-capture-actions">
+                <button
+                  type="button"
+                  className="tb-btn tb-btn-capture tb-btn-sm"
+                  disabled={capturing}
+                  onClick={() => void handleCaptureBoard()}
+                >
+                  <IconCapture />
+                  <span>{capturing ? "Đang quét..." : "Bắt đội hình"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tb-btn tb-btn-sm"
+                  onClick={() => void handlePasteFromClipboard()}
+                >
+                  <IconClipboard />
+                  <span>Clipboard</span>
+                </button>
+              </div>
+
+              <div className="tb-code-input-wrap" style={{ flex: "1 1 240px" }}>
+                <label htmlFor="tb-planner-code" className="tb-sr-only">
+                  Dán mã đội hình Team Planner
+                </label>
                 <input
                   id="tb-planner-code"
                   type="text"
@@ -1122,16 +1161,16 @@ export function TeamBuilderPanel({
                   Dùng
                 </button>
               </div>
-              {plannerFeedback && (
-                <div
-                  className={`tb-code-feedback ${
-                    plannerFeedback.ok ? "tb-code-feedback-ok" : "tb-code-feedback-err"
-                  }`}
-                >
-                  {plannerFeedback.msg}
-                </div>
-              )}
             </div>
+            {plannerFeedback && (
+              <div
+                className={`tb-code-feedback ${
+                  plannerFeedback.ok ? "tb-code-feedback-ok" : "tb-code-feedback-err"
+                }`}
+              >
+                {plannerFeedback.msg}
+              </div>
+            )}
 
           {clipboardOffer && (
             <div className="tb-capture-shop">
@@ -1171,17 +1210,15 @@ export function TeamBuilderPanel({
                   const u = dataset.championById[uid];
                   if (!u) return null;
                   return (
-                    <span key={uid} className="tb-champ-chip">
-                      {u.imageUrl && (
-                        <img
-                          src={u.imageUrl}
-                          alt={u.name}
-                          className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
-                          loading="lazy"
-                        />
-                      )}
-                      <span>{u.name}</span>
-                    </span>
+                    <ChampionTile
+                      key={uid}
+                      name={u.name}
+                      cost={u.cost}
+                      imageUrl={u.imageUrl}
+                      tags={u.traits}
+                      showName
+                      size="sm"
+                    />
                   );
                 })}
                 <button
@@ -1236,14 +1273,17 @@ export function TeamBuilderPanel({
                   if (!u) return null;
                   const alreadyIn = includeSet.has(uid) || carrySet.has(uid);
                   return (
-                    <button
+                    <ChampionTile
                       key={uid}
-                      type="button"
-                      className={`tb-seg-btn ${alreadyIn ? "tb-seg-btn-active" : ""}`}
+                      name={u.name}
+                      cost={u.cost}
+                      imageUrl={u.imageUrl}
+                      tags={u.traits}
+                      showName
+                      size="sm"
+                      active={alreadyIn}
                       onClick={() => addInclude(uid)}
-                    >
-                      + {u.name}
-                    </button>
+                    />
                   );
                 })}
                 <button
@@ -1272,14 +1312,17 @@ export function TeamBuilderPanel({
                   if (!u) return null;
                   const alreadyIn = includeSet.has(uid) || carrySet.has(uid);
                   return (
-                    <button
+                    <ChampionTile
                       key={uid}
-                      type="button"
-                      className={`tb-seg-btn ${alreadyIn ? "tb-seg-btn-active" : ""}`}
+                      name={u.name}
+                      cost={u.cost}
+                      imageUrl={u.imageUrl}
+                      tags={u.traits}
+                      showName
+                      size="sm"
+                      active={alreadyIn}
                       onClick={() => addInclude(uid)}
-                    >
-                      + {u.name}
-                    </button>
+                    />
                   );
                 })}
               </div>
@@ -1287,50 +1330,9 @@ export function TeamBuilderPanel({
           )}
           </div>
 
-          {/* Mode-specific inline bar */}
-          {mode === "smeech" && (
-            <div className="tb-rail-card">
-              <div className="tb-adv-row">
-                <span className="tb-field-label">Tộc cần bật</span>
-                <Stepper label="Tộc cần bật" value={targetTraits} min={1} max={14} onChange={setTargetTraits} />
-              </div>
-              <span className="tb-hint-text">
-                Bỏ qua tộc độc nhất (1 tướng) & Collab. Đạt ≥ 9 tộc ở cấp 9 để mở Smeech.
-              </span>
-            </div>
-          )}
-
-          {mode === "ladder" && (
-            <div className="tb-rail-card">
-              <span className="tb-field-label">Mốc lõi Thứ Hạng Tộc Hệ</span>
-              <div className="tb-seg-group" role="group" aria-label="Mốc lõi Thứ Hạng Tộc Hệ">
-                {TRAIT_LADDER_MILESTONES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`tb-seg-btn ${targetTraits === m ? "tb-seg-btn-active" : ""}`}
-                    onClick={() => setTargetTraits(m)}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-              <div className="tb-adv-row">
-                <button
-                  type="button"
-                  className={`tb-seg-btn ${tacticianSlot ? "tb-seg-btn-active" : ""}`}
-                  onClick={handleToggleTactician}
-                  aria-pressed={tacticianSlot}
-                >
-                  {tacticianSlot ? "✓ +1 Ô Chiến Thuật" : "+1 Ô Chiến Thuật"}
-                </button>
-                <span className="tb-hint-text">Tổng: {currentSlots} ô</span>
-              </div>
-            </div>
-          )}
-
+          {/* Mode-specific Collab Preset Dropdown */}
           {mode === "collab" && (
-            <div className="tb-rail-card tb-collab-rail">
+            <div className="tb-collab-panel" ref={collabBoxRef}>
               <div className="tb-adv-row">
                 <span className="tb-field-label">Mốc Collab</span>
                 <div className="tb-seg-group">
@@ -1345,204 +1347,231 @@ export function TeamBuilderPanel({
                     </button>
                   ))}
                 </div>
-              </div>
-              <label htmlFor="tb-collab-search" className="tb-field-label">
-                Bộ Collab của trận
-              </label>
-              <input
-                id="tb-collab-search"
-                type="text"
-                className="tb-input"
-                value={collabSearch}
-                placeholder="Gõ 1-2 tướng (vd: jinx gnar)"
-                onChange={(e) => setCollabSearch(e.target.value)}
-              />
-              {collabIds.length < minCollab ? (
-                <span className="tb-warn-text">Chọn 1 bộ Collab bên dưới</span>
-              ) : (
-                <span className="tb-pill tb-pill-ok">Đã chọn {collabIds.length} tướng Collab</span>
-              )}
 
-              <div className="tb-collab-list" role="listbox" aria-label="Danh sách 40 bộ Collab mùa 19">
-                {filteredCollabSets.map((preset) => {
-                  const active = selectedCollabPresetId === preset.id;
-                  const names = preset.unitIds
-                    .map((id) => dataset.championById[id]?.name ?? id)
-                    .join(", ");
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={`tb-collab-item ${active ? "tb-collab-item-active" : ""}`}
-                      onClick={() => handleSelectCollabPreset(preset)}
-                      title={names}
-                    >
-                      <span className="tb-collab-thumbs">
-                        {preset.unitIds.map((uid) => {
-                          const u = dataset.championById[uid];
-                          if (!u?.imageUrl) return null;
+                <div className="tb-collab-select-wrap">
+                  <input
+                    id="tb-collab-search"
+                    type="text"
+                    className="tb-input"
+                    value={collabSearch}
+                    placeholder="Chọn hoặc gõ tên tướng Collab (vd: jinx gnar)..."
+                    onFocus={() => setCollabDropdownOpen(true)}
+                    onClick={() => setCollabDropdownOpen(true)}
+                    onChange={(e) => {
+                      setCollabSearch(e.target.value);
+                      setCollabDropdownOpen(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setCollabDropdownOpen(false);
+                      if (e.key === "Enter" && filteredCollabSets.length > 0) {
+                        e.preventDefault();
+                        handleSelectCollabPreset(filteredCollabSets[0]);
+                        setCollabDropdownOpen(false);
+                      }
+                    }}
+                  />
+                  {collabDropdownOpen && (
+                    <div className="tb-collab-dropdown" role="listbox" aria-label="Danh sách 40 bộ Collab mùa 19">
+                      {filteredCollabSets.length === 0 ? (
+                        <div className="tb-hint-text" style={{ padding: "8px 10px" }}>
+                          Không tìm thấy bộ Collab phù hợp.
+                        </div>
+                      ) : (
+                        filteredCollabSets.map((preset) => {
+                          const active = selectedCollabPresetId === preset.id;
+                          const names = preset.unitIds
+                            .map((id) => dataset.championById[id]?.name ?? id)
+                            .join(", ");
                           return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              className={`tb-collab-item ${active ? "tb-collab-item-active" : ""}`}
+                              onClick={() => {
+                                handleSelectCollabPreset(preset);
+                                setCollabDropdownOpen(false);
+                              }}
+                              title={names}
+                            >
+                              <span className="tb-collab-thumbs">
+                                {preset.unitIds.map((uid) => {
+                                  const u = dataset.championById[uid];
+                                  if (!u) return null;
+                                  return (
+                                    <span key={uid} className="tb-collab-unit">
+                                      {u.imageUrl && (
+                                        <img
+                                          src={u.imageUrl}
+                                          alt={u.name}
+                                          className={`tb-collab-thumb tb-cost-${Math.min(u.cost, 5)}`}
+                                          loading="lazy"
+                                        />
+                                      )}
+                                      <span className="tb-collab-unit-name">{u.name}</span>
+                                    </span>
+                                  );
+                                })}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {collabIds.length >= minCollab ? (
+                  <span className="tb-pill tb-pill-ok">
+                    Đã chọn {collabIds.length} tướng
+                  </span>
+                ) : (
+                  <span className="tb-warn-text">Chọn 1 bộ Collab</span>
+                )}
+              </div>
+
+              {selectedCollabPresetId && (
+                <div className="tb-collab-selected-bar">
+                  <span className="tb-collab-thumbs">
+                    {collabIds.map((uid) => {
+                      const u = dataset.championById[uid];
+                      if (!u) return null;
+                      return (
+                        <span key={uid} className="tb-collab-unit">
+                          {u.imageUrl && (
                             <img
-                              key={uid}
                               src={u.imageUrl}
                               alt={u.name}
                               className={`tb-collab-thumb tb-cost-${Math.min(u.cost, 5)}`}
-                              loading="lazy"
+                              title={u.name}
                             />
-                          );
-                        })}
-                      </span>
-                      <span className="tb-collab-names">{names}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                          )}
+                          <span className="tb-collab-unit-name">{u.name}</span>
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <button
+                    type="button"
+                    className="tb-btn tb-btn-ghost tb-btn-sm"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() => {
+                      setCollabIds([]);
+                      setCollabSearch("");
+                    }}
+                  >
+                    Đổi bộ
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Unified Tabbed Champion Picker (replaces 3 separate columns) */}
-          <div className="tb-rail-card tb-unified-picker">
-            <div className="tb-picker-tabs" role="tablist" aria-label="Nhóm lọc tướng">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pickerTab === "include"}
-                className={`tb-picker-tab ${pickerTab === "include" ? "tb-picker-tab-active" : ""}`}
-                onClick={() => setPickerTab("include")}
-              >
-                Có sẵn <span className="tb-count-pill">{includeIds.length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pickerTab === "carry"}
-                className={`tb-picker-tab ${pickerTab === "carry" ? "tb-picker-tab-active" : ""}`}
-                onClick={() => setPickerTab("carry")}
-              >
-                Gánh <span className="tb-count-pill">{carryIds.length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={pickerTab === "exclude"}
-                className={`tb-picker-tab ${pickerTab === "exclude" ? "tb-picker-tab-active" : ""}`}
-                onClick={() => setPickerTab("exclude")}
-              >
-                Loại <span className="tb-count-pill">{excludeIds.length}</span>
-              </button>
-            </div>
-
-            {pickerTab === "include" && (
-              <ChampionPicker
-                id="tb-pick-include"
-                label="Bắt buộc có trên sân"
-                labelClass="tb-picker-label-include"
-                placeholder="Tìm tướng đã có trên sân..."
-                selectedIds={includeIds}
-                dataset={dataset}
-                onAdd={addInclude}
-                onRemove={(id) => setIncludeIds((prev) => prev.filter((x) => x !== id))}
-              />
-            )}
-
-            {pickerTab === "carry" && (
-              <ChampionPicker
-                id="tb-pick-carry"
-                label="Tướng gánh (Carry)"
-                labelClass="tb-picker-label-carry"
-                placeholder="Tìm tướng muốn gánh team..."
-                selectedIds={carryIds}
-                dataset={dataset}
-                onAdd={addCarry}
-                onRemove={(id) => setCarryIds((prev) => prev.filter((x) => x !== id))}
-              />
-            )}
-
-            {pickerTab === "exclude" && (
-              <ChampionPicker
-                id="tb-pick-exclude"
-                label="Không dùng"
-                labelClass="tb-picker-label-exclude"
-                placeholder="Loại tướng không muốn dùng..."
-                selectedIds={excludeIds}
-                dataset={dataset}
-                onAdd={addExclude}
-                onRemove={(id) => setExcludeIds((prev) => prev.filter((x) => x !== id))}
-                extraAction={
-                  excludeIds.length > 0 ? (
-                    <button
-                      type="button"
-                      className="tb-btn tb-btn-ghost tb-btn-sm"
-                      onClick={() => setExcludeIds([])}
-                    >
-                      Xóa hết
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="tb-btn tb-btn-ghost tb-btn-sm"
-                      onClick={() => setExcludeIds(dataset.defaultExcludedIds)}
-                    >
-                      Mặc định 7
-                    </button>
-                  )
-                }
-              />
-            )}
+          {/* 3-Column Champion Pickers (All visible at once, zero extra tabs) */}
+          <div className="tb-pickers-grid">
+            <ChampionPicker
+              id="tb-pick-include"
+              label="Có sẵn trên sân"
+              labelClass="tb-picker-label-include"
+              placeholder="Tìm tướng đã có trên sân..."
+              selectedIds={includeIds}
+              dataset={dataset}
+              onAdd={addInclude}
+              onRemove={(id) => setIncludeIds((prev) => prev.filter((x) => x !== id))}
+            />
+            <ChampionPicker
+              id="tb-pick-carry"
+              label="Tướng gánh (Carry)"
+              labelClass="tb-picker-label-carry"
+              placeholder="Tìm tướng muốn gánh team..."
+              selectedIds={carryIds}
+              dataset={dataset}
+              onAdd={addCarry}
+              onRemove={(id) => setCarryIds((prev) => prev.filter((x) => x !== id))}
+            />
+            <ChampionPicker
+              id="tb-pick-exclude"
+              label="Không dùng"
+              labelClass="tb-picker-label-exclude"
+              placeholder="Loại tướng không muốn dùng..."
+              selectedIds={excludeIds}
+              dataset={dataset}
+              onAdd={addExclude}
+              onRemove={(id) => setExcludeIds((prev) => prev.filter((x) => x !== id))}
+              extraAction={
+                excludeIds.length > 0 ? (
+                  <button
+                    type="button"
+                    className="tb-btn tb-btn-ghost tb-btn-sm"
+                    onClick={() => setExcludeIds([])}
+                  >
+                    Xóa hết
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="tb-btn tb-btn-ghost tb-btn-sm"
+                    onClick={() => setExcludeIds(dataset.defaultExcludedIds)}
+                  >
+                    Mặc định 7
+                  </button>
+                )
+              }
+            />
           </div>
 
-          {/* Collapsible Advanced Filters inside rail */}
+          {/* Always-visible Emblem / Trait Crest Strip */}
+          <div className="tb-emblem-bar">
+            <div className="tb-adv-group-title" style={{ marginBottom: 0 }}>
+              <span>Ấn / Lõi tộc hệ đang cầm ({emblemTraitIds.length}/3)</span>
+              {emblemTraitIds.length > 0 && (
+                <button
+                  type="button"
+                  className="tb-btn tb-btn-ghost tb-btn-sm"
+                  onClick={() => setEmblemTraitIds([])}
+                >
+                  Bỏ chọn
+                </button>
+              )}
+            </div>
+            <div className="tb-emblem-grid">
+              {dataset.emblems.map((emb) => {
+                const active = emblemTraitIds.includes(emb.traitId);
+                return (
+                  <button
+                    key={emb.id}
+                    type="button"
+                    className={`tb-emblem-btn ${active ? "tb-emblem-btn-active" : ""}`}
+                    aria-pressed={active}
+                    aria-label={emb.name}
+                    title={emb.name}
+                    onClick={() => handleToggleEmblem(emb.traitId)}
+                  >
+                    {emb.imageUrl ? (
+                      <img src={emb.imageUrl} alt={emb.name} className="tb-emblem-img" loading="lazy" />
+                    ) : (
+                      <span style={{ fontSize: 10 }}>{emb.name.slice(0, 3)}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Collapsible Advanced Filters (2-col on Desktop, 1-col on Overlay/Mobile) */}
           <details className="tb-advanced">
             <summary className="tb-advanced-summary">
               <span>
-                Ấn ({emblemTraitIds.length}/3) · Tank/Dame ({minTank}/{minDame}) · K/DA {kdaStars}★
+                Tùy chỉnh nâng cao · Tank/Dame ({minTank}/{minDame}) · K/DA {kdaStars}★
               </span>
               <span className="tb-hint-text">▾</span>
             </summary>
 
-            <div className="tb-advanced-body tb-advanced-rail">
+            <div className="tb-advanced-body">
               <div className="tb-adv-col">
                 <div className="tb-adv-group-title">
-                  <span>Ấn đang cầm (tối đa 3)</span>
-                  {emblemTraitIds.length > 0 && (
-                    <button
-                      type="button"
-                      className="tb-btn tb-btn-ghost tb-btn-sm"
-                      onClick={() => setEmblemTraitIds([])}
-                    >
-                      Bỏ chọn
-                    </button>
-                  )}
-                </div>
-                <div className="tb-emblem-grid">
-                  {dataset.emblems.map((emb) => {
-                    const active = emblemTraitIds.includes(emb.traitId);
-                    return (
-                      <button
-                        key={emb.id}
-                        type="button"
-                        className={`tb-emblem-btn ${active ? "tb-emblem-btn-active" : ""}`}
-                        aria-pressed={active}
-                        aria-label={emb.name}
-                        title={emb.name}
-                        onClick={() => handleToggleEmblem(emb.traitId)}
-                      >
-                        {emb.imageUrl ? (
-                          <img src={emb.imageUrl} alt={emb.name} className="tb-emblem-img" loading="lazy" />
-                        ) : (
-                          <span style={{ fontSize: 10 }}>{emb.name.slice(0, 3)}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="tb-adv-col">
-                <div className="tb-adv-group-title">
-                  <span>Khung đội hình & Giới hạn giá</span>
+                  <span>Khung đội hình</span>
                 </div>
                 <div className="tb-adv-rows">
                   <div className="tb-adv-row">
@@ -1604,6 +1633,14 @@ export function TeamBuilderPanel({
                       ))}
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <div className="tb-adv-col">
+                <div className="tb-adv-group-title">
+                  <span>Giới hạn số lượng theo giá</span>
+                </div>
+                <div className="tb-adv-rows">
                   {(
                     [
                       ["c3", "3 vàng"],
@@ -1640,7 +1677,7 @@ export function TeamBuilderPanel({
               </div>
             </div>
           </details>
-        </aside>
+        </section>
 
         {/* Right Main Results Canvas */}
         <div className="tb-main-stage">

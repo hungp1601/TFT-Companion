@@ -58,6 +58,7 @@ export interface DDragonAssets {
   champions: Record<string, DDragonAsset>;
   items: Record<string, DDragonAsset>;
   traits: Record<string, DDragonAsset>;
+  tacticians: Record<string, DDragonAsset>;
   plannerCodes: Record<string, string>;
   championMeta: Record<string, ChampionLookupMeta>;
   traitMeta: Record<string, TraitLookupMeta>;
@@ -88,11 +89,6 @@ function cleanToken(raw: string): string {
     .replace(/\d+(_\d+)?$/, "")
     .replace(/_/g, " ")
     .trim();
-}
-
-function formatGames(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
 }
 
 export function hexAssetUrl(version: string, group: string, file: string): string {
@@ -147,10 +143,11 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
     }
 
     const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/vi_VN`;
-    const [champRes, itemRes, traitRes, lookupRes] = await Promise.all([
+    const [champRes, itemRes, traitRes, tacticianRes, lookupRes] = await Promise.all([
       fetch(`${base}/tft-champion.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-item.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-trait.json`).then((r) => r.json()).catch(() => ({ data: {} })),
+      fetch(`${base}/tft-tactician.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch("https://data.metatft.com/lookups/TFTSet19_latest_en_us.json")
         .then((r) => r.json())
         .catch(() => ({ units: [] })),
@@ -220,6 +217,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       champions: champRes.data ?? {},
       items: ddItems,
       traits: traitRes.data ?? {},
+      tacticians: tacticianRes.data ?? {},
       plannerCodes,
       championMeta,
       traitMeta,
@@ -591,7 +589,6 @@ export function MetaCompsPanel({
                   </div>
                   <div className="hex-comp-pills">
                     <span className="hex-comp-lvl">{comp.levelling}</span>
-                    <span className="hex-comp-games">{formatGames(comp.pick_count)} games</span>
                   </div>
                 </div>
 
@@ -792,10 +789,6 @@ export function MetaCompsPanel({
                       {comp.avg_placement.toFixed(2)}
                     </span>
                     <span className="hex-comp-stat-lbl">{t("comps.avgPlace")}</span>
-                  </div>
-                  <div className="hex-comp-stat">
-                    <span className="hex-comp-count">{formatGames(comp.pick_count)}</span>
-                    <span className="hex-comp-stat-lbl">{t("comps.games")}</span>
                   </div>
                   <button
                     type="button"

@@ -96,6 +96,7 @@ function resultFullVi(res: string): string {
 export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
   const rounds = session.rounds;
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
+  const [chartMode, setChartMode] = useState<"combined" | "hp" | "economy">("combined");
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, rounds.length - 1));
   const current = rounds[safeIdx];
@@ -120,46 +121,109 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     return { wins, losses, pve, maxGold, totalRolls, levelUpEvents };
   }, [rounds]);
 
-  // Build SVG polyline coordinates for Self HP, Lobby Avg HP, and Self Gold
+  // Build SVG coordinates for Self HP, Lobby Avg HP, Self Gold, Roll counts & Level-ups
   const chart = useMemo(() => {
-    const w = 520;
-    const h = 104;
-    const padX = 16;
-    const padY = 10;
-    const plotW = w - padX * 2;
-    const plotH = h - padY * 2;
+    const w = 680;
+    const h = 164;
+    const padL = 36;
+    const padR = 36;
+    const padT = 18;
+    const padB = 24;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
     const n = rounds.length;
     if (n === 0) return null;
 
-    const xAt = (i: number) => (n === 1 ? padX + plotW / 2 : padX + (i / (n - 1)) * plotW);
-    const yHp = (hp: number) => padY + plotH - (Math.max(0, Math.min(100, hp)) / 100) * plotH;
-    const yGold = (g: number) => padY + plotH - (Math.max(0, Math.min(80, g)) / 80) * plotH;
+    const maxGoldAxis = Math.max(
+      60,
+      Math.ceil(Math.max(...rounds.map((r) => r.self_gold ?? 0), 50) / 10) * 10
+    );
+    const maxRollAxis = Math.max(
+      10,
+      Math.ceil(Math.max(...rounds.map((r) => r.roll_count ?? 0), 5) / 5) * 5
+    );
+
+    const xAt = (i: number) => (n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
+    const yHp = (hp: number) => padT + plotH - (Math.max(0, Math.min(100, hp)) / 100) * plotH;
+    const yGold = (g: number) =>
+      padT + plotH - (Math.max(0, Math.min(maxGoldAxis, g)) / maxGoldAxis) * plotH;
+    const yRoll = (rc: number) =>
+      padT + plotH - (Math.max(0, Math.min(maxRollAxis, rc)) / maxRollAxis) * plotH;
 
     const selfHpPts: string[] = [];
     const avgHpPts: string[] = [];
+    const goldLinePts: string[] = [];
     const goldBars: Array<{ x: number; y: number; h: number }> = [];
+    const rollBars: Array<{ x: number; y: number; h: number; count: number }> = [];
+    const points: Array<{
+      idx: number;
+      x: number;
+      hpY: number | null;
+      goldY: number | null;
+      stage: string;
+      hp: number | null | undefined;
+      gold: number | null | undefined;
+      rolls: number;
+      leveledUp: boolean;
+      level: number | null | undefined;
+      result: string;
+    }> = [];
 
     rounds.forEach((r, i) => {
       const x = xAt(i);
-      if (typeof r.self_hp === "number") {
-        selfHpPts.push(`${x.toFixed(1)},${yHp(r.self_hp).toFixed(1)}`);
+      const hpY = typeof r.self_hp === "number" ? yHp(r.self_hp) : null;
+      const goldY = typeof r.self_gold === "number" ? yGold(r.self_gold) : null;
+      if (hpY !== null) {
+        selfHpPts.push(`${x.toFixed(1)},${hpY.toFixed(1)}`);
       }
       if (r.lobby_hp.length > 0) {
         const avg = r.lobby_hp.reduce((acc, p) => acc + p.hp, 0) / r.lobby_hp.length;
         avgHpPts.push(`${x.toFixed(1)},${yHp(avg).toFixed(1)}`);
       }
-      if (typeof r.self_gold === "number") {
-        const gy = yGold(r.self_gold);
-        goldBars.push({ x: x - 3, y: gy, h: Math.max(2, padY + plotH - gy) });
+      if (goldY !== null) {
+        goldLinePts.push(`${x.toFixed(1)},${goldY.toFixed(1)}`);
+        goldBars.push({ x: x - 4, y: goldY, h: Math.max(2, padT + plotH - goldY) });
       }
+      const rc = r.roll_count ?? 0;
+      if (rc > 0) {
+        const ry = yRoll(rc);
+        rollBars.push({ x: x + 1, y: ry, h: Math.max(2, padT + plotH - ry), count: rc });
+      }
+      points.push({
+        idx: i,
+        x,
+        hpY,
+        goldY,
+        stage: r.stage,
+        hp: r.self_hp,
+        gold: r.self_gold,
+        rolls: rc,
+        leveledUp: Boolean(r.leveled_up),
+        level: r.self_level,
+        result: r.result,
+      });
     });
+
+    const step = n > 10 ? Math.ceil(n / 6) : 1;
+    const xTicks = points.filter((_, i) => i === 0 || i === n - 1 || i % step === 0);
 
     return {
       w,
       h,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotH,
+      maxGoldAxis,
+      maxRollAxis,
       selfHpPts: selfHpPts.join(" "),
       avgHpPts: avgHpPts.join(" "),
+      goldLinePts: goldLinePts.join(" "),
       goldBars,
+      rollBars,
+      points,
+      xTicks,
       activeX: xAt(safeIdx),
     };
   }, [rounds, safeIdx]);
@@ -242,79 +306,278 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         ))}
       </div>
 
-      {/* Pure SVG HP & Gold Curve */}
+      {/* Pure SVG Interactive Graph (HP, Lobby Avg, Gold, Rolls) */}
       {chart && (
         <div className="rh-chart-wrap">
-          <div className="rh-chart-legend">
-            <span className="rh-legend-item">
-              <span className="rh-legend-swatch" style={{ background: "#c8a84e" }} />
-              Máu bản thân (HP)
-            </span>
-            <span className="rh-legend-item">
-              <span className="rh-legend-swatch" style={{ background: "#94a3b8" }} />
-              TB máu Lobby
-            </span>
-            <span className="rh-legend-item">
-              <span className="rh-legend-swatch" style={{ background: "rgba(56, 189, 248, 0.5)" }} />
-              Vàng (Gold)
-            </span>
+          <div
+            className="rh-chart-legend"
+            style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              {(chartMode === "combined" || chartMode === "hp") && (
+                <>
+                  <span className="rh-legend-item">
+                    <span className="rh-legend-swatch" style={{ background: "var(--accent, #c8a84e)" }} />
+                    Máu (HP)
+                  </span>
+                  <span className="rh-legend-item">
+                    <span className="rh-legend-swatch" style={{ background: "#64748b" }} />
+                    TB Lobby
+                  </span>
+                </>
+              )}
+              {(chartMode === "combined" || chartMode === "economy") && (
+                <span className="rh-legend-item">
+                  <span className="rh-legend-swatch" style={{ background: "#0ea5e9" }} />
+                  Vàng (g)
+                </span>
+              )}
+              {chartMode === "economy" && (
+                <span className="rh-legend-item">
+                  <span className="rh-legend-swatch" style={{ background: "#f59e0b" }} />
+                  Số lần Roll
+                </span>
+              )}
+            </div>
+
+            <div className="hex-tier-filters" style={{ margin: 0 }} role="tablist" aria-label="Chế độ biểu đồ">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === "combined"}
+                className={`hex-tier-filter-btn ${chartMode === "combined" ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setChartMode("combined")}
+                title="Biểu đồ tổng hợp Máu & Vàng"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="20" x2="18" y2="10" />
+                  <line x1="12" y1="20" x2="12" y2="4" />
+                  <line x1="6" y1="20" x2="6" y2="14" />
+                </svg>
+                <span>Tổng hợp</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === "hp"}
+                className={`hex-tier-filter-btn ${chartMode === "hp" ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setChartMode("hp")}
+                title="Chỉ xem đường Máu (HP) so với TB Lobby"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                </svg>
+                <span>Máu</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === "economy"}
+                className={`hex-tier-filter-btn ${chartMode === "economy" ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setChartMode("economy")}
+                title="Biểu đồ Vàng & Số lần Roll mỗi round"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v10M9 10h6" />
+                </svg>
+                <span>Vàng & Roll</span>
+              </button>
+            </div>
           </div>
+
           <svg
             viewBox={`0 0 ${chart.w} ${chart.h}`}
             className="rh-chart-svg"
+            style={{ width: "100%", maxWidth: "100%", height: "auto", display: "block" }}
             role="img"
-            aria-label="Biểu đồ Máu và Vàng theo từng round"
+            aria-label="Biểu đồ Máu, Vàng và Roll theo từng round"
           >
-            {/* Horizontal 50% & 100% guide lines */}
-            <line x1="16" y1="10" x2={chart.w - 16} y2="10" stroke="rgba(255,255,255,0.06)" strokeWidth="1" />
-            <line x1="16" y1="52" x2={chart.w - 16} y2="52" stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" strokeWidth="1" />
-            <line x1="16" y1="94" x2={chart.w - 16} y2="94" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+            {/* Horizontal 100%, 50%, 0% guide lines + left/right axis labels */}
+            {[0, 0.5, 1].map((frac, idx) => {
+              const y = chart.padT + frac * chart.plotH;
+              const hpVal = Math.round((1 - frac) * 100);
+              const rightVal =
+                chartMode === "hp"
+                  ? ""
+                  : chartMode === "economy"
+                  ? `${Math.round((1 - frac) * chart.maxRollAxis)}R`
+                  : `${Math.round((1 - frac) * chart.maxGoldAxis)}g`;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={chart.padL}
+                    y1={y}
+                    x2={chart.w - chart.padR}
+                    y2={y}
+                    stroke="rgba(148, 163, 184, 0.24)"
+                    strokeDasharray={frac === 0.5 ? "3 3" : undefined}
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={chart.padL - 6}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize="9.5"
+                    fill="var(--text-muted, #64748b)"
+                    fontFamily="monospace"
+                  >
+                    {chartMode === "economy" ? `${Math.round((1 - frac) * chart.maxGoldAxis)}g` : `${hpVal}`}
+                  </text>
+                  {rightVal && (
+                    <text
+                      x={chart.w - chart.padR + 6}
+                      y={y + 3.5}
+                      textAnchor="start"
+                      fontSize="9.5"
+                      fill={chartMode === "economy" ? "#d97706" : "#0284c7"}
+                      fontFamily="monospace"
+                    >
+                      {rightVal}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
-            {/* Gold bars */}
-            {chart.goldBars.map((b, idx) => (
-              <rect
-                key={idx}
-                x={b.x}
-                y={b.y}
-                width={6}
-                height={b.h}
-                rx={2}
-                fill="rgba(56, 189, 248, 0.28)"
-              />
-            ))}
+            {/* Gold bars (Combined mode) */}
+            {chartMode === "combined" &&
+              chart.goldBars.map((b, idx) => (
+                <rect
+                  key={idx}
+                  x={b.x}
+                  y={b.y}
+                  width={8}
+                  height={b.h}
+                  rx={2}
+                  fill="rgba(14, 165, 233, 0.26)"
+                />
+              ))}
 
-            {/* Lobby avg HP dashed polyline */}
-            {chart.avgHpPts && (
+            {/* Roll bars (Economy mode) */}
+            {chartMode === "economy" &&
+              chart.rollBars.map((b, idx) => (
+                <rect
+                  key={idx}
+                  x={b.x}
+                  y={b.y}
+                  width={7}
+                  height={b.h}
+                  rx={2}
+                  fill="rgba(245, 158, 11, 0.42)"
+                />
+              ))}
+
+            {/* Gold line (Economy mode) */}
+            {chartMode === "economy" && chart.goldLinePts && (
               <polyline
                 fill="none"
-                stroke="#94a3b8"
-                strokeWidth="1.5"
+                stroke="#0ea5e9"
+                strokeWidth="2.4"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={chart.goldLinePts}
+              />
+            )}
+
+            {/* Lobby avg HP dashed polyline */}
+            {(chartMode === "combined" || chartMode === "hp") && chart.avgHpPts && (
+              <polyline
+                fill="none"
+                stroke="#64748b"
+                strokeWidth="1.6"
                 strokeDasharray="4 3"
                 points={chart.avgHpPts}
               />
             )}
 
             {/* Self HP polyline */}
-            {chart.selfHpPts && (
+            {(chartMode === "combined" || chartMode === "hp") && chart.selfHpPts && (
               <polyline
                 fill="none"
-                stroke="#c8a84e"
-                strokeWidth="2.2"
+                stroke="var(--accent, #c8a84e)"
+                strokeWidth="2.5"
                 strokeLinejoin="round"
                 strokeLinecap="round"
                 points={chart.selfHpPts}
               />
             )}
 
-            {/* Selected round cursor */}
+            {/* Selected round vertical cursor */}
             <line
               x1={chart.activeX}
-              y1="6"
+              y1={chart.padT - 4}
               x2={chart.activeX}
-              y2={chart.h - 6}
-              stroke="rgba(200, 168, 78, 0.7)"
-              strokeWidth="1.5"
+              y2={chart.padT + chart.plotH}
+              stroke="var(--accent, #c8a84e)"
+              strokeDasharray="3 2"
+              strokeWidth="1.2"
             />
+
+            {/* Interactive round points + level-up markers */}
+            {chart.points.map((pt) => {
+              const py = chartMode === "economy" ? pt.goldY : pt.hpY;
+              if (py === null) return null;
+              const isSelected = pt.idx === safeIdx;
+              const dotColor =
+                chartMode === "economy"
+                  ? "#0ea5e9"
+                  : pt.result === "LOSS"
+                  ? "#ef4444"
+                  : pt.result === "WIN"
+                  ? "#22c55e"
+                  : "var(--accent, #c8a84e)";
+              return (
+                <g
+                  key={pt.idx}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setSelectedIdx(pt.idx)}
+                >
+                  <title>
+                    {`${pt.stage}: ${pt.hp ?? "—"} HP · ${pt.gold ?? "—"}g${
+                      pt.rolls > 0 ? ` · ${pt.rolls} Roll` : ""
+                    }${pt.level ? ` · Lv.${pt.level}` : ""}`}
+                  </title>
+                  <circle cx={pt.x} cy={py} r={10} fill="transparent" />
+                  {pt.leveledUp && (
+                    <text
+                      x={pt.x}
+                      y={Math.max(11, py - 8)}
+                      textAnchor="middle"
+                      fontSize="9"
+                      fontWeight="700"
+                      fill="var(--accent, #8f6510)"
+                    >
+                      ↑Lv{pt.level}
+                    </text>
+                  )}
+                  <circle
+                    cx={pt.x}
+                    cy={py}
+                    r={isSelected ? 5 : 3.2}
+                    fill={dotColor}
+                    stroke="var(--bg-surface, #fff)"
+                    strokeWidth="1.5"
+                  />
+                </g>
+              );
+            })}
+
+            {/* X-axis stage labels */}
+            {chart.xTicks.map((tk) => (
+              <text
+                key={tk.idx}
+                x={tk.x}
+                y={chart.h - 6}
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight={tk.idx === safeIdx ? "700" : "500"}
+                fill={tk.idx === safeIdx ? "var(--accent, #8f6510)" : "var(--text-muted, #64748b)"}
+                fontFamily="monospace"
+              >
+                {tk.stage}
+              </text>
+            ))}
           </svg>
         </div>
       )}
@@ -324,7 +587,37 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         <div className="rh-detail-grid">
           <div className="rh-round-head">
             <div className="rh-summary-pills">
-              <strong style={{ color: "var(--text-primary)" }}>Round {current.stage}</strong>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <button
+                  type="button"
+                  className="hex-theme-btn"
+                  disabled={safeIdx <= 0}
+                  onClick={() => setSelectedIdx((i) => Math.max(0, i - 1))}
+                  aria-label="Round trước"
+                  title="Round trước"
+                  style={{ opacity: safeIdx <= 0 ? 0.35 : 1 }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+                <strong style={{ color: "var(--text-primary)", minWidth: 74, textAlign: "center" }}>
+                  Round {current.stage}
+                </strong>
+                <button
+                  type="button"
+                  className="hex-theme-btn"
+                  disabled={safeIdx >= rounds.length - 1}
+                  onClick={() => setSelectedIdx((i) => Math.min(rounds.length - 1, i + 1))}
+                  aria-label="Round sau"
+                  title="Round sau"
+                  style={{ opacity: safeIdx >= rounds.length - 1 ? 0.35 : 1 }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </div>
               <span
                 className={`rh-pill ${
                   current.result === "WIN"
