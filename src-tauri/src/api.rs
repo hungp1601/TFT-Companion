@@ -306,7 +306,7 @@ fn shared_http_client() -> reqwest::Client {
     SHARED_HTTP_CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .user_agent("HexForge-Companion/1.0.2")
+                .user_agent("HexForge-Companion/1.0.3")
                 .timeout(std::time::Duration::from_secs(12))
                 .pool_max_idle_per_host(6)
                 .build()

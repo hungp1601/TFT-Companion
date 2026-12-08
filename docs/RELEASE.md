@@ -14,7 +14,17 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.2 (Latest)
+## What's New in v1.0.3 (Latest)
+
+- **Buy Me a Coffee (MoMo / VietQR) (`App.tsx`, `README.md`, `landing/index.html`)**: Added a compact coffee icon button + QR modal in the Dashboard header as well as support sections in the repository READMEs and landing page.
+
+### Ghi chú phát hành v1.0.3 (VI)
+
+- **Thêm mục Buy Me a Coffee (MoMo / VietQR) (`App.tsx`, `README.md`, `landing/index.html`)**: Bổ sung nút icon cà phê + modal mã QR trên thanh header của Dashboard, cùng mục ủng hộ trên README và landing page.
+
+---
+
+## What's New in v1.0.2
 
 - **Round-by-Round Tracker OCR Fallback & Burst Roll Tracking (`round_tracker.rs`, `process_watcher.rs`, `MatchRoundDetail.tsx`)**:
   - Uses `get_tft_game_window_id()` on macOS to detect active in-game windows cleanly and falls back to OCR-only tracking when Riot's Live Client API (`127.0.0.1:2999`) is unavailable, ensuring matches and rounds are still recorded into SQLite.
