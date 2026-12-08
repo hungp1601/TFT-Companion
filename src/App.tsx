@@ -507,46 +507,119 @@ function App() {
     );
   }
 
-  // Sync overlay hit-test area: draggable pill rect when idle, full window while dragging or any drawer open
+  // Sync overlay hit-test area to exact interactive HUD element bounds so
+  // transparent areas outside the pill bar & open drawers stay click-through.
   const anyOverlayDrawerOpen =
     showOverlayComps || showOverlayBuilder || showOverlayItems || showOverlayLobby;
-  const idlePanelX = pillDrag.dragging || anyOverlayDrawerOpen ? 0 : Math.max(0, Math.round(pillDrag.pos.x - 8));
-  const idlePanelY = pillDrag.dragging || anyOverlayDrawerOpen ? 0 : Math.max(0, Math.round(pillDrag.pos.y - 8));
+  const [overlayDragging, setOverlayDragging] = useState(false);
 
   useEffect(() => {
     if (!inTauri || !isOverlay) return;
-    if (anyOverlayDrawerOpen) {
-      tauriInvoke("set_panel_size", {
-        x: 0,
-        y: 0,
-        width: 4000,
-        height: 4000,
-        interactive: true,
+    const onDragEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ dragging?: boolean }>).detail;
+      setOverlayDragging(Boolean(detail?.dragging));
+    };
+    window.addEventListener("hex-overlay-drag", onDragEvent);
+    return () => window.removeEventListener("hex-overlay-drag", onDragEvent);
+  }, [inTauri, isOverlay]);
+
+  useEffect(() => {
+    if (!inTauri || !isOverlay) return;
+
+    const sendHitRects = () => {
+      if (overlayDragging || pillDrag.dragging) {
+        tauriInvoke("set_panel_rects", {
+          rects: [{ x: 0, y: 0, width: 4000, height: 4000 }],
+          interactive: anyOverlayDrawerOpen,
+        }).catch(() => {});
+        return;
+      }
+
+      const nodes = document.querySelectorAll(".hex-hud-interactive");
+      const rects: { x: number; y: number; width: number; height: number }[] = [];
+      const pad = 4;
+      nodes.forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return;
+        const x = Math.max(0, Math.floor(r.left - pad));
+        const y = Math.max(0, Math.floor(r.top - pad));
+        const right = Math.ceil(r.right + pad);
+        const bottom = Math.ceil(r.bottom + pad);
+        rects.push({
+          x,
+          y,
+          width: Math.max(16, right - x),
+          height: Math.max(16, bottom - y),
+        });
+      });
+
+      if (rects.length === 0) {
+        rects.push({
+          x: Math.max(0, Math.round(pillDrag.pos.x - 4)),
+          y: Math.max(0, Math.round(pillDrag.pos.y - 4)),
+          width: isTeamBuilderEnabled() ? 216 : 180,
+          height: 48,
+        });
+      }
+
+      tauriInvoke("set_panel_rects", {
+        rects,
+        interactive: anyOverlayDrawerOpen,
       }).catch(() => {});
-    } else if (pillDrag.dragging) {
-      tauriInvoke("set_panel_size", {
-        x: 0,
-        y: 0,
-        width: 4000,
-        height: 4000,
-        interactive: false,
-      }).catch(() => {});
-    } else {
-      tauriInvoke("set_panel_size", {
-        x: idlePanelX,
-        y: idlePanelY,
-        width: isTeamBuilderEnabled() ? 216 : 180,
-        height: 48,
-        interactive: false,
-      }).catch(() => {});
+    };
+
+    let rafId: number | null = null;
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        sendHitRects();
+      });
+    };
+
+    sendHitRects();
+    scheduleSync();
+
+    const container = document.querySelector(".overlay-view");
+    const resizeObs =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleSync) : null;
+    const observeInteractive = () => {
+      if (!resizeObs) return;
+      resizeObs.disconnect();
+      document.querySelectorAll(".hex-hud-interactive").forEach((el) => resizeObs.observe(el));
+    };
+    observeInteractive();
+
+    const mutObs =
+      container && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            observeInteractive();
+            scheduleSync();
+          })
+        : null;
+    if (mutObs && container) {
+      mutObs.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
     }
+
+    window.addEventListener("resize", scheduleSync);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      resizeObs?.disconnect();
+      mutObs?.disconnect();
+      window.removeEventListener("resize", scheduleSync);
+    };
   }, [
     inTauri,
     isOverlay,
     anyOverlayDrawerOpen,
+    showOverlayComps,
+    showOverlayBuilder,
+    showOverlayItems,
+    showOverlayLobby,
+    overlayDragging,
     pillDrag.dragging,
-    idlePanelX,
-    idlePanelY,
+    pillDrag.pos.x,
+    pillDrag.pos.y,
   ]);
 
   // Recover overlay keyboard focus whenever user clicks any search/input inside overlay after clicking outside

@@ -9,7 +9,7 @@ use tauri::Manager;
 use tauri::State;
 
 static SHARED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-static LAST_PANEL_STATE: Mutex<Option<(i32, i32, u32, u32, bool)>> = Mutex::new(None);
+static LAST_PANEL_STATE: Mutex<Option<(Vec<(i32, i32, u32, u32)>, bool)>> = Mutex::new(None);
 
 pub fn reset_panel_state_cache() {
     if let Ok(mut guard) = LAST_PANEL_STATE.lock() {
@@ -1443,7 +1443,50 @@ pub fn resize_overlay(app: tauri::AppHandle, height: u32) {
     hlog!("Command: resize_overlay(width={}, height={})", current_width, clamped);
 }
 
-/// Update the hit-test rect from frontend (if widget moves/resizes).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct HitRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn apply_panel_hit_rects(
+    app_handle: &tauri::AppHandle,
+    rects: Vec<(i32, i32, u32, u32)>,
+    want_key: bool,
+) {
+    let (changed, key_changed) = {
+        let mut guard = LAST_PANEL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let same = guard
+            .as_ref()
+            .map(|(prev_rects, prev_key)| *prev_rects == rects && *prev_key == want_key)
+            .unwrap_or(false);
+        if same {
+            (false, false)
+        } else {
+            let kc = guard
+                .as_ref()
+                .map(|(_, prev_key)| *prev_key != want_key)
+                .unwrap_or(true);
+            *guard = Some((rects.clone(), want_key));
+            (true, kc)
+        }
+    };
+    if !changed {
+        return;
+    }
+    crate::overlay::set_panel_rects(rects);
+    if key_changed {
+        if let Some(overlay) = app_handle.get_webview_window("overlay") {
+            // Only grant keyboard key-window focus when a drawer is explicitly open
+            // (not when simply dragging the quick pill bar).
+            crate::overlay::set_overlay_key_focus(&overlay, want_key);
+        }
+    }
+}
+
+/// Update the hit-test rect from frontend (single rect compatibility).
 #[tauri::command]
 pub fn set_panel_size(
     app_handle: tauri::AppHandle,
@@ -1456,30 +1499,23 @@ pub fn set_panel_size(
     let rx = x.unwrap_or(0);
     let ry = y.unwrap_or(0);
     let want_key = interactive.unwrap_or(width >= 1000);
-    let next_state = (rx, ry, width, height, want_key);
-    let (changed, key_changed) = {
-        let mut guard = LAST_PANEL_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = *guard;
-        if prev == Some(next_state) {
-            (false, false)
-        } else {
-            let kc = prev.map(|p| p.4 != want_key).unwrap_or(true);
-            *guard = Some(next_state);
-            (true, kc)
-        }
-    };
-    if !changed {
-        return;
-    }
-    crate::overlay::set_panel_rect(rx, ry, width, height);
-    if key_changed {
-        if let Some(overlay) = app_handle.get_webview_window("overlay") {
-            // Only grant keyboard key-window focus when Comps/Items drawer is explicitly open
-            // (not when simply dragging the quick pill bar).
-            crate::overlay::set_overlay_key_focus(&overlay, want_key);
-        }
-    }
-    hlog!("Command: set_panel_size(x={}, y={}, width={}, height={})", rx, ry, width, height);
+    apply_panel_hit_rects(&app_handle, vec![(rx, ry, width, height)], want_key);
+}
+
+/// Update multiple interactive hit-test rects (pill bar + open drawers) so
+/// transparent areas outside the panels remain click-through to the game/desktop.
+#[tauri::command]
+pub fn set_panel_rects(
+    app_handle: tauri::AppHandle,
+    rects: Vec<HitRect>,
+    interactive: Option<bool>,
+) {
+    let tuples: Vec<(i32, i32, u32, u32)> = rects
+        .into_iter()
+        .map(|r| (r.x, r.y, r.width, r.height))
+        .collect();
+    let want_key = interactive.unwrap_or(false);
+    apply_panel_hit_rects(&app_handle, tuples, want_key);
 }
 
 /// Re-acquire macOS NSPanel key-window focus when clicking a search input inside an overlay drawer.
