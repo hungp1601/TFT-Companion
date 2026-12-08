@@ -14,7 +14,19 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.5 (Latest)
+## What's New in v1.0.6 (Latest)
+
+- **Duplicate Emblem Support (`TeamBuilderPanel.tsx`)**: Left-click adds `+1` emblem (up to 3 total, allowing duplicates with `×2`/`×3` badges) and right-click removes `-1`.
+- **Clean Proxy Diagnostics (`commands.rs`)**: Displays `Proxy` in Settings diagnostics without exposing the internal Worker URL.
+
+### Ghi chú phát hành v1.0.6 (VI)
+
+- **Hỗ trợ chọn nhiều Ấn trùng nhau (`TeamBuilderPanel.tsx`)**: Chuột trái `+1` ấn (tối đa 3 ấn, hiện badge `×2`/`×3` khi trùng) và chuột phải `-1` ấn.
+- **Ẩn URL Proxy ở Chẩn đoán hệ thống (`commands.rs`)**: Chỉ hiển thị `Proxy` trong tab Cài đặt thay vì hiện URL Worker nội bộ.
+
+---
+
+## What's New in v1.0.5
 
 - **Cloudflare Worker Riot API Proxy (`worker/`, `api.rs`, `commands.rs`, `MatchHistory.tsx`)**:
   - Production builds now route Riot API requests through the Cloudflare Worker proxy (`hexforge-riot-proxy`) by default when no local `RGAPI_KEY` is configured, enabling full 8-player match scoreboards, live rank, and leaderboards out of the box without exposing any API key.
