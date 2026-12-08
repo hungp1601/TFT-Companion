@@ -14,7 +14,17 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.7 (Latest)
+## What's New in v1.0.8 (Latest)
+
+- **International PayPal Support (`App.tsx`, `README.md`, `README.vi.md`, `landing/index.html`)**: Added PayPal (`paypal.me/eddypahm`) alongside MoMo / VietQR in the Buy Me a Coffee modal, repository READMEs, and landing page.
+
+### Ghi chú phát hành v1.0.8 (VI)
+
+- **Thêm PayPal quốc tế (`App.tsx`, `README.md`, `README.vi.md`, `landing/index.html`)**: Bổ sung nút PayPal (`paypal.me/eddypahm`) song song với MoMo / VietQR trong modal *Mời ly cà phê*, README và landing page.
+
+---
+
+## What's New in v1.0.7
 
 - **Fix Team Builder Overlay Clipping (`team-builder.css`)**: Fixed CSS cascade and flex `min-height: 0` scroll chain so the Emblems strip, advanced filters, and solver results display and scroll cleanly in overlay mode, with a 3-column champion picker layout on wide overlays.
 - **Click-Through Outside Overlay Drawers (`overlay.rs`, `commands.rs`, `App.tsx`, `useDraggable.ts`)**: Switched overlay hit-testing to track exact `.hex-hud-interactive` bounds (`set_panel_rects`) so transparent areas outside the pill bar and open drawers remain click-through to TFT and desktop windows.
