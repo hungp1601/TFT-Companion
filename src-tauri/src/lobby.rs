@@ -997,7 +997,7 @@ pub async fn scout_current_lobby(
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(9))
                 .pool_max_idle_per_host(8)
-                .user_agent("HexForge-Companion/1.0.7")
+                .user_agent("HexForge-Companion/1.0.8")
                 .build()
                 .ok()
         })
