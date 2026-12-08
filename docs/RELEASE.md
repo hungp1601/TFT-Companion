@@ -14,7 +14,19 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.6 (Latest)
+## What's New in v1.0.7 (Latest)
+
+- **Fix Team Builder Overlay Clipping (`team-builder.css`)**: Fixed CSS cascade and flex `min-height: 0` scroll chain so the Emblems strip, advanced filters, and solver results display and scroll cleanly in overlay mode, with a 3-column champion picker layout on wide overlays.
+- **Click-Through Outside Overlay Drawers (`overlay.rs`, `commands.rs`, `App.tsx`, `useDraggable.ts`)**: Switched overlay hit-testing to track exact `.hex-hud-interactive` bounds (`set_panel_rects`) so transparent areas outside the pill bar and open drawers remain click-through to TFT and desktop windows.
+
+### Ghi chú phát hành v1.0.7 (VI)
+
+- **Sửa lỗi overlay Ghép bài bị cắt phần Ấn (`team-builder.css`)**: Sửa xung đột thứ tự CSS và chuỗi flex `min-height: 0` để phần Ấn / Lõi tộc hệ, tùy chỉnh nâng cao và kết quả hiển thị đầy đủ, cuộn mượt trên overlay; xếp 3 ô chọn tướng thành 3 cột trên overlay rộng.
+- **Click xuyên vùng trống ngoài khung overlay (`overlay.rs`, `commands.rs`, `App.tsx`, `useDraggable.ts`)**: Chuyển hit-test sang danh sách nhiều vùng (`set_panel_rects`) bám sát khung thanh pill và bảng đang mở, giúp click xuyên xuống game/cửa sổ phía sau khi con trỏ ở vùng trong suốt.
+
+---
+
+## What's New in v1.0.6
 
 - **Duplicate Emblem Support (`TeamBuilderPanel.tsx`)**: Left-click adds `+1` emblem (up to 3 total, allowing duplicates with `×2`/`×3` badges) and right-click removes `-1`.
 - **Clean Proxy Diagnostics (`commands.rs`)**: Displays `Proxy` in Settings diagnostics without exposing the internal Worker URL.
