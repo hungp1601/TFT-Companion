@@ -63,6 +63,7 @@ pub struct AccountDto {
 }
 
 /// ACCOUNT-V1: Active shard (which platform cluster a player is on)
+#[allow(dead_code)]
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ActiveShardDto {
@@ -310,7 +311,7 @@ fn shared_http_client() -> reqwest::Client {
     SHARED_HTTP_CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .user_agent("HexForge-Companion/1.0.10")
+                .user_agent("HexForge-Companion/1.0.11")
                 .timeout(std::time::Duration::from_secs(12))
                 .pool_max_idle_per_host(6)
                 .build()
@@ -413,6 +414,7 @@ impl RiotApiClient {
     /// ── ACCOUNT-V1 ────────────────────────────────────────
 
     /// Riot ID → encrypted PUUID
+    #[allow(dead_code)]
     pub async fn resolve_puuid(
         &self,
         game_name: &str,
@@ -442,6 +444,7 @@ impl RiotApiClient {
     }
 
     /// PUUID → account info
+    #[allow(dead_code)]
     pub async fn get_account_by_puuid(
         &self,
         puuid: &str,
@@ -452,6 +455,7 @@ impl RiotApiClient {
     }
 
     /// Get active shard for a player in a given game (e.g. "tft")
+    #[allow(dead_code)]
     pub async fn get_active_shard(
         &self,
         game: &str,

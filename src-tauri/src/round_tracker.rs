@@ -397,8 +397,8 @@ fn extract_lobby_hp(
         })
         .collect();
 
-    // Ensure self HP is still emitted even when lobby_players is empty or missing self
-    if !self_short.is_empty() && !snapshots.iter().any(|s| s.is_self) {
+    // Ensure self HP is still emitted ONLY when lobby_players is empty (never inject a fake 9th player).
+    if snapshots.is_empty() && !self_short.is_empty() {
         if let Some(&hp) = matched.get(self_short) {
             let hp_delta = prev_lobby_hp.get(self_short).map(|prev| hp - *prev);
             snapshots.push(LobbyHpSnapshot {
@@ -620,7 +620,7 @@ async fn capture_round_tick_internal(
                 })
                 .unwrap_or(true);
 
-            let fallback_lobby = if need_tft_log_poll {
+            let (fallback_lobby, detected_self) = if need_tft_log_poll {
                 if let Ok(mut guard) = ACTIVE_STATE.lock() {
                     if let Some(st) = guard.as_mut() {
                         st.last_tft_log_poll_ms = now;
@@ -629,11 +629,14 @@ async fn capture_round_tick_internal(
                 let self_arg = if active_self.is_empty() { None } else { Some(active_self.as_str()) };
                 crate::lobby::detect_tft_log_lobby_riot_ids(self_arg)
             } else {
-                Vec::new()
+                (Vec::new(), None)
             };
 
+            // Prefer the actual local player from TFT.log over whichever profile is open in the dashboard.
+            let resolved_self = detected_self.unwrap_or(active_self);
+
             LiveClientSnapshot {
-                self_riot_id: active_self,
+                self_riot_id: resolved_self,
                 lobby_players: fallback_lobby,
                 gold: None,
                 level: None,
@@ -642,7 +645,7 @@ async fn capture_round_tick_internal(
     };
 
     // Ensure session exists & detect if session metadata needs persisting
-    let (session_id, need_session_upsert, self_short, lobby_players, prev_hp, prev_lobby) = {
+    let (session_id, session_started_at, need_session_upsert, self_short, lobby_players, prev_hp, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let st = guard.get_or_insert_with(|| ActiveTrackerState {
             session_id: Some(format!("sess_{}", now)),
@@ -655,13 +658,22 @@ async fn capture_round_tick_internal(
         });
         st.missed_live_ticks = 0;
         let mut dirty = !st.session_persisted;
-        if st.self_riot_id.is_empty() && !live_snap.self_riot_id.is_empty() {
-            st.self_riot_id = live_snap.self_riot_id.clone();
-            st.self_short_name = short_name(&live_snap.self_riot_id);
-            dirty = true;
-        }
         if st.lobby_players.len() < live_snap.lobby_players.len() {
             st.lobby_players = live_snap.lobby_players.clone();
+            dirty = true;
+        }
+        // If `live_snap.self_riot_id` is in the lobby while current `st.self_riot_id` is empty or not in the lobby,
+        // update `self_riot_id` so the real logged-in account is tracked as `Bạn`.
+        let cur_self_in_lobby = !st.self_short_name.is_empty()
+            && st.lobby_players.iter().any(|p| norm_name(&short_name(p)) == norm_name(&st.self_short_name));
+        let new_self_in_lobby = !live_snap.self_riot_id.is_empty()
+            && (st.lobby_players.is_empty()
+                || st.lobby_players.iter().any(|p| norm_name(&short_name(p)) == norm_name(&short_name(&live_snap.self_riot_id))));
+        if (st.self_riot_id.is_empty() || (!cur_self_in_lobby && new_self_in_lobby))
+            && !live_snap.self_riot_id.is_empty()
+        {
+            st.self_riot_id = live_snap.self_riot_id.clone();
+            st.self_short_name = short_name(&live_snap.self_riot_id);
             dirty = true;
         }
         if dirty {
@@ -669,6 +681,7 @@ async fn capture_round_tick_internal(
         }
         (
             st.session_id.clone().unwrap_or_else(|| format!("sess_{}", now)),
+            st.started_at,
             dirty,
             st.self_short_name.clone(),
             st.lobby_players.clone(),
@@ -691,7 +704,7 @@ async fn capture_round_tick_internal(
                 &conn,
                 &session_id,
                 &live_snap.self_riot_id,
-                now_ms(),
+                session_started_at,
                 &lobby_players,
             );
         };

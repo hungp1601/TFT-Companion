@@ -217,12 +217,6 @@ pub fn set_overlay_key_focus(window: &tauri::WebviewWindow, interactive: bool) {
 #[cfg(not(target_os = "macos"))]
 pub fn set_overlay_key_focus(_window: &tauri::WebviewWindow, _interactive: bool) {}
 
-/// Set whether cursor events pass through the overlay window.
-/// Used by hud_bounds_enter/hud_bounds_leave from frontend.
-pub fn set_passthrough(window: &tauri::Window, enabled: bool) {
-    let _ = window.set_ignore_cursor_events(enabled);
-}
-
 /// Start a hit-test polling loop on a spawned thread.
 /// Checks cursor position every ~50ms (20 Hz) when overlay is visible,
 /// and idles at 500ms when overlay is hidden.
@@ -362,12 +356,6 @@ pub fn set_panel_rects(rects: Vec<(i32, i32, u32, u32)>) {
         .collect();
     let mut guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
     *guard = clamped;
-}
-
-/// Get current panel hit-test size (first rect).
-pub fn get_panel_size() -> (u32, u32) {
-    let guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
-    guard.first().map(|r| (r.2, r.3)).unwrap_or((380, 56))
 }
 
 // ── Platform cursor helpers ──────────────────────────────
@@ -533,18 +521,8 @@ fn is_frontmost_matching(include_hexforge: bool) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub fn is_tft_game_focused() -> bool {
-    is_frontmost_matching(false)
-}
-
-#[cfg(target_os = "macos")]
 pub fn is_league_window_focused() -> bool {
     is_frontmost_matching(true)
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn is_tft_game_focused() -> bool {
-    is_league_window_focused()
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]

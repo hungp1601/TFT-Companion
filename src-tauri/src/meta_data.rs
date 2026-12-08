@@ -208,15 +208,10 @@ fn parse_metatft_comps_with_cluster_id(
 }
 
 /// Parse MetaTFT `comps_data?queue=1100` JSON into structured `MetaComp` entries.
+#[cfg(test)]
 pub fn parse_metatft_comps_json(raw: &str) -> Result<(String, Vec<MetaComp>), String> {
     let (tft_set, _, comps) = parse_metatft_comps_with_cluster_id(raw)?;
     Ok((tft_set, comps))
-}
-
-/// Extract root `cluster_id` (e.g. `"430"`) from MetaTFT `comps_data` JSON.
-pub fn extract_metatft_cluster_id(raw: &str) -> Option<String> {
-    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
-    extract_cluster_id_from_value(&root)
 }
 
 /// Overlay live `comps_stats` (`places: [p1..p8, total]`) onto parsed `MetaComp` entries

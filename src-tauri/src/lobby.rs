@@ -936,29 +936,39 @@ fn detect_standalone_tft_log_players(
     Some((players, detected_platform))
 }
 
-/// Lightweight helper for RoundTracker: returns Riot IDs (`game_name#tag_line`)
+/// Lightweight helper for RoundTracker: returns `(lobby_riot_ids, detected_self_riot_id)`
 /// of the current lobby from standalone macOS `TFT.log` (incremental <1ms cache).
-pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> Vec<String> {
+/// Never injects an unrelated profile as a 9th player.
+pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> (Vec<String>, Option<String>) {
     let Some((players, _)) = detect_standalone_tft_log_players(self_riot_id) else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
-    let mut ids: Vec<String> = players
-        .into_iter()
-        .map(|p| {
-            if p.tag_line.is_empty() {
-                p.game_name
-            } else {
-                format!("{}#{}", p.game_name, p.tag_line)
-            }
-        })
-        .collect();
-    if let Some(self_id) = self_riot_id {
-        let trimmed = self_id.trim();
-        if !trimmed.is_empty() && !ids.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
-            ids.push(trimmed.to_string());
+    let mut detected_self: Option<String> = None;
+    let mut ids: Vec<String> = Vec::with_capacity(players.len());
+    for p in players {
+        let full = if p.tag_line.is_empty() {
+            p.game_name
+        } else {
+            format!("{}#{}", p.game_name, p.tag_line)
+        };
+        if p.is_self && detected_self.is_none() {
+            detected_self = Some(full.clone());
+        }
+        if !ids.iter().any(|x| x.eq_ignore_ascii_case(&full)) {
+            ids.push(full);
         }
     }
-    ids
+    // Only fall back to appending `self_riot_id` if TFT.log had < 8 players and no self was detected.
+    if detected_self.is_none() && ids.len() < 8 {
+        if let Some(self_id) = self_riot_id {
+            let trimmed = self_id.trim();
+            if !trimmed.is_empty() && !ids.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+                ids.push(trimmed.to_string());
+                detected_self = Some(trimmed.to_string());
+            }
+        }
+    }
+    (ids, detected_self)
 }
 
 /// Detect current TFT match lobby players (Standalone TFT.log -> LCU -> Live Client Data)

@@ -108,6 +108,7 @@ pub fn is_active_tft_window_on_screen() -> bool {
 /// Check whether TFT's game window is currently visible on-screen on ANY monitor
 /// (true even on dual-monitor setups when the user clicks Chrome/IDE on the other monitor;
 /// false when TFT is minimized or hidden on another Space).
+#[allow(dead_code)]
 pub fn is_tft_window_on_screen() -> bool {
     #[cfg(target_os = "macos")]
     {

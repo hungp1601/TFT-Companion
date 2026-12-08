@@ -228,30 +228,6 @@ pub fn upsert_match_participant(
     Ok(())
 }
 
-/// Batch insert multiple match participants in a single transaction.
-pub fn batch_upsert_participants(
-    conn: &Connection,
-    participants: &[(String, String, i64, i64, i64, i64, i64, i64, f64, String, String, i64)],
-) -> Result<(), rusqlite::Error> {
-    let tx = conn.unchecked_transaction()?;
-    for (match_id, puuid, placement, _gold_left, last_round, level, total_damage,
-         game_datetime, game_length, game_version, tft_set, queue_id) in participants
-    {
-        tx.execute(
-            "INSERT OR REPLACE INTO matches
-             (match_id, puuid, game_datetime, game_length, placement, game_version,
-              tft_set_canonical, queue_id, total_damage_to_players, last_round, level, player_level)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            rusqlite::params![
-                match_id, puuid, game_datetime, game_length, placement,
-                game_version, tft_set, queue_id, total_damage, last_round, level, level,
-            ],
-        )?;
-    }
-    tx.commit()?;
-    Ok(())
-}
-
 /// Check if a match already exists in the local DB (for cache-check loop).
 pub fn match_exists(conn: &Connection, match_id: &str) -> Result<bool, rusqlite::Error> {
     conn.query_row(

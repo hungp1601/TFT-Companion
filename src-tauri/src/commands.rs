@@ -1648,18 +1648,6 @@ pub fn get_db_path(_state: State<'_, AppState>) -> Result<String, String> {
     Ok(crate::get_db_path_string())
 }
 
-/// Enable cursor interactivity — called when mouse enters a HUD element.
-#[tauri::command]
-pub fn hud_bounds_enter(window: tauri::Window) {
-    crate::overlay::set_passthrough(&window, false);
-}
-
-/// Disable cursor interactivity — called when mouse leaves HUD elements.
-#[tauri::command]
-pub fn hud_bounds_leave(window: tauri::Window) {
-    crate::overlay::set_passthrough(&window, true);
-}
-
 /// ── GDPR ─────────────────────────────────────────────────
 
 /// GDPR account deletion — cascade wipes player + matches.

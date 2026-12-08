@@ -120,7 +120,7 @@ function resultFullVi(res: string): string {
 export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
   const rounds = session.rounds;
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
-  const [chartMode, setChartMode] = useState<"combined" | "hp" | "economy">("combined");
+  const [chartMode, setChartMode] = useState<"combined" | "hp" | "gold" | "rolls">("combined");
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, rounds.length - 1));
   const current = rounds[safeIdx];
@@ -179,12 +179,13 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     const avgHpPts: string[] = [];
     const goldLinePts: string[] = [];
     const goldBars: Array<{ x: number; y: number; h: number }> = [];
-    const rollBars: Array<{ x: number; y: number; h: number; count: number }> = [];
+    const rollBars: Array<{ idx: number; x: number; y: number; h: number; count: number; stage: string }> = [];
     const points: Array<{
       idx: number;
       x: number;
       hpY: number | null;
       goldY: number | null;
+      rollY: number;
       stage: string;
       hp: number | null | undefined;
       gold: number | null | undefined;
@@ -210,15 +211,16 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         goldBars.push({ x: x - 4, y: goldY, h: Math.max(2, padT + plotH - goldY) });
       }
       const rc = r.roll_count ?? 0;
+      const rollY = yRoll(rc);
       if (rc > 0) {
-        const ry = yRoll(rc);
-        rollBars.push({ x: x + 1, y: ry, h: Math.max(2, padT + plotH - ry), count: rc });
+        rollBars.push({ idx: i, x: x - 6, y: rollY, h: Math.max(3, padT + plotH - rollY), count: rc, stage: r.stage });
       }
       points.push({
         idx: i,
         x,
         hpY,
         goldY,
+        rollY,
         stage: r.stage,
         hp: r.self_hp,
         gold: r.self_gold,
@@ -355,13 +357,13 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                   </span>
                 </>
               )}
-              {(chartMode === "combined" || chartMode === "economy") && (
+              {(chartMode === "combined" || chartMode === "gold") && (
                 <span className="rh-legend-item">
                   <span className="rh-legend-swatch" style={{ background: "#0ea5e9" }} />
                   Vàng (g)
                 </span>
               )}
-              {chartMode === "economy" && (
+              {chartMode === "rolls" && (
                 <span className="rh-legend-item">
                   <span className="rh-legend-swatch" style={{ background: "#f59e0b" }} />
                   Số lần Roll
@@ -401,16 +403,30 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={chartMode === "economy"}
-                className={`hex-tier-filter-btn ${chartMode === "economy" ? "hex-tier-filter-active" : ""}`}
-                onClick={() => setChartMode("economy")}
-                title="Biểu đồ Vàng & Số lần Roll mỗi round"
+                aria-selected={chartMode === "gold"}
+                className={`hex-tier-filter-btn ${chartMode === "gold" ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setChartMode("gold")}
+                title="Chỉ xem biểu đồ Vàng (g) mỗi round"
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 7v10M9 10h6" />
                 </svg>
-                <span>Vàng & Roll</span>
+                <span>Vàng</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chartMode === "rolls"}
+                className={`hex-tier-filter-btn ${chartMode === "rolls" ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setChartMode("rolls")}
+                title="Chỉ xem biểu đồ số lần Roll mỗi round"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <path d="M21 3v6h-6" />
+                </svg>
+                <span>Roll</span>
               </button>
             </div>
           </div>
@@ -426,12 +442,16 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             {[0, 0.5, 1].map((frac, idx) => {
               const y = chart.padT + frac * chart.plotH;
               const hpVal = Math.round((1 - frac) * 100);
-              const rightVal =
-                chartMode === "hp"
-                  ? ""
-                  : chartMode === "economy"
+              const leftVal =
+                chartMode === "gold"
+                  ? `${Math.round((1 - frac) * chart.maxGoldAxis)}g`
+                  : chartMode === "rolls"
                   ? `${Math.round((1 - frac) * chart.maxRollAxis)}R`
-                  : `${Math.round((1 - frac) * chart.maxGoldAxis)}g`;
+                  : `${hpVal}`;
+              const rightVal =
+                chartMode === "combined"
+                  ? `${Math.round((1 - frac) * chart.maxGoldAxis)}g`
+                  : "";
               return (
                 <g key={idx}>
                   <line
@@ -448,10 +468,16 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                     y={y + 3.5}
                     textAnchor="end"
                     fontSize="9.5"
-                    fill="var(--text-muted, #64748b)"
+                    fill={
+                      chartMode === "gold"
+                        ? "#0284c7"
+                        : chartMode === "rolls"
+                        ? "#d97706"
+                        : "var(--text-muted, #64748b)"
+                    }
                     fontFamily="monospace"
                   >
-                    {chartMode === "economy" ? `${Math.round((1 - frac) * chart.maxGoldAxis)}g` : `${hpVal}`}
+                    {leftVal}
                   </text>
                   {rightVal && (
                     <text
@@ -459,7 +485,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                       y={y + 3.5}
                       textAnchor="start"
                       fontSize="9.5"
-                      fill={chartMode === "economy" ? "#d97706" : "#0284c7"}
+                      fill="#0284c7"
                       fontFamily="monospace"
                     >
                       {rightVal}
@@ -469,8 +495,8 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               );
             })}
 
-            {/* Gold bars (Combined mode) */}
-            {chartMode === "combined" &&
+            {/* Gold bars (Combined & Gold modes) */}
+            {(chartMode === "combined" || chartMode === "gold") &&
               chart.goldBars.map((b, idx) => (
                 <rect
                   key={idx}
@@ -479,26 +505,48 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                   width={8}
                   height={b.h}
                   rx={2}
-                  fill="rgba(14, 165, 233, 0.26)"
+                  fill={chartMode === "gold" ? "rgba(14, 165, 233, 0.16)" : "rgba(14, 165, 233, 0.26)"}
                 />
               ))}
 
-            {/* Roll bars (Economy mode) */}
-            {chartMode === "economy" &&
-              chart.rollBars.map((b, idx) => (
-                <rect
-                  key={idx}
-                  x={b.x}
-                  y={b.y}
-                  width={7}
-                  height={b.h}
-                  rx={2}
-                  fill="rgba(245, 158, 11, 0.42)"
-                />
-              ))}
+            {/* Roll bars (Dedicated Roll mode) */}
+            {chartMode === "rolls" &&
+              chart.rollBars.map((b) => {
+                const isSelected = b.idx === safeIdx;
+                return (
+                  <g
+                    key={b.idx}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setSelectedIdx(b.idx)}
+                  >
+                    <title>{`${b.stage}: ${b.count} Roll`}</title>
+                    <rect
+                      x={b.x}
+                      y={b.y}
+                      width={12}
+                      height={b.h}
+                      rx={3}
+                      fill={isSelected ? "#f59e0b" : "rgba(245, 158, 11, 0.62)"}
+                    />
+                    {(isSelected || chart.points.length <= 24) && (
+                      <text
+                        x={b.x + 6}
+                        y={Math.max(11, b.y - 4)}
+                        textAnchor="middle"
+                        fontSize="9"
+                        fontWeight={isSelected ? "700" : "600"}
+                        fill={isSelected ? "#fbbf24" : "#d97706"}
+                        fontFamily="monospace"
+                      >
+                        {b.count}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
 
-            {/* Gold line (Economy mode) */}
-            {chartMode === "economy" && chart.goldLinePts && (
+            {/* Gold line (Dedicated Gold mode) */}
+            {chartMode === "gold" && chart.goldLinePts && (
               <polyline
                 fill="none"
                 stroke="#0ea5e9"
@@ -544,12 +592,12 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             />
 
             {/* Interactive round points + level-up markers */}
-            {chart.points.map((pt) => {
-              const py = chartMode === "economy" ? pt.goldY : pt.hpY;
+            {chartMode !== "rolls" && chart.points.map((pt) => {
+              const py = chartMode === "gold" ? pt.goldY : pt.hpY;
               if (py === null) return null;
               const isSelected = pt.idx === safeIdx;
               const dotColor =
-                chartMode === "economy"
+                chartMode === "gold"
                   ? "#0ea5e9"
                   : pt.result === "LOSS"
                   ? "#ef4444"
