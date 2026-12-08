@@ -101,6 +101,7 @@ function App() {
   const [showOverlayBuilder, setShowOverlayBuilder] = useState(false);
   const [showOverlayItems, setShowOverlayItems] = useState(false);
   const [showOverlayLobby, setShowOverlayLobby] = useState(false);
+  const [showCoffeeModal, setShowCoffeeModal] = useState(false);
   const [activeTab, setActiveTab] = useState<DashboardTab>("comps");
   const [followedProfile, setFollowedProfile] = useState<FollowedProfile | null>(null);
   const [activePlatform, setActivePlatform] = useState<string>("vn2");
@@ -445,6 +446,21 @@ function App() {
               </svg>
             </button>
           </div>
+          <button
+            type="button"
+            className="hex-coffee-btn"
+            onClick={() => setShowCoffeeModal(true)}
+            aria-label={locale === "vi" ? "Mời ly cà phê (MoMo / VietQR)" : "Buy Me a Coffee (MoMo / VietQR)"}
+            title={locale === "vi" ? "Mời ly cà phê (MoMo / VietQR)" : "Buy Me a Coffee (MoMo / VietQR)"}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              <line x1="6" y1="2" x2="6" y2="4" />
+              <line x1="10" y1="2" x2="10" y2="4" />
+              <line x1="14" y1="2" x2="14" y2="4" />
+            </svg>
+          </button>
           <select
             aria-label={t("settings.language")}
             className="hex-lang-select"
@@ -999,6 +1015,40 @@ function App() {
 
       <LegalFooter />
       <UpdateBadge update={updateInfo} onOpenSettings={() => setActiveTab("settings")} />
+      {showCoffeeModal && (
+        <div
+          className="hex-coffee-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={locale === "vi" ? "Mời ly cà phê" : "Buy Me a Coffee"}
+          onClick={() => setShowCoffeeModal(false)}
+        >
+          <div className="hex-coffee-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="hex-coffee-head">
+              <strong>{locale === "vi" ? "Mời mình ly cà phê ☕" : "Buy Me a Coffee ☕"}</strong>
+              <button
+                type="button"
+                className="hex-coffee-close"
+                onClick={() => setShowCoffeeModal(false)}
+                aria-label={locale === "vi" ? "Đóng" : "Close"}
+                title={locale === "vi" ? "Đóng" : "Close"}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+            <p className="hex-coffee-desc">
+              {locale === "vi"
+                ? "Cảm ơn bạn đã sử dụng HexForge Companion! Quét mã MoMo / VietQR bên dưới để ủng hộ mình nhé."
+                : "Thanks for using HexForge Companion! Scan the MoMo / VietQR code below to support development."}
+            </p>
+            <img className="hex-coffee-qr" src="/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" />
+            <span className="hex-coffee-name">PHAM VIET HUNG · MoMo / VietQR</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
