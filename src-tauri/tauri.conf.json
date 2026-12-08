@@ -88,7 +88,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "g8DpX1ZqQSpEGz+NRrFG55suAldRHwh/yBsrDlbyVgU=",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENFRDAzNUNDRjBCOEI2Q0EKUldUS3Ryand6RFhRenZHalVHbm9sdjl1ZXBLUmluMUtJTG1DaW4wSFJNc29oVXNqbHR0M2R6akkK",
       "endpoints": [
         "https://github.com/hungp1601/TFT-Companion/releases/latest/download/latest.json"
       ],
