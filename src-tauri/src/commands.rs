@@ -996,6 +996,9 @@ pub async fn get_match_scoreboard(
     };
 
     let is_mock = api_mode == crate::api::ApiMode::Mock;
+    if is_mock && !match_id.starts_with("VN2_1774567890") {
+        return Err("REQUIRES_RIOT_API_KEY".to_string());
+    }
     let client = RiotApiClient::new(api_mode);
     let dto = client
         .get_match_detail(&match_id, &region)

@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.4 (Latest)
+## What's New in v1.0.5 (Latest)
+
+- **Cloudflare Worker Riot API Proxy (`worker/`, `api.rs`, `commands.rs`, `MatchHistory.tsx`)**:
+  - Production builds now route Riot API requests through the Cloudflare Worker proxy (`hexforge-riot-proxy`) by default when no local `RGAPI_KEY` is configured, enabling full 8-player match scoreboards, live rank, and leaderboards out of the box without exposing any API key.
+  - Prevented keyless fallback from returning stale `TFT13` mock scoreboard data on real Set 19 matches.
+
+### Ghi chú phát hành v1.0.5 (VI)
+
+- **Proxy Riot API qua Cloudflare Worker (`worker/`, `api.rs`, `commands.rs`, `MatchHistory.tsx`)**:
+  - Bản phát hành (prod) mặc định đi qua Cloudflare Worker proxy (`hexforge-riot-proxy`) khi máy người dùng chưa cấu hình `RGAPI_KEY`, giúp xem đầy đủ bảng xếp hạng 8 người chơi, rank và leaderboard ngay lập tức mà vẫn giữ bí mật API key.
+  - Chặn lỗi hiển thị nhầm dữ liệu mock `TFT13` khi mở chi tiết 8 người chơi của trận Set 19.
+
+---
+
+## What's New in v1.0.4
 
 - **Signed In-App Auto-Updater (`tauri.conf.json`)**: Updated the Tauri updater public key and enabled signed updater artifacts (`latest.json` + `.app.tar.gz.sig`) for one-click in-app updates.
 
