@@ -132,6 +132,10 @@
   border-top: 2px solid var(--text-faint);
 }
 
+.rh-round-CAROUSEL {
+  border-top: 2px solid var(--accent);
+}
+
 .rh-round-stage {
   font-weight: var(--weight-bold);
   color: var(--text-primary);
@@ -140,6 +144,7 @@
 .rh-round-res-WIN { color: var(--status-ok); font-weight: var(--weight-bold); }
 .rh-round-res-LOSS { color: var(--status-danger); font-weight: var(--weight-bold); }
 .rh-round-res-PVE { color: var(--text-muted); }
+.rh-round-res-CAROUSEL { color: var(--accent); }
 .rh-round-res-UNKNOWN { color: var(--text-faint); }
 
 .rh-round-opp {

@@ -356,7 +356,11 @@ pub fn upsert_match_round(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(session_id, stage) DO UPDATE SET
            result = CASE WHEN excluded.result != 'UNKNOWN' THEN excluded.result ELSE match_rounds.result END,
-           opponent = CASE WHEN excluded.opponent != '' THEN excluded.opponent ELSE match_rounds.opponent END,
+           opponent = CASE
+             WHEN excluded.result IN ('PVE', 'CAROUSEL') THEN ''
+             WHEN excluded.opponent != '' THEN excluded.opponent
+             ELSE match_rounds.opponent
+           END,
            self_hp = COALESCE(excluded.self_hp, match_rounds.self_hp),
            hp_delta = COALESCE(excluded.hp_delta, match_rounds.hp_delta),
            self_gold = COALESCE(excluded.self_gold, match_rounds.self_gold),

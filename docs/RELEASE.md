@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.9 (Latest)
+## What's New in v1.0.10 (Latest)
+
+- **Round Tracker Dropdown-Only Placement & PvE/Carousel Fix (`MatchHistory.tsx`, `MatchRoundDetail.tsx`, `round_tracker.rs`, `db.rs`)**:
+  - Removed the standalone top local-sessions banner from Match History so Round Tracker only appears inside each match's expandable detail dropdown, and upgraded timestamp matching to compare both session start/end against match start/end globally.
+  - Prevented PvE (`1-x`, `x-7`) and Carousel (`x-4` for `x >= 2`) rounds from being mis-tracked as human player opponents (in OCR extraction, SQLite upserts, and UI rendering) and tightened short-name opponent matching to avoid HUD substring false positives.
+
+### Ghi chú phát hành v1.0.10 (VI)
+
+- **Đưa Round Tracker vào riêng dropdown chi tiết trận & sửa nhận nhầm vòng PvE (`MatchHistory.tsx`, `MatchRoundDetail.tsx`, `round_tracker.rs`, `db.rs`)**:
+  - Bỏ khung "Nhật ký Round vừa ghi nhận" ở phía trên danh sách lịch sử đấu để Round Tracker chỉ hiển thị trong dropdown chi tiết từng trận, đồng thời cải thiện ghép session theo cả thời điểm bắt đầu/kết thúc trận.
+  - Sửa lỗi các vòng PvE (`1-x`, `x-7`) và Đi chợ (`2-4`, `3-4`, ...) bị nhận nhầm thành đối thủ người chơi (cả ở backend, SQLite và UI hiển thị cho dữ liệu cũ), đồng thời siết chặt khớp tên ngắn để tránh trùng chữ trên HUD.
+
+---
+
+## What's New in v1.0.9
 
 - **Fix Round Tracker Missing Stages & Lobby HP (`AugmentScannerLib.swift`, `round_tracker.rs`, `lobby.rs`)**:
   - Split background board OCR into 4 targeted HUD strips with per-strip recognition levels, pixel-fingerprint caching, and time throttling (`top` stage/opponent, `stats` level/XP/gold, and `right` lobby HP use `.accurate` with 1.2s–2.0s throttles so short stage tokens like `2-1` and 2-digit HP badges are no longer dropped by Vision `.fast`, while `shop` stays on `.fast` at ~6.5ms with `maxFrameAge=0.20s` to capture rapid roll-downs up to ~4 rolls/sec).
