@@ -25,6 +25,10 @@ static PROC_SYS: OnceLock<Mutex<(sysinfo::System, Option<(Instant, bool)>)>> = O
 static MACOS_ROLES_CACHE: Mutex<Option<(Instant, std::collections::HashMap<i32, (bool, bool)>)>> =
     Mutex::new(None);
 
+#[cfg(target_os = "macos")]
+static MACOS_RECT_CACHE: Mutex<[Option<(Instant, bool, bool, Option<TftWindowRect>)>; 4]> =
+    Mutex::new([None, None, None, None]);
+
 /// Whether the TFT game process/window is currently detected.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub enum TftState {
@@ -316,6 +320,15 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
         });
     }
 
+    let cache_idx = ((on_screen_only as usize) << 1) | (game_only as usize);
+    if let Ok(guard) = MACOS_RECT_CACHE.lock() {
+        if let Some((ts, _, _, cached)) = guard[cache_idx] {
+            if ts.elapsed() < Duration::from_millis(250) {
+                return cached;
+            }
+        }
+    }
+
     extern "C" {
         fn CGRectMakeWithDictionaryRepresentation(
             dict: CFDictionaryRef,
@@ -380,20 +393,21 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
                     .and_then(|n| n.to_i64())
                     .map(|n| n as i32);
 
-                let owner = dict
-                    .find(&key_owner)
-                    .and_then(|v| v.downcast::<CFString>())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let title = dict
-                    .find(&key_name)
-                    .and_then(|v| v.downcast::<CFString>())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-
-                let (is_game, is_lobby) = pid
-                    .and_then(|p| pid_roles.get(&p).copied())
-                    .unwrap_or_else(|| classify_macos_window(&owner, &title));
+                let (is_game, is_lobby) = if let Some(role) = pid.and_then(|p| pid_roles.get(&p).copied()) {
+                    role
+                } else {
+                    let owner = dict
+                        .find(&key_owner)
+                        .and_then(|v| v.downcast::<CFString>())
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
+                    let title = dict
+                        .find(&key_name)
+                        .and_then(|v| v.downcast::<CFString>())
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
+                    classify_macos_window(&owner, &title)
+                };
 
                 if !is_game && !is_lobby {
                     continue;
@@ -438,6 +452,9 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
             }
 
             if let Some((rect, _)) = best_game {
+                if let Ok(mut guard) = MACOS_RECT_CACHE.lock() {
+                    guard[cache_idx] = Some((Instant::now(), on_screen_only, game_only, Some(rect)));
+                }
                 return Some(rect);
             }
             if fallback_lobby.is_none() {
@@ -445,7 +462,11 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
             }
         }
     }
-    fallback_lobby.map(|(rect, _)| rect)
+    let result = fallback_lobby.map(|(rect, _)| rect);
+    if let Ok(mut guard) = MACOS_RECT_CACHE.lock() {
+        guard[cache_idx] = Some((Instant::now(), on_screen_only, game_only, result));
+    }
+    result
 }
 
 #[cfg(target_os = "macos")]

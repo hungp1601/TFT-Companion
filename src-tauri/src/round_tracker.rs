@@ -39,6 +39,7 @@ struct ActiveTrackerState {
     last_self_hp: Option<i64>,
     last_self_level: Option<i64>,
     stage_roll_count: i64,
+    last_roll_at_ms: i64,
     stage_leveled_up: bool,
     last_shop_tokens: Vec<String>,
     last_lobby_hp: HashMap<String, i64>,
@@ -150,10 +151,10 @@ fn extract_xp(lines: &[BoardOcrLine]) -> String {
 }
 
 fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
-    // Shop champion names sit along the bottom strip (y >= 0.93, x: 0.24..0.88)
+    // Shop champion names sit along the bottom strip (y >= 0.89, x: 0.24..0.88)
     let mut tokens: Vec<String> = lines
         .iter()
-        .filter(|l| l.y >= 0.92 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.45)
+        .filter(|l| l.y >= 0.89 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.38)
         .map(|l| norm_name(&l.text))
         .filter(|s| s.len() >= 3 && !s.chars().all(|c| c.is_ascii_digit()))
         .collect();
@@ -430,43 +431,65 @@ async fn poll_live_client_api() -> Option<LiveClientSnapshot> {
 
 /// Perform a single round-tracking tick (also called on-demand via `capture_round_now`).
 pub async fn capture_round_tick(app: &AppHandle) -> Result<Option<MatchRoundSession>, String> {
-    capture_round_tick_internal(app, false, true).await
+    capture_round_tick_internal(app, false, true, true).await
 }
 
 async fn capture_round_tick_internal(
     app: &AppHandle,
     fast_ocr: bool,
     return_session: bool,
+    in_match: bool,
 ) -> Result<Option<MatchRoundSession>, String> {
-    let live = poll_live_client_api().await;
+    let live = if in_match { poll_live_client_api().await } else { None };
 
-    let Some(live_snap) = live else {
-        // Check if we had an active session and game ended
-        let ended_info = {
-            let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(st) = guard.as_mut() {
-                st.missed_live_ticks += 1;
-                if st.missed_live_ticks >= 4 {
-                    let sid = st.session_id.clone();
-                    let placement = compute_placement(&st.last_lobby_hp, &st.self_short_name);
-                    *guard = None;
-                    sid.map(|id| (id, placement))
-                } else {
-                    None
+    let live_snap = match live {
+        Some(snap) => snap,
+        None => {
+            if !in_match {
+                // TFT game window closed — finalize any active session
+                let ended_info = {
+                    let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(st) = guard.as_mut() {
+                        st.missed_live_ticks += 1;
+                        if st.missed_live_ticks >= 2 {
+                            let sid = st.session_id.clone();
+                            let placement = compute_placement(&st.last_lobby_hp, &st.self_short_name);
+                            *guard = None;
+                            sid.map(|id| (id, placement))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some((sid, placement)) = ended_info {
+                    let state = app.state::<AppState>();
+                    if let Ok(conn) = state.db.lock() {
+                        let _ = db::finish_round_session(&conn, &sid, now_ms(), placement);
+                    };
+                    hlog!("RoundTracker: session {} ended (est. placement {:?})", sid, placement);
+                    let _ = app.emit("round-tracker-updated", &sid);
                 }
-            } else {
-                None
+                return Ok(None);
             }
-        };
-        if let Some((sid, placement)) = ended_info {
-            let state = app.state::<AppState>();
-            if let Ok(conn) = state.db.lock() {
-                let _ = db::finish_round_session(&conn, &sid, now_ms(), placement);
-            };
-            hlog!("RoundTracker: session {} ended (est. placement {:?})", sid, placement);
-            let _ = app.emit("round-tracker-updated", &sid);
+
+            // TFT game window IS open, but Live Client API (127.0.0.1:2999) is unavailable.
+            // Fall back to OCR-only tracking using the active linked player name if known.
+            let active_self = app
+                .state::<AppState>()
+                .active_player_info
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|p| format!("{}#{}", p.game_name, p.tag_line)))
+                .unwrap_or_default();
+            LiveClientSnapshot {
+                self_riot_id: active_self,
+                lobby_players: Vec::new(),
+                gold: None,
+                level: None,
+            }
         }
-        return Ok(None);
     };
 
     // Ensure session exists & detect if session metadata needs persisting
@@ -506,6 +529,12 @@ async fn capture_round_tick_internal(
 
     // Only upsert session record when created or lobby players/self name updated
     if need_session_upsert {
+        hlog!(
+            "RoundTracker: session {} started/updated (self='{}', lobby={})",
+            session_id,
+            live_snap.self_riot_id,
+            lobby_players.len()
+        );
         let state = app.state::<AppState>();
         if let Ok(conn) = state.db.lock() {
             let _ = db::upsert_round_session(
@@ -518,12 +547,17 @@ async fn capture_round_tick_internal(
         };
     }
 
-    // Run macOS OCR snapshot on blocking thread (downscaled + fast mode for background polling)
-    let ocr_payload = tokio::task::spawn_blocking(move || {
-        augment_scanner::capture_tft_board_ocr_with_mode(None, None, fast_ocr)
-    })
-    .await
-    .ok();
+    // Run macOS OCR snapshot on blocking thread (skip if TFT game window is off-screen during background ticks)
+    let should_ocr = !fast_ocr || process_watcher::is_tft_game_window_on_screen();
+    let ocr_payload = if should_ocr {
+        tokio::task::spawn_blocking(move || {
+            augment_scanner::capture_tft_board_ocr_with_mode(None, None, fast_ocr)
+        })
+        .await
+        .ok()
+    } else {
+        None
+    };
 
     let (stage_opt, opponent, ocr_gold, ocr_level, xp_text, shop_tokens, lobby_hp, combat_patches, combat_lines) = match ocr_payload {
         Some(p) if p.ok => {
@@ -621,6 +655,7 @@ async fn capture_round_tick_internal(
                     .count();
                 if new_tokens >= 2 {
                     st.stage_roll_count += 1;
+                    st.last_roll_at_ms = now_ms();
                     st.last_shop_tokens = shop_tokens.clone();
                 }
             } else if st.last_shop_tokens.is_empty() && !shop_tokens.is_empty() {
@@ -725,13 +760,19 @@ pub fn spawn_round_tracker(app: AppHandle, running: Arc<AtomicBool>) {
             let in_match = process_watcher::is_tft_process_running();
 
             if in_match {
-                let _ = capture_round_tick_internal(&app, true, false).await;
-                tokio::time::sleep(Duration::from_millis(3000)).await;
+                let _ = capture_round_tick_internal(&app, true, false, true).await;
+                let burst_mode = ACTIVE_STATE
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|s| now_ms().saturating_sub(s.last_roll_at_ms) < 6000))
+                    .unwrap_or(false);
+                let sleep_ms = if burst_mode { 220 } else { 1000 };
+                tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
             } else {
                 // If TFT match ended while a session was active, finalize it
                 let active_sid = get_active_session_id();
                 if active_sid.is_some() {
-                    let _ = capture_round_tick_internal(&app, true, false).await;
+                    let _ = capture_round_tick_internal(&app, true, false, false).await;
                 }
                 tokio::time::sleep(Duration::from_secs(6)).await;
             }

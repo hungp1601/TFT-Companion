@@ -17,7 +17,6 @@ export function PlayerStats() {
     <div
       className="hex-hud-interactive hex-widget-row"
     >
-      <StatCard label="Games" value={stats.total_games} />
       <StatCard label="Avg" value={stats.avg_placement.toFixed(2)} />
       <StatCard label="Wins" value={stats.wins} />
       <StatCard label="Top 4" value={stats.top4} />

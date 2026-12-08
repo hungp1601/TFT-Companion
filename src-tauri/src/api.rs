@@ -30,8 +30,14 @@ impl ApiMode {
         }
         if let Ok(key) = std::env::var("RGAPI_KEY") {
             if !key.is_empty() && key != "your_r...n" {
-                let region = std::env::var("RIOT_REGION").unwrap_or_else(|_| "asia".into());
-                let platform = std::env::var("RIOT_PLATFORM").unwrap_or_else(|_| "kr".into());
+                let region = std::env::var("RIOT_REGION")
+                    .ok()
+                    .filter(|r| !r.trim().is_empty() && !r.eq_ignore_ascii_case("auto"))
+                    .unwrap_or_else(|| "asia".into());
+                let platform = std::env::var("RIOT_PLATFORM")
+                    .ok()
+                    .filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("auto"))
+                    .unwrap_or_else(|| "vn2".into());
                 return Self::Direct { api_key: key, region, platform };
             }
         }
@@ -46,7 +52,9 @@ impl ApiMode {
 #[serde(default)]
 pub struct AccountDto {
     pub puuid: String,
+    #[serde(alias = "gameName")]
     pub game_name: Option<String>,
+    #[serde(alias = "tagLine")]
     pub tag_line: Option<String>,
 }
 
@@ -56,6 +64,7 @@ pub struct AccountDto {
 pub struct ActiveShardDto {
     pub puuid: Option<String>,
     pub game: Option<String>,
+    #[serde(alias = "activeShard")]
     pub active_shard: Option<String>,
 }
 
@@ -73,9 +82,12 @@ pub struct RegionDto {
 #[serde(default)]
 pub struct SummonerDto {
     pub id: Option<String>,
+    #[serde(alias = "accountId")]
     pub account_id: Option<String>,
     pub puuid: Option<String>,
+    #[serde(alias = "summonerLevel")]
     pub summoner_level: Option<i64>,
+    #[serde(alias = "profileIconId")]
     pub profile_icon_id: Option<i64>,
 }
 
@@ -102,19 +114,26 @@ pub struct ParticipantInfo {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LeagueEntryDto {
+    #[serde(alias = "leagueId")]
     pub league_id: Option<String>,
+    #[serde(alias = "summonerId")]
     pub summoner_id: Option<String>,
     pub puuid: Option<String>,
+    #[serde(alias = "queueType")]
     pub queue_type: Option<String>,       // "RANKED_TFT", "RANKED_TFT_TURBO", etc.
     pub tier: Option<String>,             // "IRON", "BRONZE", ..., "CHALLENGER"
     pub rank: Option<String>,             // "I", "II", "III", "IV"
+    #[serde(alias = "leaguePoints")]
     pub league_points: Option<i64>,
     pub wins: Option<i64>,
     pub losses: Option<i64>,
     pub veteran: Option<bool>,
     pub inactive: Option<bool>,
+    #[serde(alias = "freshBlood")]
     pub fresh_blood: Option<bool>,
+    #[serde(alias = "hotStreak")]
     pub hot_streak: Option<bool>,
+    #[serde(alias = "miniSeries")]
     pub mini_series: Option<serde_json::Value>,
 }
 
@@ -122,6 +141,7 @@ pub struct LeagueEntryDto {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LeagueListDto {
+    #[serde(alias = "leagueId")]
     pub league_id: Option<String>,
     pub tier: Option<String>,
     pub queue: Option<String>,
@@ -130,14 +150,17 @@ pub struct LeagueListDto {
 }
 
 /// TFT-LEAGUE-V1: Rated ladder entry (for rated-ladders endpoint)
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RatedLadderEntryDto {
     pub puuid: Option<String>,
+    #[serde(alias = "summonerId")]
     pub summoner_id: Option<String>,
+    #[serde(alias = "ratedRating")]
     pub rated_rating: Option<f64>,
     pub wins: Option<i64>,
     pub losses: Option<i64>,
+    #[serde(alias = "previousUpdateTime")]
     pub previous_update_time: Option<String>,
 }
 
@@ -145,10 +168,15 @@ pub struct RatedLadderEntryDto {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ActiveGameDto {
+    #[serde(alias = "gameId")]
     pub game_id: Option<i64>,
+    #[serde(alias = "gameType")]
     pub game_type: Option<String>,
+    #[serde(alias = "gameStartTime")]
     pub game_start_time: Option<i64>,
+    #[serde(alias = "mapId")]
     pub map_id: Option<i64>,
+    #[serde(alias = "gameLength")]
     pub game_length: Option<i64>,
     /// Participants list — we only extract our own PUUID for "in game" check.
     /// Opponent data is NEVER displayed in the UI.
@@ -159,7 +187,9 @@ pub struct ActiveGameDto {
 #[serde(default)]
 pub struct ActiveGameParticipant {
     pub puuid: Option<String>,
+    #[serde(alias = "summonerId")]
     pub summoner_id: Option<String>,
+    #[serde(alias = "teamId")]
     pub team_id: Option<i64>,
     /// Companion info — allowed because it's cosmetic, not strategic.
     pub companion: Option<serde_json::Value>,
@@ -248,8 +278,44 @@ fn region_url(region: &str, path: &str) -> String {
     format!("https://{region}.api.riotgames.com{path}", region = region)
 }
 
+/// Map any TFT platform ID (`vn2`, `kr`, `na1`, `euw1`, etc.) to its `TFT-MATCH-V1` regional host.
+pub fn platform_to_match_region(platform: &str) -> &'static str {
+    match platform.to_ascii_lowercase().as_str() {
+        "br1" | "la1" | "la2" | "na1" => "americas",
+        "eun1" | "euw1" | "me1" | "ru" | "tr1" => "europe",
+        "jp1" | "kr" => "asia",
+        "oc1" | "ph2" | "sg2" | "th2" | "tw2" | "vn2" => "sea",
+        _ => "asia",
+    }
+}
+
+/// Map any TFT platform ID to its `ACCOUNT-V1` regional host (`americas`, `europe`, or `asia`).
+pub fn platform_to_account_region(platform: &str) -> &'static str {
+    match platform.to_ascii_lowercase().as_str() {
+        "br1" | "la1" | "la2" | "na1" => "americas",
+        "eun1" | "euw1" | "me1" | "ru" | "tr1" => "europe",
+        _ => "asia",
+    }
+}
+
 // ── API Client ────────────────────────────────────────────
 
+static SHARED_HTTP_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn shared_http_client() -> reqwest::Client {
+    SHARED_HTTP_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent("HexForge-Companion/1.0.2")
+                .timeout(std::time::Duration::from_secs(12))
+                .pool_max_idle_per_host(6)
+                .build()
+                .expect("valid reqwest client")
+        })
+        .clone()
+}
+
+#[derive(Clone)]
 pub struct RiotApiClient {
     client: reqwest::Client,
     mode: ApiMode,
@@ -258,11 +324,79 @@ pub struct RiotApiClient {
 impl RiotApiClient {
     pub fn new(mode: ApiMode) -> Self {
         Self {
-            client: reqwest::Client::builder()
-                .user_agent("HexForge-Companion/0.1.0")
-                .build()
-                .expect("valid reqwest client"),
+            client: shared_http_client(),
             mode,
+        }
+    }
+
+    async fn decode_json_checked<T: serde::de::DeserializeOwned>(
+        resp: reqwest::Response,
+    ) -> Result<T, Box<dyn std::error::Error>> {
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("HTTP {}: {}", status.as_u16(), body).into());
+        }
+        Ok(resp.json::<T>().await?)
+    }
+
+    async fn send_get(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+    ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
+        let mut req = self.client.get(url);
+        if let Some(key) = api_key {
+            req = req.header("X-Riot-Token", key);
+        }
+        Ok(req.send().await?)
+    }
+
+    /// Unified GET → JSON helper across Mock, Direct, and Proxy modes.
+    async fn get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        mock_file: &str,
+        direct_url: String,
+        proxy_path: String,
+    ) -> Result<T, Box<dyn std::error::Error>> {
+        match &self.mode {
+            ApiMode::Mock => read_mock_json(mock_file),
+            ApiMode::Direct { api_key, .. } => {
+                let resp = self.send_get(&direct_url, Some(api_key)).await?;
+                Self::decode_json_checked::<T>(resp).await
+            }
+            ApiMode::Proxy { proxy_base } => {
+                let url = format!("{}/api/riot/v1{}", proxy_base, proxy_path);
+                let resp = self.send_get(&url, None).await?;
+                Self::decode_json_checked::<T>(resp).await
+            }
+        }
+    }
+
+    /// Unified GET → Option<JSON> helper where HTTP 404 maps to `Ok(None)`.
+    async fn get_json_opt<T: serde::de::DeserializeOwned>(
+        &self,
+        mock_file: &str,
+        direct_url: String,
+        proxy_path: String,
+    ) -> Result<Option<T>, Box<dyn std::error::Error>> {
+        match &self.mode {
+            ApiMode::Mock => Ok(Some(read_mock_json::<T>(mock_file)?)),
+            ApiMode::Direct { api_key, .. } => {
+                let resp = self.send_get(&direct_url, Some(api_key)).await?;
+                if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                Ok(Some(Self::decode_json_checked::<T>(resp).await?))
+            }
+            ApiMode::Proxy { proxy_base } => {
+                let url = format!("{}/api/riot/v1{}", proxy_base, proxy_path);
+                let resp = self.send_get(&url, None).await?;
+                if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                Ok(Some(Self::decode_json_checked::<T>(resp).await?))
+            }
         }
     }
 
@@ -274,23 +408,11 @@ impl RiotApiClient {
         game_name: &str,
         tag_line: &str,
     ) -> Result<AccountDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("account.json"),
-            ApiMode::Direct { api_key, region, .. } => {
-                let url = format!(
-                    "https://{region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/{game}/{tag}",
-                    region = region,
-                    game = game_name,
-                    tag = tag_line
-                );
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<AccountDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/riot/account/v1/accounts/by-riot-id/{}/{}", proxy_base, game_name, tag_line);
-                Ok(self.client.get(&url).send().await?.json::<AccountDto>().await?)
-            }
-        }
+        let region = match &self.mode {
+            ApiMode::Direct { region, .. } => region.as_str(),
+            _ => "asia",
+        };
+        self.resolve_puuid_with_region(game_name, tag_line, region).await
     }
 
     /// Resolve PUUID using an explicit region (overrides the mode's default region).
@@ -301,44 +423,22 @@ impl RiotApiClient {
         tag_line: &str,
         region: &str,
     ) -> Result<AccountDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("account.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = format!(
-                    "https://{region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/{game}/{tag}",
-                    region = region,
-                    game = game_name,
-                    tag = tag_line
-                );
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<AccountDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/riot/account/v1/accounts/by-riot-id/{}/{}", proxy_base, game_name, tag_line);
-                Ok(self.client.get(&url).send().await?.json::<AccountDto>().await?)
-            }
-        }
+        let path = format!(
+            "/riot/account/v1/accounts/by-riot-id/{}/{}",
+            crate::commands::url_encode_segment(game_name),
+            crate::commands::url_encode_segment(tag_line)
+        );
+        self.get_json("account.json", region_url(region, &path), path).await
     }
 
     /// PUUID → account info
     pub async fn get_account_by_puuid(
         &self,
         puuid: &str,
+        region: &str,
     ) -> Result<AccountDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("account.json"),
-            ApiMode::Direct { api_key, region, .. } => {
-                let url = region_url(region, &format!(
-                    "/riot/account/v1/accounts/by-puuid/{}", puuid
-                ));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<AccountDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/riot/account/v1/accounts/by-puuid/{}", proxy_base, puuid);
-                Ok(self.client.get(&url).send().await?.json::<AccountDto>().await?)
-            }
-        }
+        let path = format!("/riot/account/v1/accounts/by-puuid/{}", puuid);
+        self.get_json("account.json", region_url(region, &path), path).await
     }
 
     /// Get active shard for a player in a given game (e.g. "tft")
@@ -346,21 +446,10 @@ impl RiotApiClient {
         &self,
         game: &str,
         puuid: &str,
+        region: &str,
     ) -> Result<ActiveShardDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("active_shard.json"),
-            ApiMode::Direct { api_key, region, .. } => {
-                let url = region_url(region, &format!(
-                    "/riot/account/v1/active-shards/by-game/{}/by-puuid/{}", game, puuid
-                ));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<ActiveShardDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/riot/account/v1/active-shards/by-game/{}/by-puuid/{}", proxy_base, game, puuid);
-                Ok(self.client.get(&url).send().await?.json::<ActiveShardDto>().await?)
-            }
-        }
+        let path = format!("/riot/account/v1/active-shards/by-game/{}/by-puuid/{}", game, puuid);
+        self.get_json("active_shard.json", region_url(region, &path), path).await
     }
 
     /// Get active region for a player in a given game (e.g. "tft")
@@ -368,21 +457,10 @@ impl RiotApiClient {
         &self,
         game: &str,
         puuid: &str,
+        region: &str,
     ) -> Result<RegionDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("region.json"),
-            ApiMode::Direct { api_key, region, .. } => {
-                let url = region_url(region, &format!(
-                    "/riot/account/v1/region/by-game/{}/by-puuid/{}", game, puuid
-                ));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<RegionDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/riot/account/v1/region/by-game/{}/by-puuid/{}", proxy_base, game, puuid);
-                Ok(self.client.get(&url).send().await?.json::<RegionDto>().await?)
-            }
-        }
+        let path = format!("/riot/account/v1/region/by-game/{}/by-puuid/{}", game, puuid);
+        self.get_json("region.json", region_url(region, &path), path).await
     }
 
     /// ── TFT-SUMMONER-V1 ───────────────────────────────────
@@ -393,18 +471,9 @@ impl RiotApiClient {
         platform: &str,
         puuid: &str,
     ) -> Result<SummonerDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("summoner.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, &format!("/summoner/v1/summoners/by-puuid/{}", puuid));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<SummonerDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/summoner/v1/summoners/by-puuid/{}/{}", proxy_base, platform, puuid);
-                Ok(self.client.get(&url).send().await?.json::<SummonerDto>().await?)
-            }
-        }
+        let d_url = direct_url(platform, &format!("/summoner/v1/summoners/by-puuid/{}", puuid));
+        let p_path = format!("/tft/summoner/v1/summoners/by-puuid/{}/{}", platform, puuid);
+        self.get_json("summoner.json", d_url, p_path).await
     }
 
     /// ── TFT-MATCH-V1 ──────────────────────────────────────
@@ -416,20 +485,8 @@ impl RiotApiClient {
         region: &str,
         count: i64,
     ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("match_ids.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = region_url(region, &format!(
-                    "/tft/match/v1/matches/by-puuid/{}/ids?count={}", puuid, count
-                ));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<Vec<String>>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/match/v1/matches/by-puuid/{}/ids?count={}", proxy_base, puuid, count);
-                Ok(self.client.get(&url).send().await?.json::<Vec<String>>().await?)
-            }
-        }
+        let path = format!("/tft/match/v1/matches/by-puuid/{}/ids?count={}", puuid, count);
+        self.get_json("match_ids.json", region_url(region, &path), path).await
     }
 
     /// Fetch a single match by ID.
@@ -438,26 +495,16 @@ impl RiotApiClient {
         match_id: &str,
         region: &str,
     ) -> Result<MatchDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => {
-                let filenames = ["match_detail_1.json", "match_detail_2.json"];
-                for fname in &filenames {
-                    if let Ok(dto) = read_mock_json::<MatchDto>(fname) {
-                        return Ok(dto);
-                    }
+        if matches!(self.mode, ApiMode::Mock) {
+            for fname in &["match_detail_1.json", "match_detail_2.json"] {
+                if let Ok(dto) = read_mock_json::<MatchDto>(fname) {
+                    return Ok(dto);
                 }
-                Err("No mock match detail files found".into())
             }
-            ApiMode::Direct { api_key, .. } => {
-                let url = region_url(region, &format!("/tft/match/v1/matches/{}", match_id));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<MatchDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/match/v1/matches/{}", proxy_base, match_id);
-                Ok(self.client.get(&url).send().await?.json::<MatchDto>().await?)
-            }
+            return Err("No mock match detail files found".into());
         }
+        let path = format!("/tft/match/v1/matches/{}", match_id);
+        self.get_json("match_detail_1.json", region_url(region, &path), path).await
     }
 
     /// Parse match detail to extract participant placements for DB ingestion.
@@ -495,18 +542,8 @@ impl RiotApiClient {
         platform: &str,
         puuid: &str,
     ) -> Result<Vec<LeagueEntryDto>, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("league_entries.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, &format!("/league/v1/by-puuid/{}", puuid));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<Vec<LeagueEntryDto>>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/by-puuid/{}", proxy_base, puuid);
-                Ok(self.client.get(&url).send().await?.json::<Vec<LeagueEntryDto>>().await?)
-            }
-        }
+        let sub = format!("/league/v1/by-puuid/{}", puuid);
+        self.get_json("league_entries.json", direct_url(platform, &sub), format!("/tft{}", sub)).await
     }
 
     /// Get the challenger league.
@@ -514,18 +551,8 @@ impl RiotApiClient {
         &self,
         platform: &str,
     ) -> Result<LeagueListDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("challenger_league.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, "/league/v1/challenger");
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<LeagueListDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/challenger", proxy_base);
-                Ok(self.client.get(&url).send().await?.json::<LeagueListDto>().await?)
-            }
-        }
+        let sub = "/league/v1/challenger";
+        self.get_json("challenger_league.json", direct_url(platform, sub), format!("/tft{}", sub)).await
     }
 
     /// Get the grandmaster league.
@@ -533,18 +560,8 @@ impl RiotApiClient {
         &self,
         platform: &str,
     ) -> Result<LeagueListDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("grandmaster_league.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, "/league/v1/grandmaster");
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<LeagueListDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/grandmaster", proxy_base);
-                Ok(self.client.get(&url).send().await?.json::<LeagueListDto>().await?)
-            }
-        }
+        let sub = "/league/v1/grandmaster";
+        self.get_json("grandmaster_league.json", direct_url(platform, sub), format!("/tft{}", sub)).await
     }
 
     /// Get the master league.
@@ -552,18 +569,8 @@ impl RiotApiClient {
         &self,
         platform: &str,
     ) -> Result<LeagueListDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("master_league.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, "/league/v1/master");
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<LeagueListDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/master", proxy_base);
-                Ok(self.client.get(&url).send().await?.json::<LeagueListDto>().await?)
-            }
-        }
+        let sub = "/league/v1/master";
+        self.get_json("master_league.json", direct_url(platform, sub), format!("/tft{}", sub)).await
     }
 
     /// Get all league entries for a tier/division (e.g. "DIAMOND", "II").
@@ -573,38 +580,18 @@ impl RiotApiClient {
         tier: &str,
         division: &str,
     ) -> Result<Vec<LeagueEntryDto>, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("league_entries_tier.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, &format!("/league/v1/entries/{}/{}", tier, division));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<Vec<LeagueEntryDto>>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/entries/{}/{}", proxy_base, tier, division);
-                Ok(self.client.get(&url).send().await?.json::<Vec<LeagueEntryDto>>().await?)
-            }
-        }
+        let sub = format!("/league/v1/entries/{}/{}", tier, division);
+        self.get_json("league_entries_tier.json", direct_url(platform, &sub), format!("/tft{}", sub)).await
     }
 
-    /// Get the top rated ladder for a given queue (e.g. "RANKED_TFT").
+    /// Get the top rated ladder for a given queue (e.g. "RANKED_TFT_TURBO").
     pub async fn get_rated_ladder_top(
         &self,
         platform: &str,
         queue: &str,
     ) -> Result<Vec<RatedLadderEntryDto>, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("rated_ladder_top.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, &format!("/league/v1/rated-ladders/{}/top", queue));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<Vec<RatedLadderEntryDto>>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/league/v1/rated-ladders/{}/top", proxy_base, queue);
-                Ok(self.client.get(&url).send().await?.json::<Vec<RatedLadderEntryDto>>().await?)
-            }
-        }
+        let sub = format!("/league/v1/rated-ladders/{}/top", queue);
+        self.get_json("rated_ladder_top.json", direct_url(platform, &sub), format!("/tft{}", sub)).await
     }
 
     /// ── TFT-SPECTATOR-V5 ──────────────────────────────────
@@ -618,29 +605,8 @@ impl RiotApiClient {
         platform: &str,
         puuid: &str,
     ) -> Result<Option<ActiveGameDto>, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => {
-                let dto: ActiveGameDto = read_mock_json("active_game.json")?;
-                Ok(Some(dto))
-            }
-            ApiMode::Direct { api_key, .. } => {
-                // CORRECT URL: /lol/spectator/tft/v5/active-games/by-puuid/{puuid}
-                let url = direct_lol_url(platform, &format!("/spectator/tft/v5/active-games/by-puuid/{}", puuid));
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                if resp.status() == 404 {
-                    return Ok(None);
-                }
-                Ok(Some(resp.json::<ActiveGameDto>().await?))
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/lol/spectator/tft/v5/active-games/by-puuid/{}", proxy_base, puuid);
-                let resp = self.client.get(&url).send().await?;
-                if resp.status() == 404 {
-                    return Ok(None);
-                }
-                Ok(Some(resp.json::<ActiveGameDto>().await?))
-            }
-        }
+        let sub = format!("/spectator/tft/v5/active-games/by-puuid/{}", puuid);
+        self.get_json_opt("active_game.json", direct_lol_url(platform, &sub), format!("/lol{}", sub)).await
     }
 
     /// ── TFT-STATUS-V1 ─────────────────────────────────────
@@ -650,18 +616,8 @@ impl RiotApiClient {
         &self,
         platform: &str,
     ) -> Result<PlatformStatusDto, Box<dyn std::error::Error>> {
-        match &self.mode {
-            ApiMode::Mock => read_mock_json("platform_status.json"),
-            ApiMode::Direct { api_key, .. } => {
-                let url = direct_url(platform, "/status/v1/platform-data");
-                let resp = self.client.get(&url).header("X-Riot-Token", api_key).send().await?;
-                Ok(resp.json::<PlatformStatusDto>().await?)
-            }
-            ApiMode::Proxy { proxy_base } => {
-                let url = format!("{}/api/riot/v1/tft/status/v1/platform-data", proxy_base);
-                Ok(self.client.get(&url).send().await?.json::<PlatformStatusDto>().await?)
-            }
-        }
+        let sub = "/status/v1/platform-data";
+        self.get_json("platform_status.json", direct_url(platform, sub), format!("/tft{}", sub)).await
     }
 }
 

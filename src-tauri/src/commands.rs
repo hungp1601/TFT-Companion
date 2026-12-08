@@ -36,24 +36,13 @@ extern "C" {
 }
 
 /// Map a platform routing value to its TFT-MATCH-V1 regional host.
-fn platform_to_region(platform: &str) -> &str {
-    match platform {
-        "br1" | "na1" | "la1" | "la2" => "americas",
-        "eun1" | "euw1" | "tr1" | "ru" | "me1" => "europe",
-        "kr" | "jp1" => "asia",
-        "oc1" | "sg2" | "ph2" | "tw2" | "vn2" | "th2" => "sea",
-        _ => "asia",
-    }
+fn platform_to_region(platform: &str) -> &'static str {
+    crate::api::platform_to_match_region(platform)
 }
 
 /// Map a platform routing value to its Riot ACCOUNT-V1 regional host.
-/// Riot hosts ACCOUNT-V1 only on americas, europe, and asia (SEA/VN2 uses asia).
-fn platform_to_account_region(platform: &str) -> &str {
-    match platform {
-        "br1" | "na1" | "la1" | "la2" => "americas",
-        "eun1" | "euw1" | "tr1" | "ru" | "me1" => "europe",
-        _ => "asia",
-    }
+fn platform_to_account_region(platform: &str) -> &'static str {
+    crate::api::platform_to_account_region(platform)
 }
 
 fn current_platform(state: &State<'_, AppState>) -> String {
@@ -72,6 +61,7 @@ pub struct PlayerInfo {
     pub summoner_level: i64,
     pub summoner_id: String,
     pub profile_icon_id: i64,
+    pub platform: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -90,6 +80,13 @@ pub struct MatchUnit {
 }
 
 #[derive(Clone, Serialize)]
+pub struct MatchTrait {
+    pub name: String,
+    pub num_units: i64,
+    pub style: i64,
+}
+
+#[derive(Clone, Serialize)]
 pub struct DetailedMatch {
     pub match_id: String,
     pub game_datetime: i64,
@@ -101,7 +98,47 @@ pub struct DetailedMatch {
     pub level: i64,
     pub last_round: i64,
     pub game_duration: i64,
+    pub traits: Vec<MatchTrait>,
     pub units: Vec<MatchUnit>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct MatchCompanion {
+    pub item_id: i64,
+    pub skin_id: i64,
+    pub species: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct MatchParticipantDetail {
+    pub puuid: String,
+    pub game_name: String,
+    pub tag_line: String,
+    pub is_self: bool,
+    pub placement: i64,
+    pub level: i64,
+    pub last_round: i64,
+    pub gold_left: i64,
+    pub total_damage: i64,
+    pub players_eliminated: i64,
+    pub time_eliminated: i64,
+    pub companion: Option<MatchCompanion>,
+    pub augments: Vec<String>,
+    pub rank_tier: Option<String>,
+    pub rank_division: Option<String>,
+    pub rank_lp: Option<i64>,
+    pub traits: Vec<MatchTrait>,
+    pub units: Vec<MatchUnit>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct MatchScoreboard {
+    pub match_id: String,
+    pub game_datetime: i64,
+    pub game_duration: i64,
+    pub queue_id: i64,
+    pub tft_set: String,
+    pub participants: Vec<MatchParticipantDetail>,
 }
 
 #[derive(Clone, Serialize)]
@@ -407,6 +444,7 @@ async fn fetch_metatft_profile(
                     level,
                     last_round,
                     game_duration: duration as i64,
+                    traits: Vec::new(),
                     units,
                 });
 
@@ -447,6 +485,7 @@ async fn fetch_metatft_profile(
         summoner_level,
         summoner_id,
         profile_icon_id,
+        platform: Some(platform.to_lowercase()),
     };
     *state.active_player_info.lock().map_err(|e| e.to_string())? = Some(player_info.clone());
 
@@ -464,8 +503,9 @@ pub async fn resolve_player(
     platform: String,
 ) -> Result<PlayerInfo, String> {
     hlog!("Command: resolve_player(game_name={}, tag_line={}, platform={})", game_name, tag_line, platform);
-    let (api_mode, platform, account_region) = {
-        let platform = if platform.is_empty() {
+    let is_auto = platform.trim().is_empty() || platform.eq_ignore_ascii_case("auto");
+    let (api_mode, mut platform, account_region) = {
+        let platform = if is_auto {
             current_platform(&state)
         } else {
             platform.to_lowercase()
@@ -495,14 +535,38 @@ pub async fn resolve_player(
     if let Ok(mut rank_guard) = state.cached_rank.lock() {
         *rank_guard = None;
     }
+    if let Ok(mut matches_guard) = state.cached_matches.lock() {
+        matches_guard.clear();
+    }
 
     let client = RiotApiClient::new(api_mode);
 
     // Step 1: account lookup (PUUID) — ACCOUNT-V1 uses americas/europe/asia
-    let account_opt = client
+    let mut resolved_account_region = account_region.clone();
+    let mut account_opt = client
         .resolve_puuid_with_region(&game_name, &tag_line, &account_region)
         .await
-        .ok();
+        .ok()
+        .filter(|a| !a.puuid.is_empty());
+
+    if account_opt.is_none() && is_auto {
+        for fallback_region in ["asia", "americas", "europe"] {
+            if fallback_region == account_region {
+                continue;
+            }
+            if let Ok(acc) = client
+                .resolve_puuid_with_region(&game_name, &tag_line, fallback_region)
+                .await
+            {
+                if !acc.puuid.is_empty() {
+                    resolved_account_region = fallback_region.to_string();
+                    account_opt = Some(acc);
+                    break;
+                }
+            }
+        }
+    }
+
     let account = match account_opt {
         Some(a) => a,
         None => {
@@ -515,10 +579,34 @@ pub async fn resolve_player(
         }
     };
 
-    // Step 2: summoner lookup
-    let summoner = client.resolve_summoner(&platform, &account.puuid)
-        .await
-        .map_err(|e| format!("Summoner lookup failed: {}", e))?;
+    // Auto-detect active TFT platform via ACCOUNT-V1 region endpoint when platform is "auto"
+    if is_auto {
+        if let Ok(region_dto) = client
+            .get_region_by_puuid("tft", &account.puuid, &resolved_account_region)
+            .await
+        {
+            if let Some(detected) = region_dto.region.filter(|r| !r.trim().is_empty()) {
+                platform = detected.to_lowercase();
+                if let Ok(mut guard) = state.active_platform.lock() {
+                    *guard = platform.clone();
+                }
+                hlog!("Auto-detected TFT platform for {}#{}: {}", game_name, tag_line, platform);
+            }
+        }
+    }
+
+    // Step 2: summoner lookup (also fall back to MetaTFT if Riot key lacks platform access)
+    let summoner_opt = client.resolve_summoner(&platform, &account.puuid).await.ok();
+    let summoner = match summoner_opt {
+        Some(s) => s,
+        None => {
+            let (player_info, match_cnt) =
+                fetch_metatft_profile(&state, &game_name, &tag_line, &platform).await?;
+            let _ = app_handle.emit("player-updated", &player_info);
+            hlog!("Command: resolve_player summoner fallback SUCCESS via MetaTFT ({} matches)", match_cnt);
+            return Ok(player_info);
+        }
+    };
 
     // Persist to local DB
     let game_name = account.game_name.clone().unwrap_or_default();
@@ -549,6 +637,7 @@ pub async fn resolve_player(
         summoner_level: summoner.summoner_level.unwrap_or(0),
         summoner_id,
         profile_icon_id: summoner.profile_icon_id.unwrap_or(0),
+        platform: Some(platform),
     };
     // Share player info across all windows (dashboard + overlay)
     *state.active_player_info.lock().map_err(|e| e.to_string())? = Some(player_info.clone());
@@ -623,34 +712,74 @@ pub async fn refresh_matches(
 
     let client = RiotApiClient::new(api_mode);
 
-    // Step 1: Fetch match IDs from API
-    let match_ids = client.get_match_ids(&puuid, &region, count)
+    // Step 1: Fetch match IDs from API (fallback to MetaTFT if Riot dev key expired/403)
+    let match_ids_res = client
+        .get_match_ids(&puuid, &region, count)
         .await
-        .map_err(|e| format!("Failed to fetch match IDs: {}", e))?;
+        .map_err(|e| e.to_string());
+    let match_ids = match match_ids_res {
+        Ok(ids) => ids,
+        Err(riot_err) => {
+            if let Some(info) = active_info {
+                if !info.game_name.is_empty() && !info.tag_line.is_empty() {
+                    let (_, cnt) =
+                        fetch_metatft_profile(&state, &info.game_name, &info.tag_line, &platform).await?;
+                    return Ok(RefreshResult {
+                        fetched: cnt,
+                        new_matches: cnt,
+                        errors: 0,
+                    });
+                }
+            }
+            return Err(format!("Failed to fetch match IDs: {}", riot_err));
+        }
+    };
 
     let total = match_ids.len();
     let mut new = 0;
     let mut errs = 0;
     let mut to_fetch = Vec::new();
 
-    // Step 2: Cache-check — identify matches not yet in DB
+    // Step 2: Identify matches not yet in memory cache (`cached_matches`) so UI always has full unit/item details
     {
-        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        let cached_ids: std::collections::HashSet<String> = state
+            .cached_matches
+            .lock()
+            .map(|g| g.iter().map(|m| m.match_id.clone()).collect())
+            .unwrap_or_default();
         for match_id in &match_ids {
-            if !db::match_exists(&conn, match_id).map_err(|e| e.to_string())? {
+            if !cached_ids.contains(match_id) {
                 to_fetch.push(match_id.clone());
             }
         }
-    } // conn lock released here
+    }
 
-    // Step 3–6: Fetch matches and store (lock released before async work)
-    for match_id in &to_fetch {
-        let detail = client.get_match_detail(match_id, &region).await;
-        let dto = match detail {
-            Ok(d) => d,
-            Err(_) => { errs += 1; continue; }
-        };
+    // Step 3–6: Fetch matches concurrently (bounded to 4 in-flight), store into SQLite (if new), and populate `state.cached_matches`
+    let mut fetched_detailed: Vec<DetailedMatch> = Vec::new();
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+    let mut join_set = tokio::task::JoinSet::new();
+    for match_id in to_fetch {
+        let permit_sem = sem.clone();
+        let c = client.clone();
+        let reg = region.clone();
+        join_set.spawn(async move {
+            let _permit = permit_sem.acquire_owned().await.ok();
+            let res = c.get_match_detail(&match_id, &reg).await.map_err(|e| e.to_string());
+            (match_id, res)
+        });
+    }
 
+    let mut fetched_dtos = Vec::new();
+    while let Some(joined) = join_set.join_next().await {
+        match joined {
+            Ok((match_id, Ok(dto))) => fetched_dtos.push((match_id, dto)),
+            Ok((_, Err(_))) | Err(_) => {
+                errs += 1;
+            }
+        }
+    }
+
+    for (match_id, dto) in fetched_dtos {
         let participants = RiotApiClient::parse_participants(&dto, &puuid);
         if participants.is_empty() {
             errs += 1;
@@ -669,22 +798,67 @@ pub async fn refresh_matches(
             .unwrap_or("")
             .to_string();
         let tft_set = dto.info.as_ref()
-            .and_then(|i| i.get("tft_set_canonical")?.as_str())
+            .and_then(|i| {
+                i.get("tft_set_core_name")
+                    .or_else(|| i.get("tft_set_canonical"))
+                    .and_then(|v| v.as_str())
+            })
             .unwrap_or("")
             .to_string();
         let queue_id = dto.info.as_ref()
             .and_then(|i| i.get("queue_id")?.as_i64())
             .unwrap_or(1100);
 
-        // Re-acquire conn for write
+        // Extract champion units & active traits for the active participant
+        let self_entry = dto.info.as_ref()
+            .and_then(|i| i.get("participants")?.as_array())
+            .and_then(|arr| {
+                arr.iter().find(|entry| {
+                    entry.get("puuid").and_then(|v| v.as_str()) == Some(puuid.as_str())
+                })
+            });
+        let traits = self_entry.map(parse_participant_traits).unwrap_or_default();
+        let units = self_entry.map(parse_participant_units).unwrap_or_default();
+
+        fetched_detailed.push(DetailedMatch {
+            match_id: match_id.clone(),
+            game_datetime,
+            placement: p.placement,
+            queue_id,
+            lp_delta: None,
+            game_version: game_version.clone(),
+            avg_rating: String::new(),
+            level: p.level,
+            last_round: p.last_round,
+            game_duration: game_length.round() as i64,
+            traits,
+            units,
+        });
+
+        // Re-acquire conn for SQLite write if not yet persisted
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        db::upsert_match_participant(
-            &conn, match_id, &p.puuid, p.placement,
-            p.gold_left, p.last_round, p.level, p.total_damage,
-            game_datetime, game_length, &game_version, &tft_set, queue_id,
-        ).map_err(|e| e.to_string())?;
+        if !db::match_exists(&conn, &match_id).map_err(|e| e.to_string())? {
+            db::upsert_match_participant(
+                &conn, &match_id, &p.puuid, p.placement,
+                p.gold_left, p.last_round, p.level, p.total_damage,
+                game_datetime, game_length, &game_version, &tft_set, queue_id,
+            ).map_err(|e| e.to_string())?;
+            new += 1;
+        }
         drop(conn);
-        new += 1;
+    }
+
+    if !fetched_detailed.is_empty() {
+        if let Ok(mut guard) = state.cached_matches.lock() {
+            let mut existing_ids: std::collections::HashSet<String> =
+                guard.iter().map(|m| m.match_id.clone()).collect();
+            for dm in fetched_detailed {
+                if existing_ids.insert(dm.match_id.clone()) {
+                    guard.push(dm);
+                }
+            }
+            guard.sort_by(|a, b| b.game_datetime.cmp(&a.game_datetime));
+        }
     }
 
     Ok(RefreshResult {
@@ -747,6 +921,248 @@ pub fn get_detailed_matches(
     let guard = state.cached_matches.lock().map_err(|e| e.to_string())?;
     let max_n = limit.unwrap_or(20);
     Ok(guard.iter().take(max_n).cloned().collect())
+}
+
+fn parse_participant_traits(p: &serde_json::Value) -> Vec<MatchTrait> {
+    let mut traits: Vec<MatchTrait> = p
+        .get("traits")
+        .and_then(|v| v.as_array())
+        .map(|t_arr| {
+            t_arr
+                .iter()
+                .filter_map(|tr| {
+                    let style = tr.get("style").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if style <= 0 {
+                        return None;
+                    }
+                    let name = tr.get("name")?.as_str()?.to_string();
+                    let num_units = tr.get("num_units").and_then(|v| v.as_i64()).unwrap_or(0);
+                    Some(MatchTrait { name, num_units, style })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    traits.sort_by(|a, b| b.style.cmp(&a.style).then(b.num_units.cmp(&a.num_units)));
+    traits
+}
+
+fn parse_participant_units(p: &serde_json::Value) -> Vec<MatchUnit> {
+    p.get("units")
+        .and_then(|v| v.as_array())
+        .map(|u_arr| {
+            u_arr
+                .iter()
+                .filter_map(|u| {
+                    let character_id = u.get("character_id")?.as_str()?.to_string();
+                    let tier = u.get("tier").and_then(|v| v.as_i64()).unwrap_or(1);
+                    let items = u
+                        .get("itemNames")
+                        .and_then(|v| v.as_array())
+                        .map(|ia| {
+                            ia.iter()
+                                .filter_map(|it| it.as_str().map(String::from))
+                                .collect::<Vec<String>>()
+                        })
+                        .unwrap_or_default();
+                    Some(MatchUnit { character_id, tier, items })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Fetch full 8-player scoreboard for a specific match ID (all participants, traits, units, items, damage).
+#[tauri::command]
+pub async fn get_match_scoreboard(
+    state: State<'_, AppState>,
+    match_id: String,
+) -> Result<MatchScoreboard, String> {
+    let (self_puuid, api_mode, inferred_platform, region) = {
+        let self_puuid = state
+            .active_puuid
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_default();
+        // Derive platform from match_id prefix (e.g. "VN2_1665571942" -> "vn2") when possible
+        let inferred_platform = match_id
+            .split('_')
+            .next()
+            .filter(|p| !p.is_empty() && p.len() <= 5)
+            .map(|p| p.to_lowercase())
+            .unwrap_or_else(|| current_platform(&state));
+        let region = platform_to_region(&inferred_platform).to_string();
+        (self_puuid, state.api_mode.clone(), inferred_platform, region)
+    };
+
+    let is_mock = api_mode == crate::api::ApiMode::Mock;
+    let client = RiotApiClient::new(api_mode);
+    let dto = client
+        .get_match_detail(&match_id, &region)
+        .await
+        .map_err(|e| format!("Failed to fetch match detail: {}", e))?;
+
+    let info = dto.info.as_ref().ok_or("Match detail missing info payload")?;
+    let game_datetime = info.get("game_datetime").and_then(|v| v.as_i64()).unwrap_or(0);
+    let game_duration = info
+        .get("game_length")
+        .and_then(|v| v.as_f64())
+        .map(|v| v.round() as i64)
+        .unwrap_or(0);
+    let queue_id = info.get("queue_id").and_then(|v| v.as_i64()).unwrap_or(1100);
+    let tft_set = info
+        .get("tft_set_core_name")
+        .or_else(|| info.get("tft_set_canonical"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let mut participants: Vec<MatchParticipantDetail> = info
+        .get("participants")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|p| {
+                    let puuid = p.get("puuid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let game_name = p
+                        .get("riotIdGameName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let tag_line = p
+                        .get("riotIdTagline")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let placement = p.get("placement").and_then(|v| v.as_i64()).unwrap_or(8);
+                    let level = p.get("level").and_then(|v| v.as_i64()).unwrap_or(1);
+                    let last_round = p.get("last_round").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let gold_left = p.get("gold_left").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let total_damage = p
+                        .get("total_damage_to_players")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let players_eliminated = p
+                        .get("players_eliminated")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let time_eliminated = p
+                        .get("time_eliminated")
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v.round() as i64)
+                        .unwrap_or(0);
+
+                    let companion = p.get("companion").and_then(|c| {
+                        let item_id = c.get("item_ID").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let skin_id = c.get("skin_ID").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let species = c
+                            .get("species")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if item_id > 0 || !species.is_empty() {
+                            Some(MatchCompanion {
+                                item_id,
+                                skin_id,
+                                species,
+                            })
+                        } else {
+                            None
+                        }
+                    });
+                    let augments: Vec<String> = p
+                        .get("augments")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|a| a.as_str().map(String::from))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    let traits = parse_participant_traits(p);
+                    let units = parse_participant_units(p);
+
+                    MatchParticipantDetail {
+                        is_self: !self_puuid.is_empty() && puuid == self_puuid,
+                        puuid,
+                        game_name,
+                        tag_line,
+                        placement,
+                        level,
+                        last_round,
+                        gold_left,
+                        total_damage,
+                        players_eliminated,
+                        time_eliminated,
+                        companion,
+                        augments,
+                        rank_tier: None,
+                        rank_division: None,
+                        rank_lp: None,
+                        traits,
+                        units,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Fetch ranked tier/LP for each participant concurrently (bounded to 4 in-flight)
+    if !is_mock && !participants.is_empty() {
+        let preferred_queue = if queue_id == 1160 {
+            "RANKED_TFT_DOUBLE_UP"
+        } else {
+            "RANKED_TFT"
+        };
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let mut join_set = tokio::task::JoinSet::new();
+        for (idx, p) in participants.iter().enumerate() {
+            if p.puuid.is_empty() || p.puuid == "BOT" {
+                continue;
+            }
+            let permit_sem = sem.clone();
+            let c = client.clone();
+            let plat = inferred_platform.clone();
+            let p_puuid = p.puuid.clone();
+            join_set.spawn(async move {
+                let _permit = permit_sem.acquire_owned().await.ok();
+                let entries = c.get_league_entries_by_puuid(&plat, &p_puuid).await.ok();
+                (idx, entries)
+            });
+        }
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok((idx, Some(entries))) = joined {
+                let chosen = entries
+                    .iter()
+                    .find(|e| e.queue_type.as_deref() == Some(preferred_queue))
+                    .or_else(|| {
+                        entries
+                            .iter()
+                            .find(|e| e.queue_type.as_deref() == Some("RANKED_TFT"))
+                    })
+                    .or_else(|| entries.first());
+                if let Some(entry) = chosen {
+                    if let Some(part) = participants.get_mut(idx) {
+                        part.rank_tier = entry.tier.clone();
+                        part.rank_division = entry.rank.clone();
+                        part.rank_lp = entry.league_points;
+                    }
+                }
+            }
+        }
+    }
+
+    participants.sort_by_key(|p| p.placement);
+
+    Ok(MatchScoreboard {
+        match_id,
+        game_datetime,
+        game_duration,
+        queue_id,
+        tft_set,
+        participants,
+    })
 }
 
 /// Fetch live Grandmaster & Challenger LP cutoffs for the active server from MetaTFT v2 leaderboard
@@ -836,8 +1252,9 @@ pub async fn get_player_region(
         (puuid, state.api_mode.clone())
     };
 
+    let account_region = platform_to_account_region(&current_platform(&state));
     let client = RiotApiClient::new(api_mode);
-    let region_dto = client.get_region_by_puuid("tft", &puuid)
+    let region_dto = client.get_region_by_puuid("tft", &puuid, account_region)
         .await
         .map_err(|e| format!("Region lookup failed: {}", e))?;
 
@@ -851,14 +1268,10 @@ pub async fn get_player_region(
 pub async fn get_challenger_standings(
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let api_mode = state.api_mode.clone();
-    let platform = current_platform(&state);
-
-    let client = RiotApiClient::new(api_mode);
-    let league = client.get_challenger_league(&platform)
+    let client = RiotApiClient::new(state.api_mode.clone());
+    let league = client.get_challenger_league(&current_platform(&state))
         .await
         .map_err(|e| format!("Challenger league lookup failed: {}", e))?;
-
     serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
 }
 
@@ -867,14 +1280,10 @@ pub async fn get_challenger_standings(
 pub async fn get_grandmaster_standings(
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let api_mode = state.api_mode.clone();
-    let platform = current_platform(&state);
-
-    let client = RiotApiClient::new(api_mode);
-    let league = client.get_grandmaster_league(&platform)
+    let client = RiotApiClient::new(state.api_mode.clone());
+    let league = client.get_grandmaster_league(&current_platform(&state))
         .await
         .map_err(|e| format!("Grandmaster league lookup failed: {}", e))?;
-
     serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
 }
 
@@ -883,15 +1292,48 @@ pub async fn get_grandmaster_standings(
 pub async fn get_master_standings(
     state: State<'_, AppState>,
 ) -> Result<serde_json::Value, String> {
-    let api_mode = state.api_mode.clone();
-    let platform = current_platform(&state);
-
-    let client = RiotApiClient::new(api_mode);
-    let league = client.get_master_league(&platform)
+    let client = RiotApiClient::new(state.api_mode.clone());
+    let league = client.get_master_league(&current_platform(&state))
         .await
         .map_err(|e| format!("Master league lookup failed: {}", e))?;
-
     serde_json::to_value(&league).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// Get the top rated ladder standings (e.g. Hyper Roll `RANKED_TFT_TURBO`).
+#[tauri::command]
+pub async fn get_rated_ladder_standings(
+    state: State<'_, AppState>,
+    queue: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let client = RiotApiClient::new(state.api_mode.clone());
+    let queue_name = queue
+        .filter(|q| !q.trim().is_empty())
+        .unwrap_or_else(|| "RANKED_TFT_TURBO".to_string());
+    let entries = match client.get_rated_ladder_top(&current_platform(&state), &queue_name).await {
+        Ok(list) => list,
+        Err(e) if e.to_string().contains("HTTP 404") => Vec::new(),
+        Err(e) => return Err(format!("Rated ladder lookup failed: {}", e)),
+    };
+    serde_json::to_value(&entries).map_err(|e| format!("Serialization failed: {}", e))
+}
+
+/// Get league entries for a specific tier and division (e.g. "DIAMOND", "I").
+#[tauri::command]
+pub async fn get_tier_division_standings(
+    state: State<'_, AppState>,
+    tier: String,
+    division: String,
+) -> Result<serde_json::Value, String> {
+    let client = RiotApiClient::new(state.api_mode.clone());
+    let entries = client
+        .get_league_entries_by_tier(
+            &current_platform(&state),
+            &tier.to_uppercase(),
+            &division.to_uppercase(),
+        )
+        .await
+        .map_err(|e| format!("Tier/division league lookup failed: {}", e))?;
+    serde_json::to_value(&entries).map_err(|e| format!("Serialization failed: {}", e))
 }
 
 /// ── TFT-STATUS-V1 ────────────────────────────────────────
@@ -1096,6 +1538,12 @@ pub fn unfollow_profile(state: State<'_, AppState>) -> Result<(), String> {
     db::delete_setting(&conn, FOLLOWED_PROFILE_KEY).map_err(|e| e.to_string())?;
     hlog!("Followed profile cleared");
     Ok(())
+}
+
+/// Detect the currently logged-in LoL/TFT client account via local LCU lockfile.
+#[tauri::command]
+pub async fn detect_client_player() -> Result<Option<crate::lobby::LocalClientPlayer>, String> {
+    Ok(crate::lobby::detect_lcu_current_player().await)
 }
 
 /// ── IN-GAME LOBBY SCOUT OVERLAY ──────────────────────────

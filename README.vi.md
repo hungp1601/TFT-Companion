@@ -22,7 +22,14 @@ Phần lớn công cụ hỗ trợ TFT phụ thuộc vào Overwolf và không ch
   - Phím tắt toàn cục `Option + A` (`⌥A`) để quét ngay lập tức.
 - **Tự động ghi hình trận đấu gọn nhẹ (macOS)**: Tự nhận biết đầu/hết trận (`TFTClient-Mac-Shipping`, bỏ qua sảnh chờ) và ghi MP4 H.264 phần cứng vào `~/Movies/HexForge Replays/` (mặc định **Siêu nhẹ 720p 10fps ~150 MB / 30 phút**, tuỳ chỉnh trong Cài đặt).
 - **Cache dữ liệu meta & icon cục bộ**: Tự động đồng bộ MetaTFT (Comps, Items, Augment Tiers) và Data Dragon (EN + VI) vào SQLite (WAL mode) mỗi 30 phút, kết hợp snapshot `RwLock` trên RAM. Icon được lưu cục bộ qua giao thức `hexasset://`.
-- **Song ngữ (VI / EN)**: Chuyển nhanh Tiếng Việt / Tiếng Anh, tự đồng bộ giữa Dashboard và Overlay.
+- **Team Builder tương tác & Chụp bàn cờ trực tiếp**: Xếp đội hình Set 19 trên bàn cờ lục giác ngay tại Dashboard hoặc Overlay với tính mốc Tộc/Hệ, gắn đồ, nâng sao, nhập/xuất mã đội hình (`02...TFTSet19`) và chụp nhanh đội hình đang giao tranh. Xem thêm [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md).
+- **Theo dõi từng Round tự động (Round Tracker)**: Tự động ghi lại vòng đấu, Thắng/Thua/Quái, đối thủ, máu, vàng, cấp, XP, số lần roll và máu cả sảnh vào SQLite (tự fallback sang OCR-only nếu Live Client API không phản hồi) và tự ghép vào Lịch sử đấu.
+- **Bảng điểm 8 người chơi & Biểu đồ tiến trình Rank**: Xem chi tiết đội hình, tộc/hệ, lõi, trang bị của cả 8 người chơi trong mỗi trận kèm nút sao chép mã đội hình, cùng biểu đồ biến động LP (`RankGraph`) ở tab Hồ sơ.
+- **Song ngữ (VI / EN) & Giao diện Sáng/Tối đồng bộ**: Chuyển nhanh Tiếng Việt / Tiếng Anh và chế độ System / Light / Dark, tự đồng bộ giữa Dashboard và Overlay.
+- **Tự động nhận diện Client & định tuyến Riot API toàn cầu (Global)**:
+  - Tự động lấy tài khoản đang đăng nhập từ lockfile của **Riot Client** hoặc **LoL/TFT Client (LCU)** khi mở app (hoặc qua nút **Detect** trong tab Hồ sơ).
+  - Định tuyến toàn cầu qua `americas`, `europe`, `asia` và `sea` (tuỳ chọn server **`Auto`** tự nhận diện đúng máy chủ của người chơi).
+  - Tự động làm mới lịch sử đấu ngay khi kết thúc trận (`spectator-tft-v5`), hỗ trợ bảng xếp hạng Thách Đấu, Đại Cao Thủ, Cao Thủ và **Xúc Xắc Siêu Tốc (Hyper Roll)** (`tft-league-v1`).
 - **Mock mode & quyền riêng tư**: Dùng thử được ngay không cần Riot API key. Không gửi telemetry; hỗ trợ xoá toàn bộ dữ liệu cục bộ bằng 1 click (`request_account_deletion`).
 
 ---
@@ -108,8 +115,8 @@ Tạo file `~/Library/Application Support/HexForge/.env`:
 
 ```env
 RGAPI_KEY=RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-RIOT_REGION=sea
-RIOT_PLATFORM=vn2
+RIOT_REGION=auto
+RIOT_PLATFORM=auto
 ```
 
 Khởi động lại app để tự chuyển từ Mock mode sang Direct mode.

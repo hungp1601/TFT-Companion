@@ -11,6 +11,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+}
+
+.rh-local-box .rh-root,
+.rh-match-card-wrap > .rh-root {
   margin-top: var(--space-2);
   padding: var(--space-3);
   background: var(--bg-surface);
@@ -65,34 +72,39 @@
   border-color: var(--border-accent);
 }
 
-/* Round Timeline Strip */
+/* Round Timeline Strip — single-row scrollable timeline */
 .rh-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
 }
 
 .rh-round-btn {
   appearance: none;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  min-width: 58px;
-  padding: 5px 7px;
+  min-width: 62px;
+  padding: 6px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   font-family: var(--font-sans);
   font-size: 11px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
-  transition: border-color var(--ease-fast), background-color var(--ease-fast);
+  transition: border-color var(--ease-fast), background-color var(--ease-fast), transform var(--ease-fast);
 }
 
 .rh-round-btn:hover {
   border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
   color: var(--text-primary);
 }
 
@@ -104,7 +116,8 @@
 
 .rh-round-btn-active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .rh-round-WIN {
@@ -141,9 +154,9 @@
 /* SVG Curve Chart */
 .rh-chart-wrap {
   padding: 10px 12px;
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 
 .rh-chart-legend {
@@ -170,7 +183,7 @@
 
 .rh-chart-svg {
   width: 100%;
-  height: 112px;
+  height: auto;
   display: block;
 }
 
@@ -278,9 +291,9 @@
 
 .rh-hp-bar-track {
   width: 100%;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-subtle);
   overflow: hidden;
 }
 

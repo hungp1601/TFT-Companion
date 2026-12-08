@@ -318,8 +318,9 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       traitIdByLower[apiName.toLowerCase()] = apiName;
     }
 
-    // 3. Build emblems (20 Set 19 emblems from DDragon)
+    // 3. Build emblems (20 Set 19 emblems from DDragon + remaining non-unique traits with breakpoints)
     const emblems: BuilderEmblem[] = [];
+    const emblemTraitSet = new Set<string>();
     for (const [itemId, ddItem] of Object.entries(dd.items)) {
       if (!itemId.includes("Emblem") || !itemId.includes("19")) continue;
       const rawTraitId = itemId.replace(/_Emblem$/i, "");
@@ -331,6 +332,23 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
         name: ddItem.name || `Ấn ${traits[matchedTraitId].name}`,
         traitId: matchedTraitId,
         imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-item", imgFile) : "",
+      });
+      emblemTraitSet.add(matchedTraitId);
+    }
+    for (const tr of Object.values(traits)) {
+      if (
+        tr.isUnique ||
+        tr.breakpoints.length === 0 ||
+        tr.id === TRAIT_ID_MYSTIC ||
+        emblemTraitSet.has(tr.id)
+      ) {
+        continue;
+      }
+      emblems.push({
+        id: `${tr.id}_Crest`,
+        name: `+1 ${tr.name}`,
+        traitId: tr.id,
+        imageUrl: tr.imageUrl,
       });
     }
     emblems.sort((a, b) => a.name.localeCompare(b.name, "vi"));

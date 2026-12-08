@@ -37,11 +37,19 @@ export function useApi<T = unknown>(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const fetchIdRef = useRef(0);
+  const hasDataRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const argsKey = JSON.stringify(args ?? {});
 
   const fetchData = useCallback(async () => {
     const fetchId = ++fetchIdRef.current;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
 
-    setLoading(true);
+    if (!hasDataRef.current) {
+      setLoading(true);
+    }
     setError(null);
 
     try {
@@ -50,16 +58,11 @@ export function useApi<T = unknown>(
         const result = await invoke<T>(cmd, args);
         // Only update state if this is still the latest request
         if (fetchId === fetchIdRef.current) {
+          hasDataRef.current = true;
           setData(result);
         }
       } else {
         const proxyPath = `/api/${cmd.replace(/_/g, "-")}`;
-        const controller = new AbortController();
-        // Store controller so it aborts on unmount
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (window as any).__abortControllers = (window as any).__abortControllers || [];
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (window as any).__abortControllers.push(controller);
 
         const res = await fetch(`${PROXY_URL}${proxyPath}`, {
           method: "POST",
@@ -67,11 +70,6 @@ export function useApi<T = unknown>(
           body: JSON.stringify(args || {}),
           signal: controller.signal,
         });
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const idx = (window as any).__abortControllers.indexOf(controller);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if (idx >= 0) (window as any).__abortControllers.splice(idx, 1);
 
         if (!res.ok) {
           const errBody = await res.json().catch(() => ({ error: res.statusText }));
@@ -81,6 +79,7 @@ export function useApi<T = unknown>(
         const result = await res.json();
         // Only update state if this is still the latest request
         if (fetchId === fetchIdRef.current) {
+          hasDataRef.current = true;
           setData(result);
         }
       }
@@ -92,18 +91,23 @@ export function useApi<T = unknown>(
         setError(String(err));
       }
     } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
       if (fetchId === fetchIdRef.current) {
         setLoading(false);
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cmd, JSON.stringify(args), ...deps]);
+  }, [cmd, argsKey, ...deps]);
 
   useEffect(() => {
     fetchData();
     return () => {
-      // Bump fetchId so in-flight callbacks are ignored
+      // Bump fetchId and abort any in-flight HTTP request
       fetchIdRef.current++;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
     };
   }, [fetchData]);
 

@@ -435,7 +435,10 @@ pub fn run() {
             api_mode,
             active_puuid: Mutex::new(None),
             active_platform: Mutex::new(
-                std::env::var("RIOT_PLATFORM").unwrap_or_else(|_| "vn2".into()),
+                std::env::var("RIOT_PLATFORM")
+                    .ok()
+                    .filter(|p| !p.trim().is_empty() && !p.eq_ignore_ascii_case("auto"))
+                    .unwrap_or_else(|| "vn2".into()),
             ),
             active_player_info: Mutex::new(None),
             cached_rank: Mutex::new(None),
@@ -444,8 +447,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::resolve_player,
+            commands::detect_client_player,
             commands::get_match_history,
             commands::get_detailed_matches,
+            commands::get_match_scoreboard,
             commands::get_server_cutoffs,
             commands::get_player_stats,
             commands::get_player_rank,
@@ -453,6 +458,8 @@ pub fn run() {
             commands::get_challenger_standings,
             commands::get_grandmaster_standings,
             commands::get_master_standings,
+            commands::get_rated_ladder_standings,
+            commands::get_tier_division_standings,
             commands::get_platform_status,
             commands::get_active_game_status,
             commands::refresh_matches,
