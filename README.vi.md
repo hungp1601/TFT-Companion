@@ -183,6 +183,14 @@ Báo cáo đầy đủ: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - **macOS 12.0+** (khuyến nghị Apple Silicon; hỗ trợ Intel 64-bit)
 - **Quyền Screen Recording** (chỉ cần khi bật OCR trên máy)
 
+## Mời mình ly cà phê (Buy Me a Coffee)
+
+HexForge Companion hoàn toàn miễn phí, mã nguồn mở, không quảng cáo và không telemetry. Nếu app giúp ích cho bạn leo rank, bạn có thể ủng hộ mình 1 ly cà phê qua **MoMo / VietQR** (`PHAM VIET HUNG`):
+
+<p align="center">
+  <img src="docs/images/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" width="240" />
+</p>
+
 ## Giấy phép
 
 MIT — xem [LICENSE](LICENSE).

@@ -468,6 +468,47 @@
       color: var(--text);
       white-space: nowrap;
     }
+    .support-card {
+      margin-top: var(--space-6);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: var(--space-6);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-6);
+      flex-wrap: wrap;
+    }
+    .support-copy {
+      flex: 1 1 320px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+    }
+    .support-copy h3 {
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .support-qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .support-qr {
+      width: 172px;
+      height: auto;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-strong);
+      background: #fff;
+    }
+    .support-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
     .copy-btn {
       flex-shrink: 0;
       min-height: 32px;
@@ -787,6 +828,20 @@
             </div>
           </div>
         </div>
+
+        <div class="support-card" id="support">
+          <div class="support-copy">
+            <span class="dl-kicker" data-i18n="support.kicker">☕ Buy Me a Coffee · MoMo / VietQR</span>
+            <h3 data-i18n="support.title">Ủng hộ phát triển HexForge Companion</h3>
+            <p class="dl-desc" data-i18n="support.desc">
+              Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua MoMo hoặc VietQR.
+            </p>
+            <span class="support-meta">PHAM VIET HUNG · MoMo / VietQR (Napas 247)</span>
+          </div>
+          <div class="support-qr-wrap">
+            <img class="support-qr" src="assets/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" loading="lazy" />
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -956,7 +1011,10 @@
           "dl.releaseNotes": "Ghi chú phát hành (Release Notes)",
           "dl.installGuide": "Hướng dẫn cài đặt chi tiết macOS",
           "dl.compliance": "Tài liệu tuân thủ Riot Games",
-          "dl.reportBug": "Báo lỗi hoặc góp ý tính năng"
+          "dl.reportBug": "Báo lỗi hoặc góp ý tính năng",
+          "support.kicker": "☕ Mời ly cà phê · MoMo / VietQR",
+          "support.title": "Ủng hộ phát triển HexForge Companion",
+          "support.desc": "Ứng dụng hoàn toàn miễn phí, mã nguồn mở và không quảng cáo. Nếu HexForge giúp ích cho bạn leo rank, bạn có thể mời mình 1 ly cà phê qua MoMo hoặc VietQR."
         },
         en: {
           "a11y.skip": "Skip to main content",
@@ -1000,7 +1058,10 @@
           "dl.releaseNotes": "Release Notes",
           "dl.installGuide": "Detailed macOS Install Guide",
           "dl.compliance": "Riot Games Compliance",
-          "dl.reportBug": "Report a bug or request a feature"
+          "dl.reportBug": "Report a bug or request a feature",
+          "support.kicker": "☕ Buy Me a Coffee · MoMo / VietQR",
+          "support.title": "Support HexForge Companion",
+          "support.desc": "HexForge Companion is free, open-source, and ad-free. If it helps you climb, feel free to buy me a coffee via MoMo or VietQR."
         }
       };
 

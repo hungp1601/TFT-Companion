@@ -183,6 +183,14 @@ Full audit: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 - **macOS 12.0+** (Apple Silicon recommended; Intel 64-bit supported)
 - **Screen Recording permission** (only required for on-device OCR)
 
+## Buy Me a Coffee
+
+HexForge Companion is free and open-source with zero ads or telemetry. If it helps you climb, you can buy me a coffee via **MoMo / VietQR** (`PHAM VIET HUNG`):
+
+<p align="center">
+  <img src="docs/images/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" width="240" />
+</p>
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
