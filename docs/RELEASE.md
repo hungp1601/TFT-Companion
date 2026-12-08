@@ -14,7 +14,23 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.10 (Latest)
+## What's New in v1.0.11 (Latest)
+
+- **Fix Phantom 9th Player & Separate Gold/Roll Charts (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
+  - Stopped `detect_tft_log_lobby_riot_ids` and `extract_lobby_hp` from injecting an unrelated dashboard profile as a fake 9th player, and resolved the actual local player directly from `TFT.log`'s `local_cell_id`.
+  - Split the combined `Vàng & Roll` chart into two dedicated tabs (`Vàng` and `Roll`) with single clean axes and readable roll count labels.
+  - Cleaned up all remaining Rust `dead_code` compiler warnings.
+
+### Ghi chú phát hành v1.0.11 (VI)
+
+- **Sửa lỗi player thứ 9 không có thật & tách riêng biểu đồ Vàng / Roll (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
+  - Sửa lỗi `TFT.log` chèn thêm hồ sơ đang mở trên dashboard thành người chơi thứ 9 ảo; tự động nhận đúng tài khoản `Bạn` từ `local_cell_id` của `TFT.log`.
+  - Tách tab `Vàng & Roll` thành 2 tab riêng biệt (**`Vàng`** và **`Roll`**) thoáng và dễ đọc hơn.
+  - Dọn sạch toàn bộ cảnh báo `dead_code` khi biên dịch Rust.
+
+---
+
+## What's New in v1.0.10
 
 - **Round Tracker Dropdown-Only Placement & PvE/Carousel Fix (`MatchHistory.tsx`, `MatchRoundDetail.tsx`, `round_tracker.rs`, `db.rs`)**:
   - Removed the standalone top local-sessions banner from Match History so Round Tracker only appears inside each match's expandable detail dropdown, and upgraded timestamp matching to compare both session start/end against match start/end globally.
