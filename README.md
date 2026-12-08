@@ -185,7 +185,10 @@ Full audit: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 
 ## Buy Me a Coffee
 
-HexForge Companion is free and open-source with zero ads or telemetry. If it helps you climb, you can buy me a coffee via **MoMo / VietQR** (`PHAM VIET HUNG`):
+HexForge Companion is free and open-source with zero ads or telemetry. If it helps you climb, you can buy me a coffee via:
+
+- **PayPal (International):** [paypal.me/eddypahm](https://paypal.me/eddypahm)
+- **MoMo / VietQR (Vietnam — `PHAM VIET HUNG`):**
 
 <p align="center">
   <img src="docs/images/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" width="240" />

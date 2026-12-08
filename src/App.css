@@ -3464,6 +3464,26 @@ body {
   color: var(--text-secondary);
   text-align: center;
 }
+.hex-coffee-paypal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-accent);
+  background: var(--accent-soft);
+  color: var(--accent-gold);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+.hex-coffee-paypal:hover {
+  background: rgba(200, 168, 78, 0.28);
+  transform: translateY(-1px);
+}
 .hex-coffee-qr {
   width: 210px;
   height: auto;

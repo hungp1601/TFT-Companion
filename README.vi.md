@@ -185,7 +185,10 @@ Báo cáo đầy đủ: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 
 ## Mời mình ly cà phê (Buy Me a Coffee)
 
-HexForge Companion hoàn toàn miễn phí, mã nguồn mở, không quảng cáo và không telemetry. Nếu app giúp ích cho bạn leo rank, bạn có thể ủng hộ mình 1 ly cà phê qua **MoMo / VietQR** (`PHAM VIET HUNG`):
+HexForge Companion hoàn toàn miễn phí, mã nguồn mở, không quảng cáo và không telemetry. Nếu app giúp ích cho bạn leo rank, bạn có thể ủng hộ mình 1 ly cà phê qua:
+
+- **PayPal (Quốc tế):** [paypal.me/eddypahm](https://paypal.me/eddypahm)
+- **MoMo / VietQR (Việt Nam — `PHAM VIET HUNG`):**
 
 <p align="center">
   <img src="docs/images/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" width="240" />

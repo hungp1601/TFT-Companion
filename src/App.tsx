@@ -450,8 +450,8 @@ function App() {
             type="button"
             className="hex-coffee-btn"
             onClick={() => setShowCoffeeModal(true)}
-            aria-label={locale === "vi" ? "Mời ly cà phê (MoMo / VietQR)" : "Buy Me a Coffee (MoMo / VietQR)"}
-            title={locale === "vi" ? "Mời ly cà phê (MoMo / VietQR)" : "Buy Me a Coffee (MoMo / VietQR)"}
+            aria-label={locale === "vi" ? "Mời ly cà phê (PayPal / MoMo / VietQR)" : "Buy Me a Coffee (PayPal / MoMo / VietQR)"}
+            title={locale === "vi" ? "Mời ly cà phê (PayPal / MoMo / VietQR)" : "Buy Me a Coffee (PayPal / MoMo / VietQR)"}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
@@ -1114,11 +1114,24 @@ function App() {
             </div>
             <p className="hex-coffee-desc">
               {locale === "vi"
-                ? "Cảm ơn bạn đã sử dụng HexForge Companion! Quét mã MoMo / VietQR bên dưới để ủng hộ mình nhé."
-                : "Thanks for using HexForge Companion! Scan the MoMo / VietQR code below to support development."}
+                ? "Cảm ơn bạn đã sử dụng HexForge Companion! Ủng hộ mình qua PayPal (quốc tế) hoặc quét mã MoMo / VietQR bên dưới nhé."
+                : "Thanks for using HexForge Companion! Support development via PayPal (international) or scan the MoMo / VietQR code below."}
             </p>
+            <a
+              className="hex-coffee-paypal"
+              href="https://paypal.me/eddypahm"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="paypal.me/eddypahm"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 19H4.8a1 1 0 0 1-1-1.2l2.1-13A2 2 0 0 1 7.9 3h6.4a4.5 4.5 0 0 1 4.4 5.3A5 5 0 0 1 13.8 12h-2.5l-1 7H7Z" />
+                <path d="M11 19h2.2l.8-4.5h1.8a4 4 0 0 0 3.9-3.2" />
+              </svg>
+              <span>PayPal · paypal.me/eddypahm</span>
+            </a>
             <img className="hex-coffee-qr" src="/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" />
-            <span className="hex-coffee-name">PHAM VIET HUNG · MoMo / VietQR</span>
+            <span className="hex-coffee-name">PHAM VIET HUNG · MoMo / VietQR (VN)</span>
           </div>
         </div>
       )}
