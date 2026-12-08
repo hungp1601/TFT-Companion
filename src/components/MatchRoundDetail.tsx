@@ -117,8 +117,20 @@ function resultFullVi(res: string): string {
   return "Chưa rõ";
 }
 
+function stageToSeq(stage: string): number {
+  const [s, r] = stage.split("-").map(Number);
+  if (!Number.isFinite(s) || !Number.isFinite(r)) return 9999;
+  return s === 1 ? r - 1 : 4 + (s - 2) * 7 + (r - 1);
+}
+
 export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
-  const rounds = session.rounds;
+  const rounds = useMemo(
+    () =>
+      [...session.rounds].sort(
+        (a, b) => stageToSeq(a.stage) - stageToSeq(b.stage) || a.recorded_at - b.recorded_at
+      ),
+    [session.rounds]
+  );
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
   const [chartMode, setChartMode] = useState<"combined" | "hp" | "gold" | "rolls">("combined");
 
@@ -232,7 +244,10 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     });
 
     const step = n > 10 ? Math.ceil(n / 6) : 1;
-    const xTicks = points.filter((_, i) => i === 0 || i === n - 1 || i % step === 0);
+    const minTailGap = Math.max(2, Math.ceil(step / 2));
+    const xTicks = points.filter(
+      (_, i) => i === 0 || i === n - 1 || (i % step === 0 && n - 1 - i >= minTailGap)
+    );
 
     return {
       w,

@@ -832,13 +832,12 @@ fn parse_tbd_payload_from_text(
         } else {
             format!("{}#{}", game_name, tag_line)
         };
-        let is_self = local_cell_id
-            .zip(cell_id)
-            .map(|(a, b)| a == b)
-            .unwrap_or(false)
-            || self_riot_id
+        let is_self = match (local_cell_id, cell_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => self_riot_id
                 .map(|s| s.eq_ignore_ascii_case(&full_id))
-                .unwrap_or(false);
+                .unwrap_or(false),
+        };
 
         players.push(DetectedPlayer {
             game_name,
@@ -956,16 +955,6 @@ pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> (Vec<String>
         }
         if !ids.iter().any(|x| x.eq_ignore_ascii_case(&full)) {
             ids.push(full);
-        }
-    }
-    // Only fall back to appending `self_riot_id` if TFT.log had < 8 players and no self was detected.
-    if detected_self.is_none() && ids.len() < 8 {
-        if let Some(self_id) = self_riot_id {
-            let trimmed = self_id.trim();
-            if !trimmed.is_empty() && !ids.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
-                ids.push(trimmed.to_string());
-                detected_self = Some(trimmed.to_string());
-            }
         }
     }
     (ids, detected_self)
