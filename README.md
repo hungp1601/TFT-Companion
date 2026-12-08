@@ -156,7 +156,7 @@ flowchart LR
     Riot --> DB
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md), and [docs/RELEASE.md](docs/RELEASE.md) (release notes & SHA-256 checksums).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md), [docs/API.md](docs/API.md), and [docs/RELEASE.md](docs/RELEASE.md) (release notes & SHA-256 checksums).
 
 ---
 

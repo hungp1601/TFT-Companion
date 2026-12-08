@@ -3,9 +3,37 @@ use crate::db;
 use crate::AppState;
 use crate::hlog;
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
 use tauri::Emitter;
 use tauri::Manager;
 use tauri::State;
+
+static SHARED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static LAST_PANEL_STATE: Mutex<Option<(i32, i32, u32, u32, bool)>> = Mutex::new(None);
+
+pub fn reset_panel_state_cache() {
+    if let Ok(mut guard) = LAST_PANEL_STATE.lock() {
+        *guard = None;
+    }
+}
+
+fn shared_http_client() -> &'static reqwest::Client {
+    SHARED_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .pool_max_idle_per_host(6)
+            .user_agent(format!("HexForge-Companion/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("build shared HTTP client")
+    })
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn hexforge_read_clipboard() -> *mut std::ffi::c_char;
+    fn hexforge_copy_clipboard(text: *const std::ffi::c_char) -> bool;
+    fn hexforge_free_string(ptr: *mut std::ffi::c_char);
+}
 
 /// Map a platform routing value to its TFT-MATCH-V1 regional host.
 fn platform_to_region(platform: &str) -> &str {
@@ -176,11 +204,7 @@ async fn fetch_metatft_profile(
         url_encode_segment(game_name),
         url_encode_segment(tag_line),
     );
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent("HexForge-Companion/0.6.1")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = shared_http_client();
 
     let resp = client
         .get(&url)
@@ -276,12 +300,13 @@ async fn fetch_metatft_profile(
         });
     }
 
-    // Persist player + real matches into SQLite + rich match cache (units, items, LP delta)
+    // Persist player + real matches into SQLite in a single transaction + rich match cache
     let mut stored_matches = 0usize;
     let mut detailed_list: Vec<DetailedMatch> = Vec::new();
     {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute(
             "INSERT OR REPLACE INTO players (puuid, game_name, tag_line, summoner_id, summoner_level, profile_icon_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             rusqlite::params![
@@ -386,7 +411,7 @@ async fn fetch_metatft_profile(
                 });
 
                 if db::upsert_match_participant(
-                    &conn,
+                    &tx,
                     match_id,
                     &puuid,
                     placement,
@@ -406,6 +431,7 @@ async fn fetch_metatft_profile(
                 }
             }
         }
+        tx.commit().map_err(|e| e.to_string())?;
     }
 
     if let Ok(mut m_guard) = state.cached_matches.lock() {
@@ -747,31 +773,26 @@ pub async fn get_server_cutoffs(
         "https://api.metatft.com/tft-leaderboard/v2/{}?offset=0&limit=100",
         platform.to_lowercase()
     );
-    if let Ok(client) = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent("HexForge-Companion/0.6.1")
-        .build()
-    {
-        if let Ok(resp) = client.get(&url).send().await {
-            if let Ok(root) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = root.get("data").and_then(|v| v.as_array()) {
-                    let mut lowest_chall: Option<i64> = None;
-                    let mut lowest_gm: Option<i64> = None;
-                    for row in arr {
-                        let rating = row.get("rating").and_then(|v| v.as_str()).unwrap_or("");
-                        let (t, _, lp) = parse_rating_text(rating);
-                        if t == "CHALLENGER" {
-                            lowest_chall = Some(lowest_chall.map_or(lp, |cur| cur.min(lp)));
-                        } else if t == "GRANDMASTER" {
-                            lowest_gm = Some(lowest_gm.map_or(lp, |cur| cur.min(lp)));
-                        }
+    let client = shared_http_client();
+    if let Ok(resp) = client.get(&url).send().await {
+        if let Ok(root) = resp.json::<serde_json::Value>().await {
+            if let Some(arr) = root.get("data").and_then(|v| v.as_array()) {
+                let mut lowest_chall: Option<i64> = None;
+                let mut lowest_gm: Option<i64> = None;
+                for row in arr {
+                    let rating = row.get("rating").and_then(|v| v.as_str()).unwrap_or("");
+                    let (t, _, lp) = parse_rating_text(rating);
+                    if t == "CHALLENGER" {
+                        lowest_chall = Some(lowest_chall.map_or(lp, |cur| cur.min(lp)));
+                    } else if t == "GRANDMASTER" {
+                        lowest_gm = Some(lowest_gm.map_or(lp, |cur| cur.min(lp)));
                     }
-                    if let Some(lc) = lowest_chall {
-                        chall_cutoff_lp = chall_cutoff_lp.max(lc);
-                    }
-                    if let Some(lg) = lowest_gm {
-                        gm_cutoff_lp = gm_cutoff_lp.max(lg);
-                    }
+                }
+                if let Some(lc) = lowest_chall {
+                    chall_cutoff_lp = chall_cutoff_lp.max(lc);
+                }
+                if let Some(lg) = lowest_gm {
+                    gm_cutoff_lp = gm_cutoff_lp.max(lg);
                 }
             }
         }
@@ -989,12 +1010,29 @@ pub fn set_panel_size(
 ) {
     let rx = x.unwrap_or(0);
     let ry = y.unwrap_or(0);
+    let want_key = interactive.unwrap_or(width >= 1000);
+    let next_state = (rx, ry, width, height, want_key);
+    let (changed, key_changed) = {
+        let mut guard = LAST_PANEL_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = *guard;
+        if prev == Some(next_state) {
+            (false, false)
+        } else {
+            let kc = prev.map(|p| p.4 != want_key).unwrap_or(true);
+            *guard = Some(next_state);
+            (true, kc)
+        }
+    };
+    if !changed {
+        return;
+    }
     crate::overlay::set_panel_rect(rx, ry, width, height);
-    if let Some(overlay) = app_handle.get_webview_window("overlay") {
-        // Only grant keyboard key-window focus when Comps/Items drawer is explicitly open
-        // (not when simply dragging the quick pill bar).
-        let want_key = interactive.unwrap_or(width >= 1000);
-        crate::overlay::set_overlay_key_focus(&overlay, want_key);
+    if key_changed {
+        if let Some(overlay) = app_handle.get_webview_window("overlay") {
+            // Only grant keyboard key-window focus when Comps/Items drawer is explicitly open
+            // (not when simply dragging the quick pill bar).
+            crate::overlay::set_overlay_key_focus(&overlay, want_key);
+        }
     }
     hlog!("Command: set_panel_size(x={}, y={}, width={}, height={})", rx, ry, width, height);
 }
@@ -1263,16 +1301,21 @@ pub fn get_meta_augments(
 #[tauri::command]
 pub async fn scan_augments_now(
     app_handle: tauri::AppHandle,
-    state: State<'_, AppState>,
     image_path: Option<String>,
     lang: Option<String>,
 ) -> Result<crate::augment_scanner::AugmentScanPayload, String> {
     hlog!("Command: scan_augments_now(image_path={:?}, lang={:?})", image_path, lang);
-    let payload = crate::augment_scanner::run_augment_scan(
-        &state.db,
-        image_path.as_deref(),
-        lang.as_deref(),
-    );
+    let h = app_handle.clone();
+    let payload = tokio::task::spawn_blocking(move || {
+        let state = h.state::<AppState>();
+        crate::augment_scanner::run_augment_scan(
+            &state.db,
+            image_path.as_deref(),
+            lang.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Augment scan task failed: {}", e))?;
     let matched_count = payload
         .slots
         .iter()
@@ -1371,43 +1414,163 @@ pub fn open_replay(path: Option<String>) -> Result<(), String> {
 }
 
 /// Write text directly to the OS clipboard without requiring WebView focus.
-/// Essential for non-activating overlay panels where navigator.clipboard / execCommand can fail.
+/// Uses native NSPasteboard on macOS (zero subprocess spawn).
 #[tauri::command]
-pub fn copy_to_clipboard(text: String) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
+pub async fn copy_to_clipboard(text: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let mut child = Command::new("pbcopy")
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn pbcopy: {}", e))?;
-
-    #[cfg(target_os = "windows")]
-    let mut child = Command::new("clip")
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn clip: {}", e))?;
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut child = Command::new("xclip")
-        .args(["-selection", "clipboard"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to spawn xclip: {}", e))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(text.as_bytes())
-            .map_err(|e| format!("Failed to write to clipboard stdin: {}", e))?;
+    {
+        let c_text = std::ffi::CString::new(text)
+            .map_err(|e| format!("Invalid clipboard string: {}", e))?;
+        let ok = unsafe { hexforge_copy_clipboard(c_text.as_ptr()) };
+        if ok {
+            return Ok(());
+        }
+        return Err("Failed to write to macOS NSPasteboard".into());
     }
-    let status = child
-        .wait()
-        .map_err(|e| format!("Failed waiting for clipboard command: {}", e))?;
-    if !status.success() {
-        return Err(format!("Clipboard command exited with {}", status));
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+
+            #[cfg(target_os = "windows")]
+            let mut child = Command::new("clip")
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn clip: {}", e))?;
+
+            #[cfg(not(target_os = "windows"))]
+            let mut child = Command::new("xclip")
+                .args(["-selection", "clipboard"])
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn xclip: {}", e))?;
+
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(text.as_bytes())
+                    .map_err(|e| format!("Failed to write to clipboard stdin: {}", e))?;
+            }
+            let status = child
+                .wait()
+                .map_err(|e| format!("Failed waiting for clipboard command: {}", e))?;
+            if !status.success() {
+                return Err(format!("Clipboard command exited with {}", status));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Clipboard task failed: {}", e))?
     }
-    Ok(())
+}
+
+/// Read text directly from the OS clipboard without requiring WebView focus.
+/// Uses native NSPasteboard with changeCount caching on macOS (zero subprocess spawn).
+#[tauri::command]
+pub async fn read_from_clipboard() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let ptr = unsafe { hexforge_read_clipboard() };
+        if ptr.is_null() {
+            return Ok(String::new());
+        }
+        let s = unsafe {
+            let out = std::ffi::CStr::from_ptr(ptr).to_string_lossy().trim().to_string();
+            hexforge_free_string(ptr);
+            out
+        };
+        return Ok(s);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        tokio::task::spawn_blocking(move || {
+            use std::process::Command;
+
+            #[cfg(target_os = "windows")]
+            let output = Command::new("powershell")
+                .args(["-NoProfile", "-Command", "Get-Clipboard"])
+                .output()
+                .map_err(|e| format!("Failed to run Get-Clipboard: {}", e))?;
+
+            #[cfg(not(target_os = "windows"))]
+            let output = Command::new("xclip")
+                .args(["-o", "-selection", "clipboard"])
+                .output()
+                .map_err(|e| format!("Failed to run xclip: {}", e))?;
+
+            if !output.status.success() {
+                return Err(format!("Clipboard read exited with {}", output.status));
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        })
+        .await
+        .map_err(|e| format!("Clipboard task failed: {}", e))?
+    }
+}
+
+/// Capture the active TFT window and run OCR to detect champions, traits, and level
+/// for quick Team Builder import in Overlay / Dashboard.
+#[tauri::command]
+pub async fn capture_tft_board_ocr(
+    image_path: Option<String>,
+    lang: Option<String>,
+) -> Result<crate::augment_scanner::BoardOcrPayload, String> {
+    hlog!("Command: capture_tft_board_ocr(image_path={:?}, lang={:?})", image_path, lang);
+    let res = tokio::task::spawn_blocking(move || {
+        crate::augment_scanner::capture_tft_board_ocr_sync(image_path.as_deref(), lang.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Board capture task failed: {}", e))?;
+    Ok(res)
+}
+
+/// List recorded local round-by-round match telemetry sessions (for Profile Match History).
+#[tauri::command]
+pub fn get_round_sessions(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<Vec<crate::db::MatchRoundSession>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::db::list_round_sessions(&conn, limit.unwrap_or(20)).map_err(|e| e.to_string())
+}
+
+/// Return the currently recording live TFT round session, if any.
+#[tauri::command]
+pub fn get_active_round_session(
+    state: State<'_, AppState>,
+) -> Result<Option<crate::db::MatchRoundSession>, String> {
+    let Some(sid) = crate::round_tracker::get_active_session_id() else {
+        return Ok(None);
+    };
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::db::get_round_session_by_id(&conn, &sid).map_err(|e| e.to_string())
+}
+
+/// Trigger an immediate on-demand round telemetry capture (Stage, Opponent, HP, Gold, Lobby HP).
+#[tauri::command]
+pub async fn capture_round_now(
+    app: tauri::AppHandle,
+) -> Result<Option<crate::db::MatchRoundSession>, String> {
+    crate::round_tracker::capture_round_tick(&app).await
+}
+
+/// Return the latest combat-phase board snapshot (Damage Meter portrait patches + OCR)
+/// captured automatically during PvP combat for 1-click Team Builder import.
+#[tauri::command]
+pub fn get_last_combat_board() -> Option<crate::round_tracker::LastCombatBoardSnapshot> {
+    crate::round_tracker::get_last_combat_board()
+}
+
+/// Delete a local round-tracking session.
+#[tauri::command]
+pub fn delete_round_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    crate::db::delete_round_session(&conn, &session_id).map_err(|e| e.to_string())
 }
 
 /// ── APP UPDATES (GitHub Releases) ────────────────────────
@@ -1452,11 +1615,7 @@ pub async fn check_app_update() -> Result<AppUpdateCheckResult, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let url = "https://api.github.com/repos/hungp1601/TFT-Companion/releases/latest";
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent(format!("HexForge-Companion/{}", current_version))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = shared_http_client();
 
     let resp = client
         .get(url)

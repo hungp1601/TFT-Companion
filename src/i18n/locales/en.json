@@ -1,5 +1,6 @@
 {
   "nav.comps": "Comps",
+  "nav.builder": "Team Builder",
   "nav.items": "Items",
   "nav.augments": "Augments",
   "nav.profile": "Profile",
@@ -13,6 +14,7 @@
   "action.dashboard": "Dashboard",
   "action.scanNow": "Scan",
   "overlay.comps": "Comps",
+  "overlay.builder": "Builder",
   "overlay.items": "Items",
   "overlay.augments": "Augs",
   "overlay.scan": "Scan",

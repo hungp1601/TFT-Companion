@@ -20,15 +20,38 @@ export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
 
   useEffect(() => {
     if (!dragging) return;
+    let rafId: number | null = null;
+    let latestPos: { x: number; y: number } | null = null;
+
     const onMove = (e: PointerEvent) => {
       const nextX = Math.max(0, Math.min(window.innerWidth - 160, e.clientX - offsetRef.current.x));
       const nextY = Math.max(0, Math.min(window.innerHeight - 60, e.clientY - offsetRef.current.y));
-      setPos({ x: nextX, y: nextY });
+      latestPos = { x: nextX, y: nextY };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          if (latestPos) {
+            setPos(latestPos);
+          }
+        });
+      }
     };
-    const onUp = () => setDragging(false);
+    const onUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (latestPos) {
+        setPos(latestPos);
+      }
+      setDragging(false);
+    };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };

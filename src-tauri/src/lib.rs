@@ -13,6 +13,7 @@ mod match_recorder;
 mod meta_data;
 mod overlay;
 mod process_watcher;
+mod round_tracker;
 
 pub struct AppState {
     pub db: Mutex<Connection>,
@@ -87,6 +88,7 @@ pub fn sync_overlay_to_rect(handle: &tauri::AppHandle, x: i32, y: i32, width: i3
     if let Some(overlay) = handle.get_webview_window("overlay") {
         let _ = overlay.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
         let _ = overlay.set_size(tauri::LogicalSize::new(width as f64, height as f64));
+        overlay::set_cached_overlay_origin(x, y);
         overlay::order_front_overlay(&overlay);
         hlog!("Overlay snapped to TFT rect ({},{}) {}x{}", x, y, width, height);
     }
@@ -94,6 +96,7 @@ pub fn sync_overlay_to_rect(handle: &tauri::AppHandle, x: i32, y: i32, width: i3
 
 /// Show overlay window, hide dashboard — called on TFT attach / Launch Overlay.
 pub fn show_overlay(handle: &tauri::AppHandle) {
+    commands::reset_panel_state_cache();
     overlay::set_overlay_visible(true);
     if let Some(dashboard) = handle.get_webview_window("dashboard") {
         let _ = dashboard.hide();
@@ -143,6 +146,7 @@ pub fn show_overlay(handle: &tauri::AppHandle) {
 
 /// Hide overlay window, show dashboard — called on TFT detach.
 pub fn show_dashboard(handle: &tauri::AppHandle) {
+    commands::reset_panel_state_cache();
     overlay::set_overlay_visible(false);
     if let Some(overlay) = handle.get_webview_window("overlay") {
         let _ = overlay.hide();
@@ -242,6 +246,12 @@ pub fn run() {
 
     let asset_cache_root = app_data_dir.join("assets");
     let _ = std::fs::create_dir_all(&asset_cache_root);
+    let asset_http_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .pool_max_idle_per_host(8)
+        .user_agent("HexForge-Companion")
+        .build()
+        .expect("build asset HTTP client");
 
     // Shared flag for the process watcher thread
     let watcher_flag = Arc::new(AtomicBool::new(true));
@@ -249,6 +259,7 @@ pub fn run() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("hexasset", move |_ctx, request, responder| {
             let cache_root = asset_cache_root.clone();
+            let http_client = asset_http_client.clone();
             let rel_path = request.uri().path().trim_start_matches('/').to_string();
             tauri::async_runtime::spawn(async move {
                 // Reject path traversal
@@ -266,7 +277,7 @@ pub fn run() {
                     data
                 } else {
                     let remote_url = format!("https://ddragon.leagueoflegends.com/cdn/{}", rel_path);
-                    match reqwest::get(&remote_url).await {
+                    match http_client.get(&remote_url).send().await {
                         Ok(r) if r.status().is_success() => match r.bytes().await {
                             Ok(b) => {
                                 let vec = b.to_vec();
@@ -330,7 +341,10 @@ pub fn run() {
             augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag.clone());
 
             // Start lightweight automatic match screen recorder
-            match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag);
+            match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag.clone());
+
+            // Start automatic round-by-round telemetry tracker (Win/Loss, Opponent, HP, Gold, Lobby HP)
+            round_tracker::spawn_round_tracker(handle.clone(), watcher_flag);
 
             // On macOS, prompt for Screen Recording permission at most once on first launch
             // if not already granted (never nags on subsequent launches).
@@ -473,6 +487,13 @@ pub fn run() {
             commands::delete_replay,
             commands::open_replay,
             commands::copy_to_clipboard,
+            commands::read_from_clipboard,
+            commands::capture_tft_board_ocr,
+            commands::get_round_sessions,
+            commands::get_active_round_session,
+            commands::get_last_combat_board,
+            commands::capture_round_now,
+            commands::delete_round_session,
             commands::get_app_version,
             commands::check_app_update,
             commands::open_external_url,

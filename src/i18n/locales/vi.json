@@ -1,5 +1,6 @@
 {
   "nav.comps": "Đội hình",
+  "nav.builder": "Ghép bài",
   "nav.items": "Trang bị",
   "nav.augments": "Lõi nâng cấp",
   "nav.profile": "Hồ sơ",
@@ -13,6 +14,7 @@
   "action.dashboard": "Bảng điều khiển",
   "action.scanNow": "Quét Lõi",
   "overlay.comps": "Bài",
+  "overlay.builder": "Ghép bài",
   "overlay.items": "Đồ",
   "overlay.augments": "Lõi",
   "overlay.scan": "Quét",

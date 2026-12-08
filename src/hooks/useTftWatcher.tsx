@@ -60,7 +60,6 @@ async function snapToGameWindow(info: TftWindowInfo): Promise<void> {
 
     await win.setPosition(new LogicalPosition(info.x, info.y));
     await win.setSize(new LogicalSize(info.width, info.height));
-    await win.show();
   } catch {
     // Not in Tauri or API unavailable — silent
   }
@@ -140,38 +139,48 @@ export function useTftWatcher(options?: { autoManageWindow?: boolean }) {
   }, [autoManage]);
 
   useEffect(() => {
+    let active = true;
     let unlistenAttach: (() => void) | undefined;
     let unlistenDetach: (() => void) | undefined;
+    let unlistenClear: (() => void) | undefined;
 
     async function setup() {
       try {
         const { listen } = await import("@tauri-apps/api/event");
 
-        unlistenAttach = await listen<TftStatePayload>(
+        const fnAttach = await listen<TftStatePayload>(
           "tft-attached",
           (event) => handleAttached(event.payload)
         );
+        if (!active) { fnAttach(); return; }
+        unlistenAttach = fnAttach;
 
-        unlistenDetach = await listen<TftStatePayload>(
+        const fnDetach = await listen<TftStatePayload>(
           "tft-detached",
           () => handleDetached()
         );
+        if (!active) { fnDetach(); return; }
+        unlistenDetach = fnDetach;
 
         // Listen for cache-clear events (PUUID cleared after 30s detach)
-        await listen<{ reason: string }>("clear-puuid", () => {
+        const fnClear = await listen<{ reason: string }>("clear-puuid", () => {
           setWindowInfo(null);
         });
+        if (!active) { fnClear(); return; }
+        unlistenClear = fnClear;
       } catch {
         // Not running inside Tauri — skip event listening
-        setState("detached");
+        if (active) setState("detached");
       }
     }
 
     setup();
 
     return () => {
+      active = false;
       unlistenAttach?.();
       unlistenDetach?.();
+      unlistenClear?.();
     };
   }, [handleAttached, handleDetached]);
 

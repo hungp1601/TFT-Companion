@@ -3,6 +3,7 @@ import { GameTooltip } from "./GameTooltip";
 import { loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
+import { normalizeViSearch } from "../utils/vietnameseSearch";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -100,14 +101,14 @@ export function MetaAugmentsPanel({
   };
 
   const grouped = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeViSearch(search);
     const filtered = augments.filter((a) => {
       if (selectedTier !== "All" && a.tier !== selectedTier) return false;
       if (!q) return true;
       return (
-        a.name_vi.toLowerCase().includes(q) ||
-        a.name_en.toLowerCase().includes(q) ||
-        a.api_name.toLowerCase().includes(q)
+        normalizeViSearch(a.name_vi).includes(q) ||
+        normalizeViSearch(a.name_en).includes(q) ||
+        normalizeViSearch(a.api_name).includes(q)
       );
     });
     return TIERS.map((tier) => ({
