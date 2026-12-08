@@ -14,7 +14,23 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.8 (Latest)
+## What's New in v1.0.9 (Latest)
+
+- **Fix Round Tracker Missing Stages & Lobby HP (`AugmentScannerLib.swift`, `round_tracker.rs`, `lobby.rs`)**:
+  - Split background board OCR into 4 targeted HUD strips with per-strip recognition levels, pixel-fingerprint caching, and time throttling (`top` stage/opponent, `stats` level/XP/gold, and `right` lobby HP use `.accurate` with 1.2s–2.0s throttles so short stage tokens like `2-1` and 2-digit HP badges are no longer dropped by Vision `.fast`, while `shop` stays on `.fast` at ~6.5ms with `maxFrameAge=0.20s` to capture rapid roll-downs up to ~4 rolls/sec).
+  - Added `TFT.log` lobby fallback so Round Tracker populates all 8 players, opponent names, lobby HP, win/loss results, and estimated placement even when Riot's Live Client Data API is unavailable on macOS.
+  - Added token-boundary stage parsing and 2-tick confirmation for anomalous stage jumps to reject single-frame OCR glitches, plus 10s Live Client API backoff and sparse diagnostic logging.
+
+### Ghi chú phát hành v1.0.9 (VI)
+
+- **Sửa lỗi Round Tracker chỉ ghi được 1 round & mất HP/Thắng-Thua (`AugmentScannerLib.swift`, `round_tracker.rs`, `lobby.rs`)**:
+  - Tách OCR chạy nền thành 4 vùng HUD riêng biệt có cache hash + giới hạn tần suất theo từng vùng: Stage/Đối thủ, Cấp/XP/Vàng và Lobby HP dùng `.accurate` (throttle 1.2s–2.0s) để đọc chuẩn stage `2-1`, `3-2`… và HP 2 chữ số, trong khi thanh Shop giữ `.fast` (~6.5ms) với `maxFrameAge=0.20s` và burst `250ms` để bắt mượt roll nhanh tới ~4 roll/giây mà vẫn giữ CPU/RAM rất nhẹ.
+  - Bổ sung fallback danh sách lobby từ `TFT.log` giúp ghi đủ 8 người chơi, tên đối thủ, máu lobby, kết quả Thắng/Thua và thứ hạng dự kiến trên macOS.
+  - Thêm kiểm tra ranh giới token & xác nhận 2 tick liên tiếp cho stage bất thường để chặn nhiễu OCR ảo (như `6-6` đầu trận), đồng thời backoff Live Client API 10s và thêm log chẩn đoán gọn nhẹ.
+
+---
+
+## What's New in v1.0.8
 
 - **International PayPal Support (`App.tsx`, `README.md`, `README.vi.md`, `landing/index.html`)**: Added PayPal (`paypal.me/eddypahm`) alongside MoMo / VietQR in the Buy Me a Coffee modal, repository READMEs, and landing page.
 
