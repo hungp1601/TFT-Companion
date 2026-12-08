@@ -72,6 +72,28 @@ pub struct AugmentScanPayload {
     pub elapsed_ms: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoardOcrLine {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub confidence: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoardOcrPayload {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub lines: Vec<BoardOcrLine>,
+    #[serde(default)]
+    pub portrait_patches: Vec<String>,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MacOsPermissionStatus {
     pub is_macos: bool,
@@ -100,7 +122,95 @@ extern "C" {
         prev_hash: *const std::ffi::c_char,
         lang: *const std::ffi::c_char,
     ) -> *mut std::ffi::c_char;
+    fn hexforge_capture_board_ocr(
+        image_path: *const std::ffi::c_char,
+        window_id: u32,
+        lang: *const std::ffi::c_char,
+        fast: bool,
+    ) -> *mut std::ffi::c_char;
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
+}
+
+pub fn capture_tft_board_ocr_sync(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+) -> BoardOcrPayload {
+    capture_tft_board_ocr_with_mode(image_path, lang, false)
+}
+
+pub fn capture_tft_board_ocr_with_mode(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+    fast: bool,
+) -> BoardOcrPayload {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{CStr, CString};
+
+        let window_id = if image_path.is_none() {
+            process_watcher::get_tft_window_rect()
+                .and_then(|r| r.window_id)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let c_img = image_path.and_then(|s| CString::new(s).ok());
+        let c_lang = lang.and_then(|s| CString::new(s).ok());
+
+        let ptr = unsafe {
+            hexforge_capture_board_ocr(
+                c_img.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+                window_id,
+                c_lang.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+                fast,
+            )
+        };
+        if ptr.is_null() {
+            return BoardOcrPayload {
+                ok: false,
+                error: Some("Board capture OCR returned null".into()),
+                lines: vec![],
+                portrait_patches: vec![],
+                image_width: 0,
+                image_height: 0,
+                elapsed_ms: 0,
+            };
+        }
+        let json_str = unsafe {
+            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            hexforge_free_string(ptr);
+            s
+        };
+        match serde_json::from_str::<BoardOcrPayload>(&json_str) {
+            Ok(payload) => payload,
+            Err(e) => BoardOcrPayload {
+                ok: false,
+                error: Some(format!("Invalid board OCR JSON: {}", e)),
+                lines: vec![],
+                portrait_patches: vec![],
+                image_width: 0,
+                image_height: 0,
+                elapsed_ms: 0,
+            },
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (image_path, lang, fast);
+        BoardOcrPayload {
+            ok: false,
+            error: Some(
+                "Capture OCR trực tiếp hiện hỗ trợ trên macOS. Trên Windows/Linux, dùng nút Dán từ Clipboard (02...TFTSet19)."
+                    .into(),
+            ),
+            lines: vec![],
+            portrait_patches: vec![],
+            image_width: 0,
+            image_height: 0,
+            elapsed_ms: 0,
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -645,7 +755,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             if !is_auto_scan_enabled() {
                 continue;
             }
-            if !process_watcher::is_tft_process_running() || !process_watcher::is_tft_window_on_screen() {
+            if !process_watcher::is_tft_process_running() || !process_watcher::is_tft_game_window_on_screen() {
                 // Immediately hide augment/item cards when TFT is minimized or on a hidden Space
                 if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || !last_signature.is_empty() {
                     last_signature.clear();

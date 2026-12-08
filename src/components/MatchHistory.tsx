@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApi } from "../hooks/useApi";
 import { useI18n } from "../i18n";
 import {
@@ -8,6 +8,7 @@ import {
   type DDragonAssets,
 } from "./MetaCompsPanel";
 import { GameTooltip } from "./GameTooltip";
+import { MatchRoundDetail, type MatchRoundSession } from "./MatchRoundDetail";
 
 interface MatchUnit {
   character_id: string;
@@ -97,10 +98,86 @@ export function MatchHistory() {
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("ALL");
+  const [roundSessions, setRoundSessions] = useState<MatchRoundSession[]>([]);
+  const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
+  const [expandedLocalId, setExpandedLocalId] = useState<string | null>(null);
 
   useEffect(() => {
     loadDDragonAssets().then(setAssets).catch(() => {});
   }, []);
+
+  // Load recorded local round sessions (SQLite) + listen for live updates
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const loadSessions = async () => {
+      try {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        const { invoke } = await import("@tauri-apps/api/core");
+        const list = await invoke<MatchRoundSession[]>("get_round_sessions", { limit: 30 });
+        setRoundSessions(Array.isArray(list) ? list : []);
+      } catch {
+        // Ignore in browser preview
+      }
+    };
+    loadSessions();
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen("round-tracker-updated", () => {
+          void loadSessions();
+        })
+      )
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // Auto-match local recorded sessions to Riot DetailedMatch cards by match_id or timestamp proximity (±55 min)
+  const { sessionByMatchId, unmatchedSessions } = useMemo(() => {
+    const map: Record<string, MatchRoundSession> = {};
+    const used = new Set<string>();
+    const matchList = matches ?? [];
+
+    for (const m of matchList) {
+      const mMs = m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime;
+      let hit = roundSessions.find(
+        (s) => !used.has(s.session_id) && s.matched_match_id === m.match_id
+      );
+      if (!hit) {
+        let bestDiff = 55 * 60 * 1000;
+        for (const s of roundSessions) {
+          if (used.has(s.session_id) || s.rounds.length === 0) continue;
+          const diff = Math.abs(s.started_at - mMs);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            hit = s;
+          }
+        }
+      }
+      if (hit) {
+        map[m.match_id] = hit;
+        used.add(hit.session_id);
+      }
+    }
+
+    const unmatched = roundSessions.filter(
+      (s) => !used.has(s.session_id) && s.rounds.length > 0
+    );
+    return { sessionByMatchId: map, unmatchedSessions: unmatched };
+  }, [matches, roundSessions]);
+
+  const handleDeleteLocalSession = async (sessionId: string) => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("delete_round_session", { sessionId });
+      setRoundSessions((prev) => prev.filter((s) => s.session_id !== sessionId));
+    } catch {
+      // ignore
+    }
+  };
 
   const handleCopy = async (m: DetailedMatch) => {
     if (!assets) return;
@@ -112,6 +189,65 @@ export function MatchHistory() {
     setTimeout(() => setCopiedId((prev) => (prev === m.match_id ? null : prev)), 1800);
   };
 
+  const {
+    todayMatches,
+    todayCount,
+    todayAvg,
+    todayTop4,
+    todayLpDelta,
+    hasTodayLp,
+    rankedCount,
+    normalCount,
+    doubleUpCount,
+  } = useMemo(() => {
+    const list = matches ?? [];
+    const today = list.filter((m) => isMatchToday(m.game_datetime));
+    const count = today.length;
+    const avg =
+      count > 0
+        ? (today.reduce((acc, m) => acc + m.placement, 0) / count).toFixed(2)
+        : "—";
+    const top4 =
+      count > 0
+        ? Math.round((today.filter((m) => m.placement <= 4).length / count) * 100)
+        : 0;
+    const lpDelta = today.reduce(
+      (acc, m) => acc + (typeof m.lp_delta === "number" ? m.lp_delta : 0),
+      0
+    );
+    const hasLp = today.some((m) => typeof m.lp_delta === "number" && m.lp_delta !== 0);
+    return {
+      todayMatches: today,
+      todayCount: count,
+      todayAvg: avg,
+      todayTop4: top4,
+      todayLpDelta: lpDelta,
+      hasTodayLp: hasLp,
+      rankedCount: list.filter((m) => m.queue_id === 1100).length,
+      normalCount: list.filter((m) => m.queue_id === 1090).length,
+      doubleUpCount: list.filter((m) => m.queue_id === 1160).length,
+    };
+  }, [matches]);
+
+  const filteredMatches = useMemo(() => {
+    const list = matches ?? [];
+    return list
+      .filter((m) => {
+        if (queueFilter === "TODAY") return isMatchToday(m.game_datetime);
+        if (queueFilter === "ALL") return true;
+        return queueCategory(m.queue_id) === queueFilter;
+      })
+      .map((m) => ({
+        match: m,
+        sortedUnits: [...m.units].sort((a, b) => {
+          const aCost = assets?.champions[a.character_id]?.tier ?? 1;
+          const bCost = assets?.champions[b.character_id]?.tier ?? 1;
+          if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+          return bCost - aCost;
+        }),
+      }));
+  }, [matches, queueFilter, assets]);
+
   if (loading) {
     return <div className="hex-loading-pulse" />;
   }
@@ -121,32 +257,6 @@ export function MatchHistory() {
       <div className="hex-empty-state">{t("profile.noMatches")}</div>
     );
   }
-
-  const todayMatches = matches.filter((m) => isMatchToday(m.game_datetime));
-  const todayCount = todayMatches.length;
-  const todayAvg =
-    todayCount > 0
-      ? (todayMatches.reduce((acc, m) => acc + m.placement, 0) / todayCount).toFixed(2)
-      : "—";
-  const todayTop4 =
-    todayCount > 0
-      ? Math.round((todayMatches.filter((m) => m.placement <= 4).length / todayCount) * 100)
-      : 0;
-  const todayLpDelta = todayMatches.reduce(
-    (acc, m) => acc + (typeof m.lp_delta === "number" ? m.lp_delta : 0),
-    0
-  );
-  const hasTodayLp = todayMatches.some((m) => typeof m.lp_delta === "number" && m.lp_delta !== 0);
-
-  const rankedCount = matches.filter((m) => m.queue_id === 1100).length;
-  const normalCount = matches.filter((m) => m.queue_id === 1090).length;
-  const doubleUpCount = matches.filter((m) => m.queue_id === 1160).length;
-
-  const filteredMatches = matches.filter((m) => {
-    if (queueFilter === "TODAY") return isMatchToday(m.game_datetime);
-    if (queueFilter === "ALL") return true;
-    return queueCategory(m.queue_id) === queueFilter;
-  });
 
   const queueLabel = (qId: number): string => {
     const cat = queueCategory(qId);
@@ -245,22 +355,85 @@ export function MatchHistory() {
           )}
         </div>
       </div>
+      {/* Unmatched Local Round Sessions (just finished / live / Normal) */}
+      {unmatchedSessions.length > 0 && (
+        <div className="rh-local-box">
+          <div className="rh-local-head">
+            <h4 className="rh-local-title">
+              Nhật ký Round vừa ghi nhận ({unmatchedSessions.length} trận)
+            </h4>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+              Tự động ghép vào lịch sử đấu khi Riot đồng bộ trận
+            </span>
+          </div>
+          {unmatchedSessions.slice(0, 5).map((sess) => {
+            const isOpen = expandedLocalId === sess.session_id;
+            const wins = sess.rounds.filter((r) => r.result === "WIN").length;
+            const losses = sess.rounds.filter((r) => r.result === "LOSS").length;
+            return (
+              <div key={sess.session_id} className="rh-match-card-wrap">
+                <div className="rh-local-row">
+                  <div className="rh-summary-pills">
+                    {sess.final_placement != null && (
+                      <span
+                        className="hex-placement-badge"
+                        style={{
+                          background: placementColor(sess.final_placement),
+                          color: "#0b0e17",
+                        }}
+                      >
+                        #{sess.final_placement}
+                      </span>
+                    )}
+                    <span className="rh-pill">
+                      {new Date(sess.started_at).toLocaleString()}
+                    </span>
+                    <span className="rh-pill rh-pill-win">{wins}W</span>
+                    <span className="rh-pill rh-pill-loss">{losses}L</span>
+                    <span className="rh-pill">{sess.rounds.length} round</span>
+                  </div>
+                  <div className="rh-summary-pills">
+                    <button
+                      type="button"
+                      className="rh-toggle-btn"
+                      onClick={() =>
+                        setExpandedLocalId((cur) =>
+                          cur === sess.session_id ? null : sess.session_id
+                        )
+                      }
+                    >
+                      {isOpen ? "Ẩn chi tiết" : "Xem từng Round"}
+                    </button>
+                    <button
+                      type="button"
+                      className="hex-small-btn"
+                      onClick={() => void handleDeleteLocalSession(sess.session_id)}
+                      title="Xóa bản ghi local"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+                {isOpen && <MatchRoundDetail session={sess} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div className="hex-match-list">
         {filteredMatches.length === 0 && (
           <div className="hex-empty-state">{t("profile.noMatches")}</div>
         )}
-        {filteredMatches.map((m) => {
-          const sortedUnits = [...m.units].sort((a, b) => {
-            const aCost = assets?.champions[a.character_id]?.tier ?? 1;
-            const bCost = assets?.champions[b.character_id]?.tier ?? 1;
-            if (b.items.length !== a.items.length) return b.items.length - a.items.length;
-            return bCost - aCost;
-          });
+        {filteredMatches.map(({ match: m, sortedUnits }) => {
           const mins = m.game_duration > 0 ? `${Math.round(m.game_duration / 60)}m` : "";
           const isRanked = m.queue_id === 1100;
+          const matchedSession = sessionByMatchId[m.match_id];
+          const isRoundsOpen = expandedMatchId === m.match_id;
 
           return (
-            <div key={m.match_id} className="hex-match-card">
+            <div key={m.match_id} className="rh-match-card-wrap">
+            <div className="hex-match-card">
               <div className="hex-match-meta-col">
                 <div className="hex-match-top-line">
                   <span
@@ -361,6 +534,23 @@ export function MatchHistory() {
                 })}
               </div>
 
+              {matchedSession && (
+                <button
+                  type="button"
+                  className="rh-toggle-btn"
+                  onClick={() =>
+                    setExpandedMatchId((cur) => (cur === m.match_id ? null : m.match_id))
+                  }
+                  aria-expanded={isRoundsOpen}
+                  title={`Xem chi tiết ${matchedSession.rounds.length} round (Thắng/Thua, Máu, Vàng, Lobby)`}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                  </svg>
+                  <span>{isRoundsOpen ? "Ẩn" : `${matchedSession.rounds.length}R`}</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 className={`hex-copy-code-btn ${copiedId === m.match_id ? "hex-copy-code-done" : ""}`}
@@ -380,6 +570,10 @@ export function MatchHistory() {
                   </svg>
                 )}
               </button>
+            </div>
+            {matchedSession && isRoundsOpen && (
+              <MatchRoundDetail session={matchedSession} />
+            )}
             </div>
           );
         })}

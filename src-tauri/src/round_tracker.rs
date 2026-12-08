@@ -1,0 +1,740 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, OnceLock,
+};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::augment_scanner::{self, BoardOcrLine};
+use crate::db::{self, LobbyHpSnapshot, MatchRoundSession};
+use crate::{hlog, process_watcher, AppState};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LastCombatBoardSnapshot {
+    pub stage: String,
+    pub opponent: String,
+    pub level: Option<i64>,
+    pub portrait_patches: Vec<String>,
+    pub lines: Vec<BoardOcrLine>,
+    pub captured_at: i64,
+}
+
+static LAST_COMBAT_BOARD: Mutex<Option<LastCombatBoardSnapshot>> = Mutex::new(None);
+
+pub fn get_last_combat_board() -> Option<LastCombatBoardSnapshot> {
+    LAST_COMBAT_BOARD.lock().ok().and_then(|g| g.clone())
+}
+
+#[derive(Debug, Default)]
+struct ActiveTrackerState {
+    session_id: Option<String>,
+    session_persisted: bool,
+    started_at: i64,
+    self_riot_id: String,
+    self_short_name: String,
+    lobby_players: Vec<String>,
+    last_stage: Option<String>,
+    last_self_hp: Option<i64>,
+    last_self_level: Option<i64>,
+    stage_roll_count: i64,
+    stage_leveled_up: bool,
+    last_shop_tokens: Vec<String>,
+    last_lobby_hp: HashMap<String, i64>,
+    last_persisted_sig: String,
+    missed_live_ticks: u32,
+}
+
+static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
+static LIVE_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+
+fn shared_live_client() -> Option<&'static reqwest::Client> {
+    LIVE_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .timeout(Duration::from_secs(2))
+                .pool_max_idle_per_host(2)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn norm_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn short_name(riot_id: &str) -> String {
+    riot_id.split('#').next().unwrap_or(riot_id).trim().to_string()
+}
+
+fn is_pve_stage(stage: &str) -> bool {
+    let mut parts = stage.split('-');
+    let s: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let r: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    s == 1 || r == 7
+}
+
+fn extract_stage(lines: &[BoardOcrLine]) -> Option<String> {
+    for line in lines {
+        if line.y > 0.16 || line.x < 0.20 || line.x > 0.80 {
+            continue;
+        }
+        let cleaned = line.text.trim();
+        let bytes = cleaned.as_bytes();
+        for i in 0..bytes.len() {
+            if bytes[i].is_ascii_digit()
+                && i + 2 < bytes.len()
+                && bytes[i + 1] == b'-'
+                && bytes[i + 2].is_ascii_digit()
+            {
+                let s = (bytes[i] - b'0') as i32;
+                let r = (bytes[i + 2] - b'0') as i32;
+                if (1..=8).contains(&s) && (1..=7).contains(&r) {
+                    return Some(format!("{}-{}", s, r));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_level(lines: &[BoardOcrLine]) -> Option<i64> {
+    for line in lines {
+        if line.y < 0.72 || line.x > 0.30 {
+            continue;
+        }
+        let lower = line.text.to_lowercase();
+        if lower.contains("lv") || lower.contains("cấp") || lower.contains("cap") || lower.contains("level") {
+            let digits: String = lower.chars().filter(|c| c.is_ascii_digit()).collect();
+            if let Ok(lv) = digits.parse::<i64>() {
+                if (1..=10).contains(&lv) {
+                    return Some(lv);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_xp(lines: &[BoardOcrLine]) -> String {
+    // XP indicator sits next to "Cấp X" near bottom-left (x: 0.16..0.34, y: 0.76..0.88), e.g. "8/10"
+    for line in lines {
+        if line.y < 0.75 || line.y > 0.89 || line.x < 0.16 || line.x > 0.34 {
+            continue;
+        }
+        let cleaned = line.text.trim();
+        if let Some((a, b)) = cleaned.split_once('/') {
+            let ca: String = a.chars().filter(|c| c.is_ascii_digit()).collect();
+            let cb: String = b.chars().filter(|c| c.is_ascii_digit()).collect();
+            if let (Ok(na), Ok(nb)) = (ca.parse::<i64>(), cb.parse::<i64>()) {
+                if (0..=120).contains(&na) && (2..=120).contains(&nb) && na <= nb {
+                    return format!("{}/{}", na, nb);
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
+    // Shop champion names sit along the bottom strip (y >= 0.93, x: 0.24..0.88)
+    let mut tokens: Vec<String> = lines
+        .iter()
+        .filter(|l| l.y >= 0.92 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.45)
+        .map(|l| norm_name(&l.text))
+        .filter(|s| s.len() >= 3 && !s.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    tokens.sort();
+    tokens.dedup();
+    tokens
+}
+
+fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
+    // Gold counter sits right above the Shop bar near bottom-center (x: 0.44..0.58, y: 0.78..0.88)
+    // Note: Vision OCR often prefixes the gold coin icon as "• 39" or "0 39".
+    let mut best: Option<(f64, i64)> = None;
+    for line in lines {
+        if line.y < 0.76 || line.y > 0.90 || line.x < 0.44 || line.x > 0.57 {
+            continue;
+        }
+        let trimmed = line.text.trim();
+        if trimmed.contains('%') || trimmed.contains('/') {
+            continue;
+        }
+        let num_tok = trimmed
+            .split_whitespace()
+            .rev()
+            .find(|tok| !tok.is_empty() && tok.chars().all(|c| c.is_ascii_digit()));
+        if let Some(tok) = num_tok {
+            if let Ok(val) = tok.parse::<i64>() {
+                if (0..=250).contains(&val) {
+                    let dist = (line.x - 0.51).abs();
+                    if best.map(|(d, _)| dist < d).unwrap_or(true) {
+                        best = Some((dist, val));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+fn extract_opponent(
+    lines: &[BoardOcrLine],
+    lobby_players: &[String],
+    self_short: &str,
+) -> Option<String> {
+    let self_norm = norm_name(self_short);
+    for line in lines {
+        if line.y > 0.18 || line.x < 0.20 || line.x > 0.80 {
+            continue;
+        }
+        let ln = norm_name(&line.text);
+        if ln.len() < 2 {
+            continue;
+        }
+        for p in lobby_players {
+            let p_short = short_name(p);
+            let pn = norm_name(&p_short);
+            if pn.len() < 2 || pn == self_norm {
+                continue;
+            }
+            if ln.contains(&pn) || (ln.len() >= 4 && pn.contains(&ln)) {
+                return Some(p_short);
+            }
+        }
+    }
+    None
+}
+
+fn extract_lobby_hp(
+    lines: &[BoardOcrLine],
+    lobby_players: &[String],
+    self_short: &str,
+    prev_lobby_hp: &HashMap<String, i64>,
+) -> Vec<LobbyHpSnapshot> {
+    // Right sidebar holds the 8 tactician portraits + names + HP (x >= 0.74, y: 0.10..0.90)
+    let sidebar: Vec<&BoardOcrLine> = lines
+        .iter()
+        .filter(|l| l.x >= 0.74 && l.y >= 0.10 && l.y <= 0.90)
+        .collect();
+
+    if sidebar.is_empty() {
+        return Vec::new();
+    }
+
+    let mut hp_lines: Vec<(f64, i64)> = Vec::new();
+    let mut name_lines: Vec<(f64, String)> = Vec::new();
+    let mut matched: HashMap<String, i64> = HashMap::new();
+
+    for l in &sidebar {
+        let t = l.text.trim();
+        if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(hp) = t.parse::<i64>() {
+                if (0..=135).contains(&hp) {
+                    hp_lines.push((l.y, hp));
+                    continue;
+                }
+            }
+        }
+        // Handle merged "PlayerName 73" on a single OCR line
+        let parts: Vec<&str> = t.split_whitespace().collect();
+        if parts.len() >= 2 {
+            if let Some(last) = parts.last() {
+                if last.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(hp) = last.parse::<i64>() {
+                        if (0..=135).contains(&hp) {
+                            let name_part = parts[..parts.len() - 1].join(" ");
+                            name_lines.push((l.y, name_part));
+                            hp_lines.push((l.y, hp));
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        if t.len() >= 2 {
+            name_lines.push((l.y, t.to_string()));
+        }
+    }
+
+    if hp_lines.is_empty() {
+        return Vec::new();
+    }
+
+    let self_norm = norm_name(self_short);
+    let mut used_hp_indices = std::collections::HashSet::new();
+
+    for (ny, raw_name) in &name_lines {
+        let nn = norm_name(raw_name);
+        if nn.len() < 2 {
+            continue;
+        }
+        // Find matching lobby player
+        let player_match = lobby_players.iter().find(|p| {
+            let pn = norm_name(&short_name(p));
+            !pn.is_empty() && (nn.contains(&pn) || (nn.len() >= 3 && pn.contains(&nn)))
+        });
+        let display = match player_match {
+            Some(p) => short_name(p),
+            None => continue,
+        };
+
+        // Pair with closest HP line vertically (within 0.055 normalized height)
+        let closest_hp = hp_lines
+            .iter()
+            .enumerate()
+            .filter(|(idx, (hy, _))| !used_hp_indices.contains(idx) && (*hy - *ny).abs() <= 0.055)
+            .min_by(|(_, (hy1, _)), (_, (hy2, _))| {
+                (*hy1 - *ny)
+                    .abs()
+                    .partial_cmp(&(*hy2 - *ny).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+
+        if let Some((idx, (_, hp))) = closest_hp {
+            used_hp_indices.insert(idx);
+            matched.insert(display, *hp);
+        }
+    }
+
+    // TFT renders your own row in the right sidebar with an enlarged portrait + bold HP
+    // and NO name text next to it. Pair the remaining unmatched HP number to `self_short`.
+    if !self_short.is_empty() && !matched.contains_key(self_short) {
+        if let Some((_, (_, self_hp_val))) = hp_lines
+            .iter()
+            .enumerate()
+            .find(|(idx, _)| !used_hp_indices.contains(idx))
+        {
+            matched.insert(self_short.to_string(), *self_hp_val);
+        }
+    }
+
+    if matched.is_empty() {
+        return Vec::new();
+    }
+
+    let mut snapshots: Vec<LobbyHpSnapshot> = lobby_players
+        .iter()
+        .map(|p| {
+            let name = short_name(p);
+            let is_self = !self_norm.is_empty() && norm_name(&name) == self_norm;
+            let hp = matched
+                .get(&name)
+                .copied()
+                .or_else(|| prev_lobby_hp.get(&name).copied())
+                .unwrap_or(100);
+            let hp_delta = prev_lobby_hp.get(&name).map(|prev| hp - *prev);
+            LobbyHpSnapshot {
+                name,
+                hp,
+                hp_delta,
+                is_self,
+                eliminated: hp <= 0,
+            }
+        })
+        .collect();
+
+    snapshots.sort_by(|a, b| b.hp.cmp(&a.hp).then_with(|| a.name.cmp(&b.name)));
+    snapshots
+}
+
+struct LiveClientSnapshot {
+    self_riot_id: String,
+    lobby_players: Vec<String>,
+    gold: Option<i64>,
+    level: Option<i64>,
+}
+
+async fn poll_live_client_api() -> Option<LiveClientSnapshot> {
+    let client = shared_live_client()?;
+
+    let resp = client
+        .get("https://127.0.0.1:2999/liveclientdata/playerlist")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let arr = resp.json::<serde_json::Value>().await.ok()?;
+    let list = arr.as_array()?;
+    if list.is_empty() {
+        return None;
+    }
+
+    let mut lobby_players = Vec::new();
+    for item in list {
+        let g = item.get("riotIdGameName").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let t = item.get("riotIdTagLine").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let full = if !g.is_empty() && !t.is_empty() {
+            format!("{}#{}", g, t)
+        } else if !g.is_empty() {
+            g.to_string()
+        } else {
+            item.get("riotId")
+                .or_else(|| item.get("summonerName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        if !full.is_empty() {
+            lobby_players.push(full);
+        }
+    }
+
+    let (name_res, active_res) = tokio::join!(
+        client.get("https://127.0.0.1:2999/liveclientdata/activeplayername").send(),
+        client.get("https://127.0.0.1:2999/liveclientdata/activeplayer").send(),
+    );
+
+    let active_name = match name_res {
+        Ok(r) if r.status().is_success() => r.json::<String>().await.unwrap_or_default(),
+        _ => String::new(),
+    };
+
+    let (gold, level) = match active_res {
+        Ok(r) if r.status().is_success() => {
+            if let Ok(v) = r.json::<serde_json::Value>().await {
+                let g = v.get("currentGold").and_then(|x| x.as_f64()).map(|x| x.round() as i64);
+                let l = v.get("level").and_then(|x| x.as_i64());
+                (g, l)
+            } else {
+                (None, None)
+            }
+        }
+        _ => (None, None),
+    };
+
+    Some(LiveClientSnapshot {
+        self_riot_id: active_name,
+        lobby_players,
+        gold,
+        level,
+    })
+}
+
+/// Perform a single round-tracking tick (also called on-demand via `capture_round_now`).
+pub async fn capture_round_tick(app: &AppHandle) -> Result<Option<MatchRoundSession>, String> {
+    capture_round_tick_internal(app, false, true).await
+}
+
+async fn capture_round_tick_internal(
+    app: &AppHandle,
+    fast_ocr: bool,
+    return_session: bool,
+) -> Result<Option<MatchRoundSession>, String> {
+    let live = poll_live_client_api().await;
+
+    let Some(live_snap) = live else {
+        // Check if we had an active session and game ended
+        let ended_info = {
+            let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(st) = guard.as_mut() {
+                st.missed_live_ticks += 1;
+                if st.missed_live_ticks >= 4 {
+                    let sid = st.session_id.clone();
+                    let placement = compute_placement(&st.last_lobby_hp, &st.self_short_name);
+                    *guard = None;
+                    sid.map(|id| (id, placement))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((sid, placement)) = ended_info {
+            let state = app.state::<AppState>();
+            if let Ok(conn) = state.db.lock() {
+                let _ = db::finish_round_session(&conn, &sid, now_ms(), placement);
+            };
+            hlog!("RoundTracker: session {} ended (est. placement {:?})", sid, placement);
+            let _ = app.emit("round-tracker-updated", &sid);
+        }
+        return Ok(None);
+    };
+
+    // Ensure session exists & detect if session metadata needs persisting
+    let (session_id, need_session_upsert, self_short, lobby_players, prev_hp, prev_lobby) = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let st = guard.get_or_insert_with(|| ActiveTrackerState {
+            session_id: Some(format!("sess_{}", now_ms())),
+            started_at: now_ms(),
+            self_riot_id: live_snap.self_riot_id.clone(),
+            self_short_name: short_name(&live_snap.self_riot_id),
+            lobby_players: live_snap.lobby_players.clone(),
+            ..Default::default()
+        });
+        st.missed_live_ticks = 0;
+        let mut dirty = !st.session_persisted;
+        if st.self_riot_id.is_empty() && !live_snap.self_riot_id.is_empty() {
+            st.self_riot_id = live_snap.self_riot_id.clone();
+            st.self_short_name = short_name(&live_snap.self_riot_id);
+            dirty = true;
+        }
+        if st.lobby_players.len() < live_snap.lobby_players.len() {
+            st.lobby_players = live_snap.lobby_players.clone();
+            dirty = true;
+        }
+        if dirty {
+            st.session_persisted = true;
+        }
+        (
+            st.session_id.clone().unwrap_or_else(|| format!("sess_{}", now_ms())),
+            dirty,
+            st.self_short_name.clone(),
+            st.lobby_players.clone(),
+            st.last_self_hp,
+            st.last_lobby_hp.clone(),
+        )
+    };
+
+    // Only upsert session record when created or lobby players/self name updated
+    if need_session_upsert {
+        let state = app.state::<AppState>();
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::upsert_round_session(
+                &conn,
+                &session_id,
+                &live_snap.self_riot_id,
+                now_ms(),
+                &lobby_players,
+            );
+        };
+    }
+
+    // Run macOS OCR snapshot on blocking thread (downscaled + fast mode for background polling)
+    let ocr_payload = tokio::task::spawn_blocking(move || {
+        augment_scanner::capture_tft_board_ocr_with_mode(None, None, fast_ocr)
+    })
+    .await
+    .ok();
+
+    let (stage_opt, opponent, ocr_gold, ocr_level, xp_text, shop_tokens, lobby_hp, combat_patches, combat_lines) = match ocr_payload {
+        Some(p) if p.ok => {
+            let st = extract_stage(&p.lines);
+            let opp = extract_opponent(&p.lines, &lobby_players, &self_short).unwrap_or_default();
+            let g = extract_gold(&p.lines);
+            let lv = extract_level(&p.lines);
+            let xp = extract_xp(&p.lines);
+            let shop = extract_shop_tokens(&p.lines);
+            let lhp = extract_lobby_hp(&p.lines, &lobby_players, &self_short, &prev_lobby);
+            (st, opp, g, lv, xp, shop, lhp, p.portrait_patches, p.lines)
+        }
+        _ => (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+    };
+
+    let stage = match stage_opt {
+        Some(s) => s,
+        None => {
+            return Ok(if return_session {
+                get_active_session_from_db(app, &session_id)
+            } else {
+                None
+            });
+        }
+    };
+
+    // During active PvP combat (opponent banner visible), cache Damage Meter portrait patches
+    // so Overlay Team Builder can auto-fill the fielded board in 1 click during planning phase.
+    if !opponent.is_empty() && !combat_patches.is_empty() {
+        let snap = LastCombatBoardSnapshot {
+            stage: stage.clone(),
+            opponent: opponent.clone(),
+            level: live_snap.level.or(ocr_level),
+            portrait_patches: combat_patches,
+            lines: combat_lines,
+            captured_at: now_ms(),
+        };
+        if let Ok(mut guard) = LAST_COMBAT_BOARD.lock() {
+            let should_emit = guard
+                .as_ref()
+                .map(|prev| prev.stage != snap.stage || prev.portrait_patches.len() < snap.portrait_patches.len())
+                .unwrap_or(true);
+            *guard = Some(snap);
+            if should_emit {
+                let _ = app.emit("combat-board-captured", &stage);
+            }
+        }
+    }
+
+    let self_hp = lobby_hp.iter().find(|x| x.is_self).map(|x| x.hp);
+    let hp_delta = match (self_hp, prev_hp) {
+        (Some(cur), Some(prev)) => Some(cur - prev),
+        _ => None,
+    };
+
+    let result = if is_pve_stage(&stage) {
+        "PVE".to_string()
+    } else if let Some(delta) = hp_delta {
+        if delta < 0 {
+            "LOSS".to_string()
+        } else {
+            "WIN".to_string()
+        }
+    } else {
+        "UNKNOWN".to_string()
+    };
+
+    let gold = live_snap.gold.or(ocr_gold);
+    let level = live_snap.level.or(ocr_level);
+
+    // Build compact change signature so unchanged ticks skip SQLite writes & frontend IPC events
+    let lobby_sig: String = lobby_hp
+        .iter()
+        .map(|p| format!("{}:{}", p.name, p.hp))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    // Update in-memory state: track stage transitions, level-ups, and rerolls within the same stage
+    let (roll_count, leveled_up, changed) = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cur_rolls = 0;
+        let mut cur_lv_up = false;
+        let mut is_dirty = true;
+        if let Some(st) = guard.as_mut() {
+            let stage_changed = st.last_stage.as_deref() != Some(&stage);
+            if stage_changed {
+                st.last_stage = Some(stage.clone());
+                st.stage_roll_count = 0;
+                st.stage_leveled_up = false;
+                st.last_shop_tokens = shop_tokens.clone();
+            } else if shop_tokens.len() >= 2 && !st.last_shop_tokens.is_empty() {
+                let new_tokens = shop_tokens
+                    .iter()
+                    .filter(|t| !st.last_shop_tokens.contains(t))
+                    .count();
+                if new_tokens >= 2 {
+                    st.stage_roll_count += 1;
+                    st.last_shop_tokens = shop_tokens.clone();
+                }
+            } else if st.last_shop_tokens.is_empty() && !shop_tokens.is_empty() {
+                st.last_shop_tokens = shop_tokens.clone();
+            }
+
+            if let Some(lv) = level {
+                if let Some(prev_lv) = st.last_self_level {
+                    if lv > prev_lv {
+                        st.stage_leveled_up = true;
+                    }
+                }
+                st.last_self_level = Some(lv);
+            }
+
+            if let Some(hp) = self_hp {
+                st.last_self_hp = Some(hp);
+            }
+            for entry in &lobby_hp {
+                st.last_lobby_hp.insert(entry.name.clone(), entry.hp);
+            }
+            cur_rolls = st.stage_roll_count;
+            cur_lv_up = st.stage_leveled_up;
+
+            let sig = format!(
+                "{}|{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+                stage, result, opponent, self_hp, gold, level, xp_text, cur_rolls, cur_lv_up, lobby_sig
+            );
+            is_dirty = st.last_persisted_sig != sig;
+            if is_dirty {
+                st.last_persisted_sig = sig;
+            }
+        }
+        (cur_rolls, cur_lv_up, is_dirty)
+    };
+
+    // Only write to SQLite and notify WebViews when round telemetry actually changed
+    if changed {
+        let state = app.state::<AppState>();
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::upsert_match_round(
+                &conn,
+                &session_id,
+                &stage,
+                &result,
+                &opponent,
+                self_hp,
+                hp_delta,
+                gold,
+                level,
+                &xp_text,
+                roll_count,
+                leveled_up,
+                &lobby_hp,
+                now_ms(),
+            );
+        };
+        let _ = app.emit("round-tracker-updated", &session_id);
+    }
+
+    Ok(if return_session {
+        get_active_session_from_db(app, &session_id)
+    } else {
+        None
+    })
+}
+
+fn compute_placement(lobby_hp: &HashMap<String, i64>, self_short: &str) -> Option<i64> {
+    if lobby_hp.is_empty() || self_short.is_empty() {
+        return None;
+    }
+    let self_norm = norm_name(self_short);
+    let self_hp = lobby_hp
+        .iter()
+        .find(|(k, _)| norm_name(k) == self_norm)
+        .map(|(_, v)| *v)?;
+    let higher = lobby_hp.values().filter(|&&hp| hp > self_hp).count();
+    Some((higher as i64) + 1)
+}
+
+fn get_active_session_from_db(app: &AppHandle, session_id: &str) -> Option<MatchRoundSession> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().ok()?;
+    db::get_round_session_by_id(&conn, session_id).ok().flatten()
+}
+
+pub fn get_active_session_id() -> Option<String> {
+    ACTIVE_STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|s| s.session_id.clone()))
+}
+
+/// Spawn background round tracker that automatically records round telemetry while TFT is running.
+pub fn spawn_round_tracker(app: AppHandle, running: Arc<AtomicBool>) {
+    tauri::async_runtime::spawn(async move {
+        hlog!("RoundTracker: background service started");
+        while running.load(Ordering::Relaxed) {
+            #[cfg(target_os = "macos")]
+            let in_match = process_watcher::get_tft_game_window_id().is_some();
+            #[cfg(not(target_os = "macos"))]
+            let in_match = process_watcher::is_tft_process_running();
+
+            if in_match {
+                let _ = capture_round_tick_internal(&app, true, false).await;
+                tokio::time::sleep(Duration::from_millis(3000)).await;
+            } else {
+                // If TFT match ended while a session was active, finalize it
+                let active_sid = get_active_session_id();
+                if active_sid.is_some() {
+                    let _ = capture_round_tick_internal(&app, true, false).await;
+                }
+                tokio::time::sleep(Duration::from_secs(6)).await;
+            }
+        }
+    });
+}

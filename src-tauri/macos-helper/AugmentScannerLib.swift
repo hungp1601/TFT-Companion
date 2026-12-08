@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CoreGraphics
 import ImageIO
 import Vision
@@ -118,6 +119,40 @@ private func looksLikeAugmentHeader(_ text: String) -> Bool {
         "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren"
     ]
     return keywords.contains { lower.contains($0) }
+}
+
+/// Loose pre-filter for 2-stage header gating: decides if `.fast` OCR output could possibly be
+/// a Vietnamese/English augment or armory header that warrants `.accurate` confirmation.
+private func mightBeAugmentHeader(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty || trimmed.count > 64 {
+        return false
+    }
+    let lower = trimmed.lowercased()
+    // Avoid short 3-letter ASCII stems ("ren", "cap", "tao", "mot", "vu") that match opponent names
+    let stems = [
+        "chọn", "chon", "lõi", "nâng", "cấp", "tạo", "tác", "vật", "vũ", "rèn",
+        "choose", "select", "augment", "armory", "artifact", "radiant", "anvil"
+    ]
+    return stems.contains { lower.contains($0) }
+}
+
+/// Two-stage header recognition: uses `.fast` OCR first during background polling (~6-10ms),
+/// escalating to `.accurate` only when `.fast` sees header-like text that needs diacritic confirmation.
+private func recognizeHeaderGated(in image: CGImage, languages: [String], fastGate: Bool) -> (String, Float, Double?, Bool) {
+    if !fastGate {
+        let (txt, conf, midY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
+        return (txt, conf, midY, looksLikeAugmentHeader(txt))
+    }
+    let (fastTxt, fastConf, fastMidY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: true)
+    if looksLikeAugmentHeader(fastTxt) {
+        return (fastTxt, fastConf, fastMidY, true)
+    }
+    if mightBeAugmentHeader(fastTxt) {
+        let (accTxt, accConf, accMidY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
+        return (accTxt, accConf, accMidY, looksLikeAugmentHeader(accTxt))
+    }
+    return (fastTxt, fastConf, fastMidY, false)
 }
 
 /// Single-pass Vision OCR with dynamic X-gap clustering so BOTH 3-card Augment screens
@@ -283,6 +318,69 @@ private func computeRegionFingerprint(_ image: CGImage) -> UInt64 {
     return hash
 }
 
+private final class HeaderRegionSkipCache: @unchecked Sendable {
+    static let shared = HeaderRegionSkipCache()
+    private let lock = NSLock()
+    private var lastNonMatchTopHash: UInt64 = 0
+    private var lastNonMatchArmoryHash: UInt64 = 0
+
+    func shouldSkipTop(_ hash: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hash != 0 && hash == lastNonMatchTopHash
+    }
+
+    func shouldSkipArmory(_ hash: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hash != 0 && hash == lastNonMatchArmoryHash
+    }
+
+    func recordTop(_ hash: UInt64, matched: Bool) {
+        lock.lock()
+        lastNonMatchTopHash = matched ? 0 : hash
+        lock.unlock()
+    }
+
+    func recordArmory(_ hash: UInt64, matched: Bool) {
+        lock.lock()
+        lastNonMatchArmoryHash = matched ? 0 : hash
+        lock.unlock()
+    }
+}
+
+private final class CardBandCache: @unchecked Sendable {
+    static let shared = CardBandCache()
+    private let lock = NSLock()
+    private var lastHash: UInt64 = 0
+    private var lastIsArmory: Bool = false
+    private var lastSlots: [SlotResult] = []
+
+    func lookup(_ hash: UInt64, isArmory: Bool) -> [SlotResult]? {
+        lock.lock()
+        defer { lock.unlock() }
+        if hash != 0 && hash == lastHash && isArmory == lastIsArmory && !lastSlots.isEmpty {
+            return lastSlots
+        }
+        return nil
+    }
+
+    func store(_ hash: UInt64, isArmory: Bool, slots: [SlotResult]) {
+        lock.lock()
+        lastHash = hash
+        lastIsArmory = isArmory
+        lastSlots = slots
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        lastHash = 0
+        lastSlots = []
+        lock.unlock()
+    }
+}
+
 private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
     let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
@@ -300,15 +398,18 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         return ScanOutput(ok: true, error: nil, is_augment_screen: false, skipped_unchanged: true, header_hash: curHashHex, header_text: "", slots: [], elapsed_ms: elapsed)
     }
 
+    let allowRegionSkip = fastGate && prevHash != nil
+
     var headerText = ""
     var headerMatched = false
     var isBottomArmory = false
     var headerFullNormY: Double? = nil
 
-    // 1. Check top Augment header first using accurate OCR so Vietnamese diacritics ("Chọn Một") never fail
-    if let hImg = topHeaderImg {
-        let (txt, _, midYInCrop) = recognizeHeaderWithMidY(in: hImg, languages: languages, fast: false)
-        if looksLikeAugmentHeader(txt) {
+    // 1. Check top Augment header using 2-stage gate (.fast first in background, .accurate confirmation if needed)
+    if let hImg = topHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipTop(topHash)) {
+        let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, languages: languages, fastGate: fastGate)
+        HeaderRegionSkipCache.shared.recordTop(topHash, matched: matched)
+        if matched {
             headerText = txt
             headerMatched = true
             if let relY = midYInCrop {
@@ -324,9 +425,10 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.80)
     var armoryHeaderFullNormY: Double? = nil
-    if !headerMatched, let aImg = armoryHeaderImg {
-        let (txt, _, midYInCrop) = recognizeHeaderWithMidY(in: aImg, languages: languages, fast: false)
-        if looksLikeAugmentHeader(txt) {
+    if !headerMatched, let aImg = armoryHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipArmory(armoryHash)) {
+        let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: aImg, languages: languages, fastGate: fastGate)
+        HeaderRegionSkipCache.shared.recordArmory(armoryHash, matched: matched)
+        if matched {
             headerText = txt
             headerMatched = true
             isBottomArmory = true
@@ -337,6 +439,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     }
 
     if fastGate && !headerMatched {
+        CardBandCache.shared.clear()
         let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
         return ScanOutput(ok: true, error: nil, is_augment_screen: false, skipped_unchanged: false, header_hash: curHashHex, header_text: headerText, slots: [], elapsed_ms: elapsed)
     }
@@ -351,15 +454,24 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         let bandBox = CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH)
         let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
         if let bandImg = cropFullNormalized(image, box: bandBox) {
-            slots = recognizeCardSlotsSinglePass(
-                in: bandImg,
-                fullImage: image,
-                bandBox: bandBox,
-                languages: languages,
-                isBottomArmory: true,
-                useFullNormalized: true,
-                armoryBadgeNormY: badgeY
-            )
+            let bandHash = computeRegionFingerprint(bandImg)
+            if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: true) {
+                slots = cachedSlots
+            } else {
+                let parsed = recognizeCardSlotsSinglePass(
+                    in: bandImg,
+                    fullImage: image,
+                    bandBox: bandBox,
+                    languages: languages,
+                    isBottomArmory: true,
+                    useFullNormalized: true,
+                    armoryBadgeNormY: badgeY
+                )
+                if !parsed.isEmpty {
+                    CardBandCache.shared.store(bandHash, isArmory: true, slots: parsed)
+                }
+                slots = parsed
+            }
         } else {
             slots = []
         }
@@ -370,14 +482,23 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         let bandY = max(0.35, min(0.65, baseHeaderY + 0.258 + yOffset))
         let bandBox = CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.088)
         if let bandImg = cropFullNormalized(image, box: bandBox) {
-            slots = recognizeCardSlotsSinglePass(
-                in: bandImg,
-                fullImage: image,
-                bandBox: bandBox,
-                languages: languages,
-                isBottomArmory: false,
-                useFullNormalized: true
-            )
+            let bandHash = computeRegionFingerprint(bandImg)
+            if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: false) {
+                slots = cachedSlots
+            } else {
+                let parsed = recognizeCardSlotsSinglePass(
+                    in: bandImg,
+                    fullImage: image,
+                    bandBox: bandBox,
+                    languages: languages,
+                    isBottomArmory: false,
+                    useFullNormalized: true
+                )
+                if !parsed.isEmpty {
+                    CardBandCache.shared.store(bandHash, isArmory: false, slots: parsed)
+                }
+                slots = parsed
+            }
         } else {
             slots = []
         }
@@ -391,49 +512,164 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 }
 
 @available(macOS 14.0, *)
-private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
-    var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+private func findBestTftWindow(in sc: SCShareableContent, preferredWindowID: UInt32, allowLobby: Bool) -> SCWindow? {
+    if preferredWindowID > 0, let w = sc.windows.first(where: { $0.windowID == preferredWindowID }) {
+        return w
+    }
+    var bestGame: (SCWindow, CGFloat)? = nil
+    var bestLobby: (SCWindow, CGFloat)? = nil
+
+    for w in sc.windows {
+        guard w.windowLayer == 0, w.frame.width >= 400, w.frame.height >= 300 else { continue }
+        let owner = w.owningApplication?.applicationName ?? ""
+        let bundle = w.owningApplication?.bundleIdentifier ?? ""
+        let ownerLower = owner.lowercased()
+        let bundleLower = bundle.lowercased()
+        if ownerLower.contains("helper") || ownerLower.contains("crash")
+            || bundleLower.contains("helper") || bundleLower.contains("crash") {
+            continue
+        }
+
+        let isLobby = ownerLower.contains("leagueclient") || bundleLower.contains("leagueclient")
+        let isGame = !isLobby && (
+            bundleLower.contains("com.riotgames.league")
+            || ownerLower == "league of legends"
+            || ownerLower == "leagueoflegends"
+            || ownerLower == "teamfight tactics"
+            || ownerLower.contains("tftclient")
+            || owner.contains("Đấu Trường Chân Lý")
+        )
+
+        let area = w.frame.width * w.frame.height
+        if isGame {
+            if bestGame == nil || area > bestGame!.1 {
+                bestGame = (w, area)
+            }
+        } else if allowLobby && isLobby {
+            if bestLobby == nil || area > bestLobby!.1 {
+                bestLobby = (w, area)
+            }
+        }
+    }
+    return bestGame?.0 ?? bestLobby?.0
+}
+
+@available(macOS 14.0, *)
+private final class CaptureCache: @unchecked Sendable {
+    static let shared = CaptureCache()
+    private let lock = NSLock()
+
+    struct CachedFilter {
+        let windowID: UInt32
+        let filter: SCContentFilter
+        let width: Int
+        let height: Int
+        let targetFrame: CGRect?
+        let expiresAt: Date
+    }
+
+    struct CachedFrame {
+        let windowID: UInt32
+        let image: CGImage
+        let capturedAt: Date
+    }
+
+    private var cachedFilter: CachedFilter?
+    private var cachedFrame: CachedFrame?
+
+    func getFreshFrame(windowID: UInt32, maxAge: TimeInterval = 0.85) -> CGImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let f = cachedFrame {
+            if Date().timeIntervalSince(f.capturedAt) <= maxAge {
+                if f.windowID == windowID {
+                    return f.image
+                }
+            } else {
+                // Release expired CGImage immediately instead of holding ~6MB in RAM
+                cachedFrame = nil
+            }
+        }
+        return nil
+    }
+
+    func storeFrame(windowID: UInt32, image: CGImage) {
+        lock.lock()
+        cachedFrame = CachedFrame(windowID: windowID, image: image, capturedAt: Date())
+        lock.unlock()
+    }
+
+    func getFilter(windowID: UInt32) -> CachedFilter? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cf = cachedFilter,
+           cf.windowID == windowID,
+           Date() < cf.expiresAt {
+            return cf
+        }
+        return nil
+    }
+
+    func storeFilter(windowID: UInt32, filter: SCContentFilter, width: Int, height: Int, targetFrame: CGRect?) {
+        lock.lock()
+        cachedFilter = CachedFilter(
+            windowID: windowID,
+            filter: filter,
+            width: width,
+            height: height,
+            targetFrame: targetFrame,
+            expiresAt: Date().addingTimeInterval(5.0)
+        )
+        lock.unlock()
+    }
+
+    func invalidateFilter() {
+        lock.lock()
+        cachedFilter = nil
+        lock.unlock()
+    }
+}
+
+@available(macOS 14.0, *)
+private func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true) async throws -> CGImage {
+    if allowFrameReuse, let reused = CaptureCache.shared.getFreshFrame(windowID: windowID) {
+        return reused
+    }
+
     let filter: SCContentFilter
     let width: Int
     let height: Int
     var targetFrame: CGRect? = nil
+    var fetchedContent: SCShareableContent? = nil
 
-    let findTftWindow: (SCShareableContent) -> SCWindow? = { sc in
-        if windowID > 0, let w = sc.windows.first(where: { $0.windowID == windowID }) {
-            return w
-        }
-        return sc.windows.first(where: {
-            let owner = $0.owningApplication?.applicationName ?? ""
-            let bundle = $0.owningApplication?.bundleIdentifier ?? ""
-            let title = $0.title ?? ""
-            return (owner.localizedCaseInsensitiveContains("League")
-                || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
-                || owner.localizedCaseInsensitiveContains("TFTClient")
-                || bundle.localizedCaseInsensitiveContains("teamfighttactics")
-                || title.localizedCaseInsensitiveContains("League of Legends")
-                || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
-                && $0.frame.width >= 400 && $0.frame.height >= 300
-        })
-    }
-
-    var matchedWin = findTftWindow(content)
-    if matchedWin == nil {
-        // Retry including off-screen/fullscreen Space windows (important on MacBook Pro fullscreen)
-        content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        matchedWin = findTftWindow(content)
-    }
-
-    if let targetWin = matchedWin {
-        filter = SCContentFilter(desktopIndependentWindow: targetWin)
-        width = max(2, Int(targetWin.frame.width))
-        height = max(2, Int(targetWin.frame.height))
-        targetFrame = targetWin.frame
-    } else if let display = content.displays.first {
-        filter = SCContentFilter(display: display, excludingWindows: [])
-        width = max(2, display.width)
-        height = max(2, display.height)
+    if let cached = CaptureCache.shared.getFilter(windowID: windowID) {
+        filter = cached.filter
+        width = cached.width
+        height = cached.height
+        targetFrame = cached.targetFrame
     } else {
-        throw NSError(domain: "AugmentScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: "No capturable display or window found"])
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var matchedWin = findBestTftWindow(in: content, preferredWindowID: windowID, allowLobby: false)
+        if matchedWin == nil {
+            // Retry including off-screen/fullscreen Space windows (important on MacBook Pro fullscreen)
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            matchedWin = findBestTftWindow(in: content, preferredWindowID: windowID, allowLobby: true)
+        }
+        fetchedContent = content
+
+        if let targetWin = matchedWin {
+            filter = SCContentFilter(desktopIndependentWindow: targetWin)
+            width = max(2, Int(targetWin.frame.width))
+            height = max(2, Int(targetWin.frame.height))
+            targetFrame = targetWin.frame
+        } else if let display = content.displays.first {
+            filter = SCContentFilter(display: display, excludingWindows: [])
+            width = max(2, display.width)
+            height = max(2, display.height)
+        } else {
+            throw NSError(domain: "AugmentScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: "No capturable display or window found"])
+        }
+        CaptureCache.shared.storeFilter(windowID: windowID, filter: filter, width: width, height: height, targetFrame: targetFrame)
     }
 
     let config = SCStreamConfiguration()
@@ -445,13 +681,22 @@ private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
     config.showsCursor = false
 
     do {
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        CaptureCache.shared.storeFrame(windowID: windowID, image: img)
+        return img
     } catch {
+        CaptureCache.shared.invalidateFilter()
         // Never retry on TCC permission denial (SCStreamError.userDeclined = -3801)
         if (error as NSError).code == -3801 {
             throw error
         }
         // Fallback to capturing the display containing TFT if single-window Metal surface is transiently busy
+        let content: SCShareableContent
+        if let existing = fetchedContent {
+            content = existing
+        } else {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
         let fallbackDisplay = targetFrame.flatMap { tf in
             content.displays.first(where: { $0.frame.intersects(tf) })
         } ?? content.displays.first
@@ -461,7 +706,9 @@ private func captureWindowOrDisplay(windowID: UInt32) async throws -> CGImage {
             config.width = max(2, (Int(Double(display.width) * dScale) / 2) * 2)
             config.height = max(2, (Int(Double(display.height) * dScale) / 2) * 2)
             config.scalesToFit = true
-            return try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config)
+            let img = try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config)
+            CaptureCache.shared.storeFrame(windowID: windowID, image: img)
+            return img
         }
         throw error
     }
@@ -514,8 +761,10 @@ public func hexforge_scan_augments(
         let box = Box()
         Task.detached(priority: .userInitiated) {
             do {
-                let img = try await captureWindowOrDisplay(windowID: windowId)
-                box.output = scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
+                let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate)
+                box.output = autoreleasepool {
+                    scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
+                }
             } catch {
                 box.output = ScanOutput(ok: false, error: error.localizedDescription, is_augment_screen: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0)
             }
@@ -535,6 +784,356 @@ public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
     if let p = ptr {
         free(p)
     }
+}
+
+// ── TFT Board Capture OCR (for Overlay Team Builder) ─────────────────────────
+
+private struct BoardOcrLine: Codable {
+    let text: String
+    let x: Double
+    let y: Double
+    let w: Double
+    let h: Double
+    let confidence: Float
+}
+
+private struct BoardOcrOutput: Codable {
+    let ok: Bool
+    let error: String?
+    let lines: [BoardOcrLine]
+    let portrait_patches: [String]
+    let image_width: Int
+    let image_height: Int
+    let elapsed_ms: Int
+}
+
+private func encodeBoardOcrOutput(_ out: BoardOcrOutput) -> UnsafeMutablePointer<CChar>? {
+    let encoder = JSONEncoder()
+    guard let data = try? encoder.encode(out),
+          let str = String(data: data, encoding: .utf8) else {
+        return strdup("{\"ok\":false,\"error\":\"JSON encode failed\",\"lines\":[],\"portrait_patches\":[],\"image_width\":0,\"image_height\":0,\"elapsed_ms\":0}")
+    }
+    return strdup(str)
+}
+
+/// Extract 8x8 RGB fingerprints (base64-encoded 192 bytes each) from the right-side
+/// TFT Damage Meter portrait column (16:9 HUD safe-frame) to identify fielded champions
+/// during combat without OCR text.
+private func extractDamageMeterPortraitPatches(_ image: CGImage) -> [String] {
+    var patches: [String] = []
+    let cs = CGColorSpaceCreateDeviceRGB()
+    let bytesPerRow = 8 * 4
+    var rgba = [UInt8](repeating: 0, count: 8 * 8 * 4)
+
+    // Standard TFT 16:9 Damage Meter portrait column (left of lobby HP sidebar)
+    let startY = 0.245
+    let rowPitch = 0.0445
+    let boxX = 0.786
+    let boxW = 0.025
+    let boxH = 0.039
+
+    for row in 0..<10 {
+        let box = CropBox(x: boxX, y: startY + Double(row) * rowPitch, w: boxW, h: boxH)
+        guard let cropped = cropUiCentered(image, box: box) else { continue }
+        rgba.withUnsafeMutableBytes { buf in
+            guard let ptr = buf.baseAddress,
+                  let ctx = CGContext(
+                      data: ptr,
+                      width: 8,
+                      height: 8,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: cs,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+
+        // Skip dark/flat background slots where no damage meter row is rendered
+        var sumLuma = 0.0
+        var sumSq = 0.0
+        var rgb = [UInt8](repeating: 0, count: 8 * 8 * 3)
+        for i in 0..<64 {
+            let r = rgba[i * 4]
+            let g = rgba[i * 4 + 1]
+            let b = rgba[i * 4 + 2]
+            rgb[i * 3] = r
+            rgb[i * 3 + 1] = g
+            rgb[i * 3 + 2] = b
+            let luma = 0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)
+            sumLuma += luma
+            sumSq += luma * luma
+        }
+        let mean = sumLuma / 64.0
+        let variance = (sumSq / 64.0) - (mean * mean)
+        if mean < 22.0 || variance < 180.0 {
+            continue
+        }
+
+        patches.append(Data(rgb).base64EncodedString())
+    }
+    return patches
+}
+
+private func downscaleForOcr(_ image: CGImage, maxWidth: Int) -> CGImage {
+    guard image.width > maxWidth, maxWidth > 0 else { return image }
+    let scale = Double(maxWidth) / Double(image.width)
+    let newW = maxWidth
+    let newH = max(1, Int((Double(image.height) * scale).rounded()))
+    guard let cs = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(
+              data: nil,
+              width: newW,
+              height: newH,
+              bitsPerComponent: 8,
+              bytesPerRow: 0,
+              space: cs,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          ) else {
+        return image
+    }
+    ctx.interpolationQuality = .medium
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: newW, height: newH))
+    return ctx.makeImage() ?? image
+}
+
+private final class BoardOcrFastCache: @unchecked Sendable {
+    static let shared = BoardOcrFastCache()
+    private let lock = NSLock()
+    // Per-strip cache (0: top, 1: bottom, 2: right) so 1s timer ticks in `top`
+    // never invalidate cached OCR for static `bottom` and `right` HUD strips.
+    private var stripHashes: [UInt64] = [0, 0, 0]
+    private var stripLines: [[BoardOcrLine]] = [[], [], []]
+
+    func lookupStrip(_ idx: Int, hash: UInt64) -> [BoardOcrLine]? {
+        lock.lock()
+        defer { lock.unlock() }
+        if idx >= 0 && idx < stripHashes.count && hash != 0 && hash == stripHashes[idx] {
+            return stripLines[idx]
+        }
+        return nil
+    }
+
+    func storeStrip(_ idx: Int, hash: UInt64, lines: [BoardOcrLine]) {
+        lock.lock()
+        if idx >= 0 && idx < stripHashes.count {
+            stripHashes[idx] = hash
+            stripLines[idx] = lines
+        }
+        lock.unlock()
+    }
+}
+
+private func runVisionOnBox(
+    _ fullImage: CGImage,
+    box: CropBox,
+    languages: [String],
+    fast: Bool,
+    out: inout [BoardOcrLine]
+) throws {
+    guard let cropped = cropFullNormalized(fullImage, box: box) else { return }
+    var localLines: [BoardOcrLine] = []
+    let request = VNRecognizeTextRequest { req, _ in
+        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
+        for obs in observations {
+            guard let top = obs.topCandidates(1).first else { continue }
+            let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let bb = obs.boundingBox
+            let localX = Double(bb.origin.x)
+            let localY = 1.0 - Double(bb.origin.y + bb.size.height)
+            localLines.append(BoardOcrLine(
+                text: trimmed,
+                x: box.x + localX * box.w,
+                y: max(0.0, box.y + localY * box.h),
+                w: Double(bb.size.width) * box.w,
+                h: Double(bb.size.height) * box.h,
+                confidence: top.confidence
+            ))
+        }
+    }
+    request.recognitionLevel = fast ? .fast : .accurate
+    request.usesLanguageCorrection = !fast
+    request.recognitionLanguages = languages
+    request.minimumTextHeight = 0.011
+    let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+    try handler.perform([request])
+    out.append(contentsOf: localLines)
+}
+
+private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool, startTime: Date) -> BoardOcrOutput {
+    return autoreleasepool {
+        var lines: [BoardOcrLine] = []
+
+        if fast {
+            // Background round-tracker mode: zero-copy crop & per-strip hash cache for the 3 HUD strips
+            // (0: top stage/opponent, 1: bottom level/xp/gold/shop, 2: right lobby HP sidebar).
+            let hudBoxes = [
+                CropBox(x: 0.20, y: 0.00, w: 0.60, h: 0.19),
+                CropBox(x: 0.00, y: 0.72, w: 1.00, h: 0.28),
+                CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82),
+            ]
+            do {
+                for (idx, b) in hudBoxes.enumerated() {
+                    guard let strip = cropFullNormalized(image, box: b) else { continue }
+                    let stripHash = computeRegionFingerprint(strip)
+                    if let cached = BoardOcrFastCache.shared.lookupStrip(idx, hash: stripHash) {
+                        lines.append(contentsOf: cached)
+                    } else {
+                        var stripOut: [BoardOcrLine] = []
+                        try runVisionOnBox(image, box: b, languages: languages, fast: true, out: &stripOut)
+                        BoardOcrFastCache.shared.storeStrip(idx, hash: stripHash, lines: stripOut)
+                        lines.append(contentsOf: stripOut)
+                    }
+                }
+            } catch {
+                let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
+                return BoardOcrOutput(
+                    ok: false,
+                    error: error.localizedDescription,
+                    lines: [],
+                    portrait_patches: [],
+                    image_width: image.width,
+                    image_height: image.height,
+                    elapsed_ms: elapsed
+                )
+            }
+            let patches = extractDamageMeterPortraitPatches(image)
+            let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
+            return BoardOcrOutput(
+                ok: true,
+                error: nil,
+                lines: lines,
+                portrait_patches: patches,
+                image_width: image.width,
+                image_height: image.height,
+                elapsed_ms: elapsed
+            )
+        }
+
+        let ocrImage = downscaleForOcr(image, maxWidth: 1600)
+
+        let request = VNRecognizeTextRequest { req, _ in
+            guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
+            for obs in observations {
+                guard let top = obs.topCandidates(1).first else { continue }
+                let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                let bb = obs.boundingBox
+                // Convert Vision bottom-left origin to top-left normalized coordinates
+                let x = Double(bb.origin.x)
+                let y = 1.0 - Double(bb.origin.y + bb.size.height)
+                lines.append(BoardOcrLine(
+                    text: trimmed,
+                    x: x,
+                    y: max(0.0, y),
+                    w: Double(bb.size.width),
+                    h: Double(bb.size.height),
+                    confidence: top.confidence
+                ))
+            }
+        }
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = languages
+        request.minimumTextHeight = 0.011
+
+        let handler = VNImageRequestHandler(cgImage: ocrImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
+            return BoardOcrOutput(
+                ok: false,
+                error: error.localizedDescription,
+                lines: [],
+                portrait_patches: [],
+                image_width: ocrImage.width,
+                image_height: ocrImage.height,
+                elapsed_ms: elapsed
+            )
+        }
+
+        let patches = extractDamageMeterPortraitPatches(image)
+        let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
+        return BoardOcrOutput(
+            ok: true,
+            error: nil,
+            lines: lines,
+            portrait_patches: patches,
+            image_width: ocrImage.width,
+            image_height: ocrImage.height,
+            elapsed_ms: elapsed
+        )
+    }
+}
+
+@_cdecl("hexforge_capture_board_ocr")
+public func hexforge_capture_board_ocr(
+    _ imagePathC: UnsafePointer<CChar>?,
+    _ windowId: UInt32,
+    _ langC: UnsafePointer<CChar>?,
+    _ fast: Bool
+) -> UnsafeMutablePointer<CChar>? {
+    let startTime = Date()
+    let imagePath = imagePathC.map { String(cString: $0) }
+    let langStr = langC.map { String(cString: $0) }
+    let languages = (langStr == "en") ? ["en-US", "vi-VN"] : ["vi-VN", "en-US"]
+
+    if let path = imagePath, !path.isEmpty {
+        guard let img = loadImageFromFile(path) else {
+            return encodeBoardOcrOutput(BoardOcrOutput(
+                ok: false,
+                error: "Could not load image at \(path)",
+                lines: [],
+                portrait_patches: [],
+                image_width: 0,
+                image_height: 0,
+                elapsed_ms: 0
+            ))
+        }
+        return encodeBoardOcrOutput(scanBoardOcrImage(img, languages: languages, fast: fast, startTime: startTime))
+    }
+
+    if #available(macOS 14.0, *) {
+        let sem = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable {
+            var output: BoardOcrOutput?
+        }
+        let box = Box()
+        Task.detached(priority: .userInitiated) {
+            do {
+                let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fast)
+                box.output = scanBoardOcrImage(img, languages: languages, fast: fast, startTime: startTime)
+            } catch {
+                box.output = BoardOcrOutput(
+                    ok: false,
+                    error: error.localizedDescription,
+                    lines: [],
+                    portrait_patches: [],
+                    image_width: 0,
+                    image_height: 0,
+                    elapsed_ms: Int(Date().timeIntervalSince(startTime) * 1000)
+                )
+            }
+            sem.signal()
+        }
+        sem.wait()
+        if let out = box.output {
+            return encodeBoardOcrOutput(out)
+        }
+    }
+
+    return encodeBoardOcrOutput(BoardOcrOutput(
+        ok: false,
+        error: "ScreenCaptureKit requires macOS 14.0+",
+        lines: [],
+        portrait_patches: [],
+        image_width: 0,
+        image_height: 0,
+        elapsed_ms: 0
+    ))
 }
 
 // ── Lightweight Match Recorder (ScreenCaptureKit + AVAssetWriter H.264) ──────
@@ -568,25 +1167,10 @@ private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDele
         let rawW: Int
         let rawH: Int
 
-        if windowID > 0, let targetWin = content.windows.first(where: { $0.windowID == windowID }) {
+        if let targetWin = findBestTftWindow(in: content, preferredWindowID: windowID, allowLobby: false) {
             filter = SCContentFilter(desktopIndependentWindow: targetWin)
             rawW = max(2, Int(targetWin.frame.width))
             rawH = max(2, Int(targetWin.frame.height))
-        } else if let tftWin = content.windows.first(where: {
-            let owner = $0.owningApplication?.applicationName ?? ""
-            let bundle = $0.owningApplication?.bundleIdentifier ?? ""
-            let title = $0.title ?? ""
-            return (owner.localizedCaseInsensitiveContains("League")
-                || owner.localizedCaseInsensitiveContains("Teamfight Tactics")
-                || owner.localizedCaseInsensitiveContains("TFTClient")
-                || bundle.localizedCaseInsensitiveContains("teamfighttactics")
-                || title.localizedCaseInsensitiveContains("League of Legends")
-                || title.localizedCaseInsensitiveContains("Teamfight Tactics"))
-                && $0.frame.width >= 400 && $0.frame.height >= 300
-        }) {
-            filter = SCContentFilter(desktopIndependentWindow: tftWin)
-            rawW = max(2, Int(tftWin.frame.width))
-            rawH = max(2, Int(tftWin.frame.height))
         } else {
             throw NSError(domain: "MatchRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "TFT game window not found"])
         }
@@ -804,4 +1388,57 @@ public func hexforge_is_recording() -> Bool {
     let active = RecorderHolder.shared.sessionObj != nil
     RecorderHolder.shared.lock.unlock()
     return active
+}
+
+// ── Zero-subprocess macOS NSPasteboard helpers ──────────────────────────────
+
+private final class ClipboardCache: @unchecked Sendable {
+    static let shared = ClipboardCache()
+    private let lock = NSLock()
+    private var lastChangeCount: Int = -1
+    private var lastText: String = ""
+
+    func readString() -> String {
+        let pb = NSPasteboard.general
+        let count = pb.changeCount
+        lock.lock()
+        if count == lastChangeCount {
+            let cached = lastText
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let text = pb.string(forType: .string) ?? ""
+        lock.lock()
+        lastChangeCount = count
+        lastText = text
+        lock.unlock()
+        return text
+    }
+
+    func writeString(_ text: String) -> Bool {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let ok = pb.setString(text, forType: .string)
+        if ok {
+            lock.lock()
+            lastChangeCount = pb.changeCount
+            lastText = text
+            lock.unlock()
+        }
+        return ok
+    }
+}
+
+@_cdecl("hexforge_read_clipboard")
+public func hexforge_read_clipboard() -> UnsafeMutablePointer<CChar>? {
+    let text = ClipboardCache.shared.readString()
+    return strdup(text)
+}
+
+@_cdecl("hexforge_copy_clipboard")
+public func hexforge_copy_clipboard(_ textC: UnsafePointer<CChar>?) -> Bool {
+    guard let ptr = textC else { return false }
+    return ClipboardCache.shared.writeString(String(cString: ptr))
 }

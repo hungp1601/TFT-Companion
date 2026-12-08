@@ -1,35 +1,42 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-static LOG_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
-/// Initialize the log file. Creates the logs directory under the app data folder.
-/// Call once at startup from `run()`.
+static LOG_WRITER: Mutex<Option<BufWriter<File>>> = Mutex::new(None);
+
+/// Initialize the log file. Creates the logs directory under the app data folder
+/// and keeps a buffered file handle open (rotating if >5MB) to avoid open/close syscalls per log.
 pub fn init_logger(app_data_dir: &PathBuf) {
     let log_dir = app_data_dir.join("logs");
     let _ = fs::create_dir_all(&log_dir);
-    let mut guard = LOG_DIR.lock().unwrap();
-    *guard = Some(log_dir);
+    let path = log_dir.join("app.log");
+
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > MAX_LOG_BYTES {
+            let old_path = log_dir.join("app.log.old");
+            let _ = fs::rename(&path, old_path);
+        }
+    }
+
+    if let Ok(file) = OpenOptions::new().create(true).append(true).open(&path) {
+        if let Ok(mut guard) = LOG_WRITER.lock() {
+            *guard = Some(BufWriter::with_capacity(8192, file));
+        }
+    }
 }
 
 /// Write a log line to the log file + stderr.
-/// Timestamped automatically.
 pub fn log_line(line: &str) {
     // Always write to stderr (visible in terminal)
     eprintln!("{}", line);
 
-    // Also write to log file if initialized
-    let guard = LOG_DIR.lock().unwrap();
-    if let Some(dir) = guard.as_ref() {
-        let path = dir.join("app.log");
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(file, "{}", line);
+    if let Ok(mut guard) = LOG_WRITER.lock() {
+        if let Some(writer) = guard.as_mut() {
+            let _ = writeln!(writer, "{}", line);
+            let _ = writer.flush();
         }
     }
 }

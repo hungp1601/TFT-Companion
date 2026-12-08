@@ -3,9 +3,12 @@ import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./MetaCompsP
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
+import { normalizeViSearch } from "../utils/vietnameseSearch";
 
 export interface MetaItem {
   item_name: string;
+  name_en?: string;
+  name_vi?: string;
   tier: string;
   item_type: string;
   avg_placement: number;
@@ -112,7 +115,7 @@ export function MetaItemsPanel({
   };
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeViSearch(search);
     return items.filter((it) => {
       // Hide stale previous-set items that do not exist in the current patch's Data Dragon
       if (assets && Object.keys(assets.items).length > 0 && !assets.items[it.item_name]) {
@@ -120,11 +123,18 @@ export function MetaItemsPanel({
       }
       if (selectedType !== "All" && it.item_type !== selectedType) return false;
       if (!q) return true;
-      const viName = assets?.items[it.item_name]?.name?.toLowerCase() ?? "";
-      if (viName.includes(q) || it.item_name.toLowerCase().includes(q)) return true;
+      const viName = normalizeViSearch(assets?.items[it.item_name]?.name ?? it.name_vi ?? "");
+      const enName = normalizeViSearch(it.name_en ?? "");
+      if (
+        viName.includes(q) ||
+        enName.includes(q) ||
+        normalizeViSearch(it.item_name).includes(q)
+      ) {
+        return true;
+      }
       return it.popular_units.some((u) => {
-        const uName = assets?.champions[u]?.name?.toLowerCase() ?? "";
-        return uName.includes(q) || u.toLowerCase().includes(q);
+        const uName = normalizeViSearch(assets?.champions[u]?.name ?? "");
+        return uName.includes(q) || normalizeViSearch(u).includes(q);
       });
     });
   }, [items, selectedType, search, assets]);

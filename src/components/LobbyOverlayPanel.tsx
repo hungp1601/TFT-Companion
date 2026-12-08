@@ -116,6 +116,48 @@ export function LobbyOverlayPanel({
   const [data, setData] = useState<LobbyScoutResult | null>(() => cachedLobbyResult);
   const [loading, setLoading] = useState(() => !cachedLobbyResult);
   const [error, setError] = useState<string | null>(null);
+  const [capturingRound, setCapturingRound] = useState(false);
+  const [recordedRounds, setRecordedRounds] = useState<number>(0);
+
+  const handleCaptureRoundNow = async () => {
+    if (capturingRound) return;
+    setCapturingRound(true);
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const sess = await invoke<{ rounds?: unknown[] } | null>("capture_round_now");
+      if (sess?.rounds) {
+        setRecordedRounds(sess.rounds.length);
+      }
+    } catch {
+      // ignore outside Tauri
+    } finally {
+      setCapturingRound(false);
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const syncActive = async () => {
+      try {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        const { invoke } = await import("@tauri-apps/api/core");
+        const sess = await invoke<{ rounds?: unknown[] } | null>("get_active_round_session");
+        setRecordedRounds(sess?.rounds?.length ?? 0);
+      } catch {
+        // ignore
+      }
+    };
+    syncActive();
+    import("@tauri-apps/api/event")
+      .then(({ listen }) => listen("round-tracker-updated", () => void syncActive()))
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const loadLobby = useCallback(
     async (force = false) => {
@@ -160,6 +202,25 @@ export function LobbyOverlayPanel({
           )}
         </div>
         <div className="hex-meta-actions">
+          <button
+            type="button"
+            className="hex-lobby-icon-btn"
+            onClick={() => void handleCaptureRoundNow()}
+            disabled={capturingRound}
+            title={
+              recordedRounds > 0
+                ? `Đã ghi ${recordedRounds} round — bấm để chụp ngay snapshot Round hiện tại`
+                : "Ghi lại ngay snapshot Round hiện tại (Thắng/Thua, Đối thủ, Máu, Vàng, Máu Lobby)"
+            }
+            aria-label="Ghi snapshot Round hiện tại"
+            style={{ width: "auto", padding: "0 7px", gap: 4, fontSize: 11, fontWeight: 700 }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="12" cy="12" r="3" fill="currentColor" />
+            </svg>
+            {recordedRounds > 0 && <span>{recordedRounds}R</span>}
+          </button>
           <button
             type="button"
             className="hex-lobby-icon-btn"

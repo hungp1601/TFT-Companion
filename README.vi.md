@@ -156,7 +156,7 @@ flowchart LR
     Riot --> DB
 ```
 
-Xem chi tiết tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/API.md](docs/API.md) và [docs/RELEASE.md](docs/RELEASE.md) (ghi chú phát hành & SHA-256).
+Xem chi tiết tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md), [docs/API.md](docs/API.md) và [docs/RELEASE.md](docs/RELEASE.md) (ghi chú phát hành & SHA-256).
 
 ---
 

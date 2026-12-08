@@ -9,6 +9,7 @@ import { PlatformStatus } from "./components/PlatformStatus";
 import { PinnedWidget } from "./components/PinnedWidget";
 import { AugmentTierOverlay } from "./components/AugmentTierOverlay";
 import { MetaCompsPanel, hexAssetUrl } from "./components/MetaCompsPanel";
+import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
 import { MetaItemsPanel } from "./components/MetaItemsPanel";
 import { MetaAugmentsPanel } from "./components/MetaAugmentsPanel";
 import { LobbyOverlayPanel } from "./components/LobbyOverlayPanel";
@@ -16,10 +17,11 @@ import { MacOsSetupCard } from "./components/MacOsSetupCard";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useDraggable } from "./hooks/useDraggable";
 import { useI18n } from "./i18n";
+import { isTeamBuilderEnabled } from "./config/features";
 import "./styles/tokens.css";
 import "./App.css";
 
-type DashboardTab = "comps" | "items" | "augments" | "profile" | "settings";
+type DashboardTab = "comps" | "builder" | "items" | "augments" | "profile" | "settings";
 
 interface PlayerInfo {
   puuid: string;
@@ -93,6 +95,7 @@ function App() {
   const [apiMode, setApiMode] = useState("---");
   const [dbPath, setDbPath] = useState("---");
   const [showOverlayComps, setShowOverlayComps] = useState(false);
+  const [showOverlayBuilder, setShowOverlayBuilder] = useState(false);
   const [showOverlayItems, setShowOverlayItems] = useState(false);
   const [showOverlayLobby, setShowOverlayLobby] = useState(false);
   const [activeTab, setActiveTab] = useState<DashboardTab>("comps");
@@ -323,9 +326,10 @@ function App() {
   // ── Render helpers ────────────────────────────────────
 
   /** Unified Desktop App Shell Header with Segmented Tabs & Live TFT Action */
-  function DashboardHeader() {
+  const renderDashboardHeader = () => {
     const tabs: { id: DashboardTab; label: string }[] = [
       { id: "comps", label: t("nav.comps") },
+      ...(isTeamBuilderEnabled() ? [{ id: "builder" as const, label: t("nav.builder") }] : []),
       { id: "items", label: t("nav.items") },
       { id: "augments", label: t("nav.augments") },
       { id: "profile", label: t("nav.profile") },
@@ -402,9 +406,14 @@ function App() {
   }
 
   // Sync overlay hit-test area: draggable pill rect when idle, full window while dragging or any drawer open
+  const anyOverlayDrawerOpen =
+    showOverlayComps || showOverlayBuilder || showOverlayItems || showOverlayLobby;
+  const idlePanelX = pillDrag.dragging || anyOverlayDrawerOpen ? 0 : Math.max(0, Math.round(pillDrag.pos.x - 8));
+  const idlePanelY = pillDrag.dragging || anyOverlayDrawerOpen ? 0 : Math.max(0, Math.round(pillDrag.pos.y - 8));
+
   useEffect(() => {
     if (!inTauri || !isOverlay) return;
-    if (showOverlayComps || showOverlayItems || showOverlayLobby) {
+    if (anyOverlayDrawerOpen) {
       tauriInvoke("set_panel_size", {
         x: 0,
         y: 0,
@@ -422,9 +431,9 @@ function App() {
       }).catch(() => {});
     } else {
       tauriInvoke("set_panel_size", {
-        x: Math.max(0, Math.round(pillDrag.pos.x - 8)),
-        y: Math.max(0, Math.round(pillDrag.pos.y - 8)),
-        width: 180,
+        x: idlePanelX,
+        y: idlePanelY,
+        width: isTeamBuilderEnabled() ? 216 : 180,
         height: 48,
         interactive: false,
       }).catch(() => {});
@@ -432,12 +441,10 @@ function App() {
   }, [
     inTauri,
     isOverlay,
-    showOverlayComps,
-    showOverlayItems,
-    showOverlayLobby,
+    anyOverlayDrawerOpen,
     pillDrag.dragging,
-    pillDrag.pos.x,
-    pillDrag.pos.y,
+    idlePanelX,
+    idlePanelY,
   ]);
 
   // Recover overlay keyboard focus whenever user clicks any search/input inside overlay after clicking outside
@@ -467,6 +474,7 @@ function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowOverlayComps(false);
+        setShowOverlayBuilder(false);
         setShowOverlayItems(false);
         setShowOverlayLobby(false);
       }
@@ -476,7 +484,7 @@ function App() {
   }, [isOverlay]);
 
   /** Overlay quick launcher pill (draggable anywhere on screen, hit-test tracks position) */
-  function OverlayQuickBar() {
+  const renderOverlayQuickBar = () => {
     return (
       <div
         className={`hex-overlay-pillbar hex-hud-interactive hex-drag-handle ${
@@ -499,6 +507,7 @@ function App() {
           aria-label={t("nav.comps")}
           onClick={() => {
             setShowOverlayComps((v) => !v);
+            setShowOverlayBuilder(false);
             setShowOverlayItems(false);
             setShowOverlayLobby(false);
           }}
@@ -510,6 +519,25 @@ function App() {
             <rect x="14" y="14" width="7" height="7" rx="1.5" />
           </svg>
         </button>
+        {isTeamBuilderEnabled() && (
+          <button
+            type="button"
+            className={`hex-overlay-pillbtn hex-overlay-iconbtn ${showOverlayBuilder ? "hex-overlay-pillbtn-active" : ""}`}
+            title={t("nav.builder")}
+            aria-label={t("nav.builder")}
+            onClick={() => {
+              setShowOverlayBuilder((v) => !v);
+              setShowOverlayComps(false);
+              setShowOverlayItems(false);
+              setShowOverlayLobby(false);
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polygon points="12 2 20 7 20 17 12 22 4 17 4 7 12 2" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        )}
         <button
           type="button"
           className={`hex-overlay-pillbtn hex-overlay-iconbtn ${showOverlayItems ? "hex-overlay-pillbtn-active" : ""}`}
@@ -518,6 +546,7 @@ function App() {
           onClick={() => {
             setShowOverlayItems((v) => !v);
             setShowOverlayComps(false);
+            setShowOverlayBuilder(false);
             setShowOverlayLobby(false);
           }}
         >
@@ -536,6 +565,7 @@ function App() {
           onClick={() => {
             setShowOverlayLobby((v) => !v);
             setShowOverlayComps(false);
+            setShowOverlayBuilder(false);
             setShowOverlayItems(false);
           }}
         >
@@ -567,10 +597,13 @@ function App() {
   if (isOverlay) {
     return (
       <div className="app-container overlay-view">
-        <OverlayQuickBar />
+        {renderOverlayQuickBar()}
         <AugmentTierOverlay />
         {showOverlayComps && (
           <MetaCompsPanel overlayMode onClose={() => setShowOverlayComps(false)} />
+        )}
+        {isTeamBuilderEnabled() && showOverlayBuilder && (
+          <TeamBuilderPanel overlayMode onClose={() => setShowOverlayBuilder(false)} />
         )}
         {showOverlayItems && (
           <MetaItemsPanel overlayMode onClose={() => setShowOverlayItems(false)} />
@@ -615,12 +648,18 @@ function App() {
         />
       )}
 
-      {!pinned && <DashboardHeader />}
+      {!pinned && renderDashboardHeader()}
 
       <main className="hex-shell-main" style={pinned ? { paddingTop: 8 } : undefined}>
         {!pinned && activeTab === "comps" && (
           <div className="hex-tab-pane">
             <MetaCompsPanel />
+          </div>
+        )}
+
+        {!pinned && isTeamBuilderEnabled() && activeTab === "builder" && (
+          <div className="hex-tab-pane">
+            <TeamBuilderPanel />
           </div>
         )}
 

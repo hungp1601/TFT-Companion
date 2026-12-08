@@ -1,8 +1,11 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static SHARED_LOCAL_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+static SHARED_METATFT_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 
 use crate::commands::{parse_rating_text, url_encode_segment};
 use crate::hlog;
@@ -129,13 +132,19 @@ pub fn parse_previous_season(root: &serde_json::Value) -> (String, String, Strin
     }
 }
 
-/// Build an HTTP client that accepts Riot's local self-signed TLS certs.
-fn local_riot_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(Duration::from_secs(timeout_secs))
-        .build()
-        .map_err(|e| e.to_string())
+/// Return a shared HTTP client that accepts Riot's local self-signed TLS certs.
+fn local_riot_client(_timeout_secs: u64) -> Result<reqwest::Client, String> {
+    SHARED_LOCAL_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .timeout(Duration::from_secs(2))
+                .pool_max_idle_per_host(4)
+                .build()
+                .ok()
+        })
+        .clone()
+        .ok_or_else(|| "Failed to initialize local Riot HTTP client".to_string())
 }
 
 /// Try Riot's Live Client Data API (port 2999) when a TFT game is actively loaded.
@@ -852,19 +861,25 @@ pub async fn scout_current_lobby(
         platform
     );
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(9))
-        .user_agent("HexForge-Companion/0.6.9")
-        .build()
+    let client = match SHARED_METATFT_CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(9))
+                .pool_max_idle_per_host(8)
+                .user_agent("HexForge-Companion/1.0.1")
+                .build()
+                .ok()
+        })
+        .clone()
     {
-        Ok(c) => c,
-        Err(e) => {
+        Some(c) => c,
+        None => {
             return LobbyScoutResult {
                 in_game: true,
                 source,
                 platform,
                 players: Vec::new(),
-                error: Some(e.to_string()),
+                error: Some("Failed to build HTTP client".into()),
             };
         }
     };

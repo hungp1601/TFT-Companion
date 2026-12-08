@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
+import { normalizeViSearch } from "../utils/vietnameseSearch";
 
 interface MetaCompBuild {
   unit: string;
@@ -369,7 +370,7 @@ export function MetaCompsPanel({
   };
 
   const visibleComps = useMemo(() => {
-    const q = filter.trim().toLowerCase();
+    const q = normalizeViSearch(filter);
     const filtered = comps.filter((c) => {
       if (
         hideSituational &&
@@ -390,17 +391,17 @@ export function MetaCompsPanel({
         if (playstyleFilter === "STANDARD" && !lvl.includes("standard")) return false;
       }
       if (!q) return true;
-      if (c.name.toLowerCase().includes(q)) return true;
-      if (c.levelling.toLowerCase().includes(q)) return true;
+      if (normalizeViSearch(c.name).includes(q)) return true;
+      if (normalizeViSearch(c.levelling).includes(q)) return true;
       const traitHit = c.traits.some((rawT) => {
         const baseId = rawT.lastIndexOf("_") > 0 ? rawT.slice(0, rawT.lastIndexOf("_")) : rawT;
-        const tName = assets?.traits[baseId]?.name?.toLowerCase() ?? "";
-        return baseId.toLowerCase().includes(q) || tName.includes(q);
+        const tName = normalizeViSearch(assets?.traits[baseId]?.name ?? "");
+        return normalizeViSearch(baseId).includes(q) || tName.includes(q);
       });
       if (traitHit) return true;
       return c.units.some((u) => {
-        const localized = assets?.champions[u]?.name?.toLowerCase() ?? "";
-        return u.toLowerCase().includes(q) || localized.includes(q);
+        const localized = normalizeViSearch(assets?.champions[u]?.name ?? "");
+        return normalizeViSearch(u).includes(q) || localized.includes(q);
       });
     });
 

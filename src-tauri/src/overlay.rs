@@ -7,11 +7,21 @@ use std::time::Duration;
 /// Clicks inside this rect are captured by the overlay.
 /// Clicks outside pass through to the game. Same pattern as LoLProxChat.
 static PANEL_HIT_RECT: Mutex<(i32, i32, u32, u32)> = Mutex::new((0, 0, 380, 56));
+static CACHED_OVERLAY_ORIGIN: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FORCE_RESYNC_HIT_TEST: AtomicBool = AtomicBool::new(false);
+static FORCE_RESYNC_FOCUS: AtomicBool = AtomicBool::new(false);
 static PANEL_HIDDEN_BY_FOCUS: AtomicBool = AtomicBool::new(false);
 static HIT_TEST_STARTED: AtomicBool = AtomicBool::new(false);
 static FOCUS_TRACKER_STARTED: AtomicBool = AtomicBool::new(false);
+
+/// Cache the overlay window's logical origin so the 20Hz hit-test loop
+/// avoids querying `window.outer_position()` on the main thread every 50ms.
+pub fn set_cached_overlay_origin(x: i32, y: i32) {
+    if let Ok(mut guard) = CACHED_OVERLAY_ORIGIN.lock() {
+        *guard = Some((x, y));
+    }
+}
 
 /// Mark overlay visibility so background hit-test & focus threads idle at 0% CPU when hidden.
 pub fn set_overlay_visible(visible: bool) {
@@ -19,6 +29,7 @@ pub fn set_overlay_visible(visible: bool) {
     PANEL_HIDDEN_BY_FOCUS.store(false, Ordering::SeqCst);
     if visible {
         FORCE_RESYNC_HIT_TEST.store(true, Ordering::SeqCst);
+        FORCE_RESYNC_FOCUS.store(true, Ordering::SeqCst);
     }
 }
 
@@ -102,7 +113,11 @@ pub fn configure_macos_overlay_window(window: &tauri::WebviewWindow) {
             // Re-order window so WindowServer immediately re-evaluates Space membership
             // under Accessory activation policy + FullScreenAuxiliary.
             ns_window.orderOut(None);
-            ns_window.orderFrontRegardless();
+            if OVERLAY_VISIBLE.load(Ordering::SeqCst)
+                && !PANEL_HIDDEN_BY_FOCUS.load(Ordering::SeqCst)
+            {
+                ns_window.orderFrontRegardless();
+            }
         }
         hlog!("macOS overlay configured as HexForgeOverlayPanel (level=1000, FullScreenAuxiliary, canBecomeKey=YES)");
     });
@@ -115,10 +130,17 @@ pub fn configure_macos_overlay_window(_window: &tauri::WebviewWindow) {}
 pub fn order_out_overlay(window: &tauri::WebviewWindow) {
     let win_clone = window.clone();
     let _ = window.run_on_main_thread(move || {
-        use objc2_app_kit::NSWindow;
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPanel, NSWindow};
+        use objc2_foundation::NSObjectProtocol;
         if let Ok(ns_win_ptr) = win_clone.ns_window() {
             unsafe {
                 let ns_window = &*(ns_win_ptr as *const NSWindow);
+                if ns_window.isKindOfClass(NSPanel::class()) {
+                    let panel = &*(ns_win_ptr as *const NSPanel);
+                    panel.setBecomesKeyOnlyIfNeeded(true);
+                    ns_window.resignKeyWindow();
+                }
                 ns_window.orderOut(None);
             }
         }
@@ -134,12 +156,15 @@ pub fn order_out_overlay(window: &tauri::WebviewWindow) {
 /// without stealing focus from TFT.
 #[cfg(target_os = "macos")]
 pub fn order_front_overlay(window: &tauri::WebviewWindow) {
-    if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+    if !OVERLAY_VISIBLE.load(Ordering::SeqCst) || PANEL_HIDDEN_BY_FOCUS.load(Ordering::SeqCst) {
         return;
     }
     let win_clone = window.clone();
     let _ = window.run_on_main_thread(move || {
         use objc2_app_kit::NSWindow;
+        if !OVERLAY_VISIBLE.load(Ordering::SeqCst) || PANEL_HIDDEN_BY_FOCUS.load(Ordering::SeqCst) {
+            return;
+        }
         if let Ok(ns_win_ptr) = win_clone.ns_window() {
             unsafe {
                 let ns_window = &*(ns_win_ptr as *const NSWindow);
@@ -158,7 +183,7 @@ pub fn order_front_overlay(_window: &tauri::WebviewWindow) {}
 /// and return keyboard focus to TFT immediately when the drawer closes.
 #[cfg(target_os = "macos")]
 pub fn set_overlay_key_focus(window: &tauri::WebviewWindow, interactive: bool) {
-    if !OVERLAY_VISIBLE.load(Ordering::Relaxed) {
+    if !OVERLAY_VISIBLE.load(Ordering::SeqCst) || PANEL_HIDDEN_BY_FOCUS.load(Ordering::SeqCst) {
         return;
     }
     let win_clone = window.clone();
@@ -166,6 +191,9 @@ pub fn set_overlay_key_focus(window: &tauri::WebviewWindow, interactive: bool) {
         use objc2::ClassType;
         use objc2_app_kit::{NSPanel, NSWindow};
         use objc2_foundation::NSObjectProtocol;
+        if !OVERLAY_VISIBLE.load(Ordering::SeqCst) || PANEL_HIDDEN_BY_FOCUS.load(Ordering::SeqCst) {
+            return;
+        }
         if let Ok(ns_win_ptr) = win_clone.ns_window() {
             unsafe {
                 let ns_window = &*(ns_win_ptr as *const NSWindow);
@@ -225,8 +253,17 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
             }
 
             tick = tick.wrapping_add(1);
-            if tick % 20 == 0 {
+            if tick % 40 == 0 {
                 cached_scale = window.scale_factor().unwrap_or(cached_scale);
+                if let Ok(p) = window.outer_position() {
+                    #[cfg(target_os = "macos")]
+                    set_cached_overlay_origin(
+                        (p.x as f64 / cached_scale) as i32,
+                        (p.y as f64 / cached_scale) as i32,
+                    );
+                    #[cfg(not(target_os = "macos"))]
+                    set_cached_overlay_origin(p.x, p.y);
+                }
             }
 
             let (px, py, pw, ph) = *PANEL_HIT_RECT.lock().unwrap();
@@ -247,22 +284,23 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 }
             };
 
-            // Get overlay window position (converted to logical points on macOS to match CGEvent & CSS px)
-            let win_pos = match window.outer_position().ok() {
-                Some(p) => {
-                    #[cfg(target_os = "macos")]
-                    {
-                        ((p.x as f64 / cached_scale) as i32, (p.y as f64 / cached_scale) as i32)
+            // Use cached overlay origin (refreshed on snap + every ~2s) to avoid 20Hz main-thread queries
+            let win_pos = match CACHED_OVERLAY_ORIGIN.lock().ok().and_then(|g| *g) {
+                Some(pos) => pos,
+                None => match window.outer_position().ok() {
+                    Some(p) => {
+                        #[cfg(target_os = "macos")]
+                        let pos = ((p.x as f64 / cached_scale) as i32, (p.y as f64 / cached_scale) as i32);
+                        #[cfg(not(target_os = "macos"))]
+                        let pos = (p.x, p.y);
+                        set_cached_overlay_origin(pos.0, pos.1);
+                        pos
                     }
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        (p.x, p.y)
+                    None => {
+                        std::thread::sleep(active_interval);
+                        continue;
                     }
-                }
-                None => {
-                    std::thread::sleep(active_interval);
-                    continue;
-                }
+                },
             };
 
             // Check if cursor is inside the panel hit area
@@ -354,9 +392,24 @@ pub fn spawn_focus_tracker(overlay: tauri::WebviewWindow) {
             }
             let tft_running = crate::process_watcher::is_tft_process_running();
             // Only hide on focus loss when TFT is actually running (so previewing without TFT still works),
-            // and whenever TFT is running, show overlay ONLY while TFT (or HexForge overlay) is focused.
-            let should_show = !tft_running || is_league_window_focused();
-            if should_show != last_visible_for_focus {
+            // and whenever TFT is running, show overlay ONLY while TFT (or HexForge overlay) is focused
+            // AND on macOS, TFT's window is actually visible on the current Space.
+            let should_show = if !tft_running {
+                true
+            } else {
+                #[cfg(target_os = "macos")]
+                {
+                    crate::process_watcher::is_force_attach_enabled()
+                        || (is_league_window_focused()
+                            && crate::process_watcher::is_active_tft_window_on_screen())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    is_league_window_focused()
+                }
+            };
+            let force_sync = FORCE_RESYNC_FOCUS.swap(false, Ordering::SeqCst);
+            if force_sync || should_show != last_visible_for_focus {
                 if !should_show {
                     hlog!("Focus tracker — non-TFT app/space focused, hiding overlay");
                     PANEL_HIDDEN_BY_FOCUS.store(true, Ordering::SeqCst);
@@ -406,15 +459,17 @@ fn is_league_window_focused() -> bool {
             String::new()
         };
 
-        // Match on title or class — the game client has characteristic values
-        title.contains("League of Legends")
-            || title.contains("TFT")
-            || class_name == "RiotWindowClass"
+        // Match on Riot window class or exact game/overlay titles (avoid matching browser tabs with "TFT" in title)
+        class_name == "RiotWindowClass"
+            || class_name == "RCLIENT"
+            || title == "League of Legends (TM) Client"
+            || title == "Teamfight Tactics"
+            || title == "HexForge Companion"
     }
 }
 
 #[cfg(target_os = "macos")]
-pub fn is_tft_game_focused() -> bool {
+fn is_frontmost_matching(include_hexforge: bool) -> bool {
     use objc2_app_kit::NSWorkspace;
 
     let workspace = NSWorkspace::sharedWorkspace();
@@ -422,21 +477,23 @@ pub fn is_tft_game_focused() -> bool {
         return false;
     };
     if let Some(bundle) = app.bundleIdentifier() {
-        let id = bundle.to_string();
-        if id.contains("com.riotgames.League")
-            || id.contains("com.riotgames.league.teamfighttactics")
-        {
+        let id = bundle.to_string().to_ascii_lowercase();
+        if id.contains("com.riotgames.league") {
+            return true;
+        }
+        if include_hexforge && id.contains("com.hexforge.companion") {
             return true;
         }
     }
     if let Some(name) = app.localizedName() {
         let n = name.to_string();
-        if n.contains("League of Legends")
-            || n.contains("LeagueofLegends")
-            || n.contains("Teamfight Tactics")
-            || n.contains("TFTClient")
+        let lower = n.to_ascii_lowercase();
+        if lower.contains("league of legends")
+            || lower.contains("leagueoflegends")
+            || lower.contains("leagueclientux")
+            || lower.contains("teamfight tactics")
+            || lower.contains("tftclient")
             || n.contains("Đấu Trường Chân Lý")
-            || n.contains("TFT")
         {
             return true;
         }
@@ -445,21 +502,13 @@ pub fn is_tft_game_focused() -> bool {
 }
 
 #[cfg(target_os = "macos")]
+pub fn is_tft_game_focused() -> bool {
+    is_frontmost_matching(false)
+}
+
+#[cfg(target_os = "macos")]
 pub fn is_league_window_focused() -> bool {
-    if is_tft_game_focused() {
-        return true;
-    }
-    use objc2_app_kit::NSWorkspace;
-    let workspace = NSWorkspace::sharedWorkspace();
-    let Some(app) = workspace.frontmostApplication() else {
-        return false;
-    };
-    if let Some(bundle) = app.bundleIdentifier() {
-        if bundle.to_string().contains("com.hexforge.companion") {
-            return true;
-        }
-    }
-    false
+    is_frontmost_matching(true)
 }
 
 #[cfg(not(target_os = "macos"))]

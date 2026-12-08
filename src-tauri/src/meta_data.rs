@@ -97,11 +97,26 @@ fn infer_augment_rarity(api_name: &str, icon: &str) -> String {
     }
 }
 
-/// Parse MetaTFT `comps_data?queue=1100` JSON into structured `MetaComp` entries.
-pub fn parse_metatft_comps_json(raw: &str) -> Result<(String, Vec<MetaComp>), String> {
+fn extract_cluster_id_from_value(root: &serde_json::Value) -> Option<String> {
+    let val = root
+        .get("cluster_id")
+        .or_else(|| root.pointer("/results/data/cluster_id"))?;
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    val.as_i64().map(|n| n.to_string())
+}
+
+fn parse_metatft_comps_with_cluster_id(
+    raw: &str,
+) -> Result<(String, Option<String>, Vec<MetaComp>), String> {
     let root: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| format!("Invalid MetaTFT JSON: {}", e))?;
 
+    let root_cluster_id = extract_cluster_id_from_value(&root);
     let tft_set = root
         .get("tft_set")
         .and_then(|v| v.as_str())
@@ -189,22 +204,19 @@ pub fn parse_metatft_comps_json(raw: &str) -> Result<(String, Vec<MetaComp>), St
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    Ok((tft_set, root_cluster_id, comps))
+}
+
+/// Parse MetaTFT `comps_data?queue=1100` JSON into structured `MetaComp` entries.
+pub fn parse_metatft_comps_json(raw: &str) -> Result<(String, Vec<MetaComp>), String> {
+    let (tft_set, _, comps) = parse_metatft_comps_with_cluster_id(raw)?;
     Ok((tft_set, comps))
 }
 
 /// Extract root `cluster_id` (e.g. `"430"`) from MetaTFT `comps_data` JSON.
 pub fn extract_metatft_cluster_id(raw: &str) -> Option<String> {
     let root: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let val = root
-        .get("cluster_id")
-        .or_else(|| root.pointer("/results/data/cluster_id"))?;
-    if let Some(s) = val.as_str() {
-        let trimmed = s.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
-    }
-    val.as_i64().map(|n| n.to_string())
+    extract_cluster_id_from_value(&root)
 }
 
 /// Overlay live `comps_stats` (`places: [p1..p8, total]`) onto parsed `MetaComp` entries
@@ -560,14 +572,14 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
     // Process MetaTFT comps_data + live comps_stats (patch=current&days=3)
     match comps_res {
         Ok(resp) if resp.status().is_success() => match resp.text().await {
-            Ok(body) => match parse_metatft_comps_json(&body) {
-                Ok((set_name, mut comps)) => {
+            Ok(body) => match parse_metatft_comps_with_cluster_id(&body) {
+                Ok((set_name, root_cluster_id, mut comps)) => {
                     tft_set = set_name;
                     let mut stats_url = format!(
                         "{}?queue=1100&patch=current&days=3",
                         METATFT_COMPS_STATS_URL
                     );
-                    if let Some(cid) = extract_metatft_cluster_id(&body) {
+                    if let Some(cid) = root_cluster_id {
                         stats_url.push_str(&format!("&cluster_id={}", cid));
                     }
                     match client.get(&stats_url).send().await {
