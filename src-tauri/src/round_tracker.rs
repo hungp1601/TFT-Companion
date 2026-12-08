@@ -39,11 +39,13 @@ struct ActiveTrackerState {
     pending_stage: Option<String>,
     pending_stage_hits: u8,
     last_self_hp: Option<i64>,
+    last_self_gold: Option<i64>,
     last_self_level: Option<i64>,
     stage_roll_count: i64,
     last_roll_at_ms: i64,
     stage_leveled_up: bool,
     last_shop_tokens: Vec<String>,
+    prev_shop_tokens: Vec<String>,
     last_lobby_hp: HashMap<String, i64>,
     last_persisted_sig: String,
     missed_live_ticks: u32,
@@ -197,13 +199,91 @@ fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
     // Shop champion names sit along the bottom strip (y >= 0.89, x: 0.24..0.88)
     let mut tokens: Vec<String> = lines
         .iter()
-        .filter(|l| l.y >= 0.89 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.38)
+        .filter(|l| l.y >= 0.89 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.45)
         .map(|l| norm_name(&l.text))
         .filter(|s| s.len() >= 3 && !s.chars().all(|c| c.is_ascii_digit()))
         .collect();
     tokens.sort();
     tokens.dedup();
     tokens
+}
+
+/// Bounded Levenshtein similarity check so 1-2 char `.fast` OCR jitter (e.g. "kaisa" vs "kalsa")
+/// is recognized as the same champion rather than a reroll.
+fn tokens_similar(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.contains(b) || b.contains(a) {
+        let min_len = a.len().min(b.len());
+        let max_len = a.len().max(b.len());
+        if min_len >= 3 && min_len * 10 >= max_len * 6 {
+            return true;
+        }
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let max_dist = if ac.len().max(bc.len()) <= 5 { 1 } else { 2 };
+    if ac.len().abs_diff(bc.len()) > max_dist {
+        return false;
+    }
+    let mut prev: Vec<usize> = (0..=bc.len()).collect();
+    let mut curr = vec![0; bc.len() + 1];
+    for (i, &ca) in ac.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &cb) in bc.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            row_min = row_min.min(curr[j + 1]);
+        }
+        if row_min > max_dist {
+            return false;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[bc.len()] <= max_dist
+}
+
+fn count_truly_new_tokens(current: &[String], baseline: &[String]) -> usize {
+    current
+        .iter()
+        .filter(|t| !baseline.iter().any(|b| tokens_similar(t, b)))
+        .count()
+}
+
+/// Determine whether `shop_tokens` represents a real shop reroll vs `.fast` OCR flicker.
+fn detect_real_roll(
+    shop_tokens: &[String],
+    last_shop_tokens: &[String],
+    prev_shop_tokens: &[String],
+    cur_gold: Option<i64>,
+    prev_gold: Option<i64>,
+    now_ms_val: i64,
+    last_roll_at_ms: i64,
+    is_carousel: bool,
+) -> bool {
+    if is_carousel || shop_tokens.len() < 3 || last_shop_tokens.is_empty() {
+        return false;
+    }
+    // Reject A -> B -> A oscillation caused by OCR jitter flickering between two readings.
+    if !prev_shop_tokens.is_empty() && count_truly_new_tokens(shop_tokens, prev_shop_tokens) <= 1 {
+        return false;
+    }
+    let truly_new = count_truly_new_tokens(shop_tokens, last_shop_tokens);
+    let gold_dropped = match (cur_gold, prev_gold) {
+        (Some(c), Some(p)) => p - c >= 2,
+        _ => false,
+    };
+    let since_last_ms = now_ms_val.saturating_sub(last_roll_at_ms);
+
+    if gold_dropped {
+        // Paid reroll confirmed by gold drop >= 2g: 2+ genuinely new shop champions is enough
+        truly_new >= 2 && since_last_ms >= 220
+    } else {
+        // Free reroll or throttled gold OCR: require >= 3 completely new champions + 550ms cooldown
+        truly_new >= 3 && since_last_ms >= 550
+    }
 }
 
 fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
@@ -361,14 +441,45 @@ fn extract_lobby_hp(
     }
 
     // TFT renders your own row in the right sidebar with an enlarged portrait + bold HP
-    // and NO name text next to it. Pair the remaining unmatched HP number to `self_short`.
+    // and NO name text next to it. Pick the best unmatched HP for `self_short` instead of
+    // blindly grabbing the first (highest-HP) unmatched line when another player's name fails OCR.
     if !self_short.is_empty() && !matched.contains_key(self_short) {
-        if let Some((_, (_, self_hp_val))) = hp_lines
+        let unmatched_hps: Vec<i64> = hp_lines
             .iter()
             .enumerate()
-            .find(|(idx, _)| !used_hp_indices.contains(idx))
+            .filter(|(idx, _)| !used_hp_indices.contains(idx))
+            .map(|(_, (_, hp))| *hp)
+            .collect();
+
+        if let Some(prev_self) = prev_lobby_hp.get(self_short).copied() {
+            // Prefer an unmatched HP that is <= prev_self (or at most +6 for healing augments)
+            // and within a realistic single-round loss (<= 35 HP).
+            let best_sane = unmatched_hps
+                .iter()
+                .copied()
+                .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= 35)
+                .min_by_key(|&hp| {
+                    let up_penalty = if hp > prev_self { 100 } else { 0 };
+                    up_penalty + (prev_self - hp).abs()
+                });
+
+            if let Some(hp) = best_sane {
+                matched.insert(self_short.to_string(), hp);
+            } else if unmatched_hps.len() == 1
+                && matched.len() >= 6
+                && unmatched_hps[0] > prev_self
+                && unmatched_hps[0] <= prev_self + 35
+            {
+                // Allow rare big-heal augments (e.g. Tiny Titans +30) only when almost all other players matched
+                matched.insert(self_short.to_string(), unmatched_hps[0]);
+            }
+        } else if let Some(&hp) = unmatched_hps
+            .iter()
+            .filter(|&&hp| hp >= 10)
+            .max()
+            .or_else(|| unmatched_hps.first())
         {
-            matched.insert(self_short.to_string(), *self_hp_val);
+            matched.insert(self_short.to_string(), hp);
         }
     }
 
@@ -616,7 +727,7 @@ async fn capture_round_tick_internal(
                 .ok()
                 .map(|g| match g.as_ref() {
                     None => true,
-                    Some(st) => st.lobby_players.len() < 2 && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000,
+                    Some(st) => st.lobby_players.len() < 8 && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000,
                 })
                 .unwrap_or(true);
 
@@ -875,19 +986,27 @@ async fn capture_round_tick_internal(
                 st.last_stage = Some(stage.clone());
                 st.stage_roll_count = 0;
                 st.stage_leveled_up = false;
+                st.prev_shop_tokens.clear();
                 st.last_shop_tokens = shop_tokens.clone();
-            } else if shop_tokens.len() >= 2 && !st.last_shop_tokens.is_empty() {
-                let new_tokens = shop_tokens
-                    .iter()
-                    .filter(|t| !st.last_shop_tokens.contains(t))
-                    .count();
-                if new_tokens >= 2 {
-                    st.stage_roll_count += 1;
-                    st.last_roll_at_ms = now_ms();
-                    st.last_shop_tokens = shop_tokens.clone();
-                }
-            } else if st.last_shop_tokens.is_empty() && !shop_tokens.is_empty() {
+            } else if detect_real_roll(
+                &shop_tokens,
+                &st.last_shop_tokens,
+                &st.prev_shop_tokens,
+                gold,
+                st.last_self_gold,
+                now_ms(),
+                st.last_roll_at_ms,
+                is_carousel,
+            ) {
+                st.stage_roll_count += 1;
+                st.last_roll_at_ms = now_ms();
+                st.prev_shop_tokens = std::mem::replace(&mut st.last_shop_tokens, shop_tokens.clone());
+            } else if st.last_shop_tokens.is_empty() && shop_tokens.len() >= 3 {
                 st.last_shop_tokens = shop_tokens.clone();
+            }
+
+            if let Some(g) = gold {
+                st.last_self_gold = Some(g);
             }
 
             if let Some(lv) = level {
@@ -1109,5 +1228,49 @@ mod tests {
             extract_opponent(&[line("vs ProPlayer", 0.5, 0.05)], &lobby, "self"),
             Some("ProPlayer".into())
         );
+    }
+
+    #[test]
+    fn detect_real_roll_rejects_ocr_jitter_and_oscillation() {
+        let shop_a: Vec<String> = ["ahri", "garen", "kaisa", "leesin", "yasuo"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // 1-char OCR jitter on 2 slots must NOT count as a roll
+        let jitter: Vec<String> = ["ahri", "garen", "kalsa", "ieesin", "yasuo"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(!detect_real_roll(&jitter, &shop_a, &[], Some(40), Some(40), 5000, 0, false));
+
+        // Real 5-slot refresh with gold drop counts as a roll
+        let shop_b: Vec<String> = ["akali", "caitlyn", "ezreal", "lux", "vi"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(detect_real_roll(&shop_b, &shop_a, &[], Some(38), Some(40), 5000, 0, false));
+
+        // Oscillating back to shop_a (A -> B -> A flicker) must be rejected
+        assert!(!detect_real_roll(&shop_a, &shop_b, &shop_a, Some(38), Some(38), 6500, 5000, false));
+    }
+
+    #[test]
+    fn extract_lobby_hp_does_not_spike_self_to_unmatched_top_player() {
+        let lobby = vec!["PlayDuo#2003".to_string(), "Xannie#1210".to_string(), "bear1#6969".to_string()];
+        // PlayDuo's name failed OCR so 94 is unmatched at top; bear1's real HP is 23 below.
+        let lines = vec![
+            line("94", 0.92, 0.20),
+            line("Xannie", 0.82, 0.35),
+            line("55", 0.92, 0.35),
+            line("23", 0.92, 0.50),
+        ];
+        let mut prev = HashMap::new();
+        prev.insert("PlayDuo".to_string(), 94);
+        prev.insert("Xannie".to_string(), 55);
+        prev.insert("bear1".to_string(), 33);
+
+        let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &prev);
+        let self_snap = snaps.iter().find(|s| s.is_self).unwrap();
+        assert_eq!(self_snap.hp, 23);
     }
 }

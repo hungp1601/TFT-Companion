@@ -14,7 +14,25 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.11 (Latest)
+## What's New in v1.0.12 (Latest)
+
+- **Fix Round Tracker Lobby Count, Roll Counting, Self HP Spikes & Stage Ordering (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
+  - Kept polling `TFT.log` until all 8 players are populated, removed dashboard profile injection into lobby players, and used `localPlayerCellId` strictly when available so previously logged-in accounts never hijack `Bạn` or inflate the lobby.
+  - Added Levenshtein fuzzy token matching, `A → B → A` oscillation rejection, and gold-drop-aware confirmation to `detect_real_roll` so `.fast` OCR jitter no longer causes phantom 100+ roll counts.
+  - Replaced blind first-unmatched HP selection with realistic delta-constrained matching against `prev_self` so missed sidebar names no longer spike `self_hp` up to top-HP players.
+  - Sorted rounds chronologically by TFT stage sequence and prevented last X-axis tick overlap (`5-76-1`).
+
+### Ghi chú phát hành v1.0.12 (VI)
+
+- **Sửa lỗi Round Tracker: thiếu/dư người chơi, đếm Roll ảo >100, máu nhảy răng cưa & thứ tự stage (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
+  - Tiếp tục poll `TFT.log` cho tới khi đủ 8 người, bỏ hoàn toàn việc chèn acc từ dashboard vào lobby và chỉ dùng `localPlayerCellId` để xác định `Bạn`.
+  - Chống đếm Roll ảo do nhiễu `.fast` OCR bằng so khớp mờ Levenshtein, chặn dao động `A → B → A`, kết hợp xác nhận giảm vàng và cooldown.
+  - Sửa lỗi chọn bừa số HP dư đầu tiên khiến đường máu nhảy răng cưa lên máu của người top đầu; lọc theo độ lệch hợp lý so với máu trước đó.
+  - Tự sắp xếp các round đúng thứ tự stage (`1-1 → 6-5`) và sửa dính nhãn cuối trục X (`5-76-1`).
+
+---
+
+## What's New in v1.0.11
 
 - **Fix Phantom 9th Player & Separate Gold/Roll Charts (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
   - Stopped `detect_tft_log_lobby_riot_ids` and `extract_lobby_hp` from injecting an unrelated dashboard profile as a fake 9th player, and resolved the actual local player directly from `TFT.log`'s `local_cell_id`.
