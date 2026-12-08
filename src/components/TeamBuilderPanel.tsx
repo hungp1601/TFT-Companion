@@ -582,11 +582,20 @@ export function TeamBuilderPanel({
     setExcludeIds((prev) => prev.filter((id) => !cSet.has(id)));
   };
 
-  const handleToggleEmblem = (traitId: string) => {
+  const handleAddEmblem = (traitId: string) => {
     setEmblemTraitIds((prev) => {
-      if (prev.includes(traitId)) return prev.filter((t) => t !== traitId);
       if (prev.length >= 3) return prev;
       return [...prev, traitId];
+    });
+  };
+
+  const handleRemoveEmblem = (traitId: string) => {
+    setEmblemTraitIds((prev) => {
+      const idx = prev.lastIndexOf(traitId);
+      if (idx === -1) return prev;
+      const next = prev.slice();
+      next.splice(idx, 1);
+      return next;
     });
   };
 
@@ -1537,22 +1546,29 @@ export function TeamBuilderPanel({
             </div>
             <div className="tb-emblem-grid">
               {dataset.emblems.map((emb) => {
-                const active = emblemTraitIds.includes(emb.traitId);
+                const count = emblemTraitIds.filter((t) => t === emb.traitId).length;
+                const active = count > 0;
+                const tip = `${emb.name}${count > 0 ? ` (×${count})` : ""} — Chuột trái: +1 · Chuột phải: -1`;
                 return (
                   <button
                     key={emb.id}
                     type="button"
                     className={`tb-emblem-btn ${active ? "tb-emblem-btn-active" : ""}`}
                     aria-pressed={active}
-                    aria-label={emb.name}
-                    title={emb.name}
-                    onClick={() => handleToggleEmblem(emb.traitId)}
+                    aria-label={tip}
+                    title={tip}
+                    onClick={() => handleAddEmblem(emb.traitId)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      handleRemoveEmblem(emb.traitId);
+                    }}
                   >
                     {emb.imageUrl ? (
                       <img src={emb.imageUrl} alt={emb.name} className="tb-emblem-img" loading="lazy" />
                     ) : (
                       <span style={{ fontSize: 10 }}>{emb.name.slice(0, 3)}</span>
                     )}
+                    {count > 1 && <span className="tb-emblem-count">×{count}</span>}
                   </button>
                 );
               })}
