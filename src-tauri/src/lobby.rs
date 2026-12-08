@@ -936,6 +936,31 @@ fn detect_standalone_tft_log_players(
     Some((players, detected_platform))
 }
 
+/// Lightweight helper for RoundTracker: returns Riot IDs (`game_name#tag_line`)
+/// of the current lobby from standalone macOS `TFT.log` (incremental <1ms cache).
+pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> Vec<String> {
+    let Some((players, _)) = detect_standalone_tft_log_players(self_riot_id) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = players
+        .into_iter()
+        .map(|p| {
+            if p.tag_line.is_empty() {
+                p.game_name
+            } else {
+                format!("{}#{}", p.game_name, p.tag_line)
+            }
+        })
+        .collect();
+    if let Some(self_id) = self_riot_id {
+        let trimmed = self_id.trim();
+        if !trimmed.is_empty() && !ids.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+            ids.push(trimmed.to_string());
+        }
+    }
+    ids
+}
+
 /// Detect current TFT match lobby players (Standalone TFT.log -> LCU -> Live Client Data)
 /// and fetch their public profiles concurrently from MetaTFT.
 pub async fn scout_current_lobby(
@@ -997,7 +1022,7 @@ pub async fn scout_current_lobby(
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(9))
                 .pool_max_idle_per_host(8)
-                .user_agent("HexForge-Companion/1.0.8")
+                .user_agent("HexForge-Companion/1.0.9")
                 .build()
                 .ok()
         })

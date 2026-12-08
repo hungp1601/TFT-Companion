@@ -631,8 +631,8 @@ private final class CaptureCache: @unchecked Sendable {
 }
 
 @available(macOS 14.0, *)
-private func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true) async throws -> CGImage {
-    if allowFrameReuse, let reused = CaptureCache.shared.getFreshFrame(windowID: windowID) {
+private func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxFrameAge: TimeInterval = 0.85) async throws -> CGImage {
+    if allowFrameReuse, let reused = CaptureCache.shared.getFreshFrame(windowID: windowID, maxAge: maxFrameAge) {
         return reused
     }
 
@@ -901,38 +901,45 @@ private func downscaleForOcr(_ image: CGImage, maxWidth: Int) -> CGImage {
 private final class BoardOcrFastCache: @unchecked Sendable {
     static let shared = BoardOcrFastCache()
     private let lock = NSLock()
-    // Per-strip cache (0: top, 1: bottom, 2: right) so 1s timer ticks in `top`
-    // never invalidate cached OCR for static `bottom` and `right` HUD strips.
-    private var stripHashes: [UInt64] = [0, 0, 0]
-    private var stripLines: [[BoardOcrLine]] = [[], [], []]
+    // Per-strip cache (0: top stage/opponent, 1: bottom stats, 2: bottom shop, 3: right lobby HP)
+    // Combines pixel-fingerprint caching with minimum re-OCR intervals so 1s timer animations or
+    // 350ms reroll burst ticks never re-run `.accurate` Vision on static/slow-changing HUD strips.
+    private var stripHashes: [UInt64] = [0, 0, 0, 0]
+    private var stripLines: [[BoardOcrLine]] = [[], [], [], []]
+    private var stripLastRunAt: [Date] = [.distantPast, .distantPast, .distantPast, .distantPast]
 
-    func lookupStrip(_ idx: Int, hash: UInt64) -> [BoardOcrLine]? {
+    func lookupStrip(_ idx: Int, hash: UInt64, minInterval: TimeInterval, now: Date) -> [BoardOcrLine]? {
         lock.lock()
         defer { lock.unlock() }
-        if idx >= 0 && idx < stripHashes.count && hash != 0 && hash == stripHashes[idx] {
+        guard idx >= 0 && idx < stripHashes.count else { return nil }
+        if hash != 0 && hash == stripHashes[idx] {
+            return stripLines[idx]
+        }
+        if minInterval > 0 && stripLastRunAt[idx] != .distantPast && now.timeIntervalSince(stripLastRunAt[idx]) < minInterval {
             return stripLines[idx]
         }
         return nil
     }
 
-    func storeStrip(_ idx: Int, hash: UInt64, lines: [BoardOcrLine]) {
+    func storeStrip(_ idx: Int, hash: UInt64, lines: [BoardOcrLine], now: Date) {
         lock.lock()
         if idx >= 0 && idx < stripHashes.count {
             stripHashes[idx] = hash
             stripLines[idx] = lines
+            stripLastRunAt[idx] = now
         }
         lock.unlock()
     }
 }
 
-private func runVisionOnBox(
-    _ fullImage: CGImage,
+private func runVisionOnCroppedStrip(
+    _ cropped: CGImage,
     box: CropBox,
     languages: [String],
     fast: Bool,
+    usesLanguageCorrection: Bool,
     out: inout [BoardOcrLine]
 ) throws {
-    guard let cropped = cropFullNormalized(fullImage, box: box) else { return }
     var localLines: [BoardOcrLine] = []
     let request = VNRecognizeTextRequest { req, _ in
         guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
@@ -954,7 +961,7 @@ private func runVisionOnBox(
         }
     }
     request.recognitionLevel = fast ? .fast : .accurate
-    request.usesLanguageCorrection = !fast
+    request.usesLanguageCorrection = usesLanguageCorrection
     request.recognitionLanguages = languages
     request.minimumTextHeight = 0.011
     let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
@@ -967,23 +974,39 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
         var lines: [BoardOcrLine] = []
 
         if fast {
-            // Background round-tracker mode: zero-copy crop & per-strip hash cache for the 3 HUD strips
-            // (0: top stage/opponent, 1: bottom level/xp/gold/shop, 2: right lobby HP sidebar).
-            let hudBoxes = [
-                CropBox(x: 0.20, y: 0.00, w: 0.60, h: 0.19),
-                CropBox(x: 0.00, y: 0.72, w: 1.00, h: 0.28),
-                CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82),
+            // Background round-tracker mode: 4 targeted HUD strips with per-strip recognition level,
+            // pixel-fingerprint caching, and time throttling.
+            // Note: Apple Vision `.fast` drops isolated 2-3 char tokens like stage numbers ("2-1", "3-2")
+            // and 2-digit HP badges, so top/stats/right use `.accurate` (throttled + hash-cached)
+            // while the bottom shop bar stays on `.fast` (~6ms) for snappy reroll burst detection.
+            let hudStrips: [(box: CropBox, useFast: Bool, langs: [String], minInterval: TimeInterval)] = [
+                // 0: Top stage badge & opponent banner
+                (CropBox(x: 0.24, y: 0.00, w: 0.52, h: 0.16), false, ["en-US"], 1.8),
+                // 1: Bottom-left/center level, XP, gold
+                (CropBox(x: 0.06, y: 0.75, w: 0.54, h: 0.15), false, languages, 1.2),
+                // 2: Bottom shop champion names (reroll detection)
+                (CropBox(x: 0.24, y: 0.89, w: 0.64, h: 0.11), true, ["en-US"], 0.0),
+                // 3: Right lobby HP sidebar
+                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, ["en-US"], 2.0),
             ]
+            let now = Date()
             do {
-                for (idx, b) in hudBoxes.enumerated() {
-                    guard let strip = cropFullNormalized(image, box: b) else { continue }
+                for (idx, cfg) in hudStrips.enumerated() {
+                    guard let strip = cropFullNormalized(image, box: cfg.box) else { continue }
                     let stripHash = computeRegionFingerprint(strip)
-                    if let cached = BoardOcrFastCache.shared.lookupStrip(idx, hash: stripHash) {
+                    if let cached = BoardOcrFastCache.shared.lookupStrip(idx, hash: stripHash, minInterval: cfg.minInterval, now: now) {
                         lines.append(contentsOf: cached)
                     } else {
                         var stripOut: [BoardOcrLine] = []
-                        try runVisionOnBox(image, box: b, languages: languages, fast: true, out: &stripOut)
-                        BoardOcrFastCache.shared.storeStrip(idx, hash: stripHash, lines: stripOut)
+                        try runVisionOnCroppedStrip(
+                            strip,
+                            box: cfg.box,
+                            languages: cfg.langs,
+                            fast: cfg.useFast,
+                            usesLanguageCorrection: false,
+                            out: &stripOut
+                        )
+                        BoardOcrFastCache.shared.storeStrip(idx, hash: stripHash, lines: stripOut, now: now)
                         lines.append(contentsOf: stripOut)
                     }
                 }
@@ -1104,7 +1127,7 @@ public func hexforge_capture_board_ocr(
         let box = Box()
         Task.detached(priority: .userInitiated) {
             do {
-                let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fast)
+                let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fast, maxFrameAge: 0.20)
                 box.output = scanBoardOcrImage(img, languages: languages, fast: fast, startTime: startTime)
             } catch {
                 box.output = BoardOcrOutput(

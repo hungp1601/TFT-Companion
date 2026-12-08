@@ -36,6 +36,8 @@ struct ActiveTrackerState {
     self_short_name: String,
     lobby_players: Vec<String>,
     last_stage: Option<String>,
+    pending_stage: Option<String>,
+    pending_stage_hits: u8,
     last_self_hp: Option<i64>,
     last_self_level: Option<i64>,
     stage_roll_count: i64,
@@ -45,6 +47,10 @@ struct ActiveTrackerState {
     last_lobby_hp: HashMap<String, i64>,
     last_persisted_sig: String,
     missed_live_ticks: u32,
+    last_live_api_fail_ms: i64,
+    last_tft_log_poll_ms: i64,
+    consecutive_stage_misses: u32,
+    last_ocr_err_logged_ms: i64,
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
@@ -88,6 +94,29 @@ fn is_pve_stage(stage: &str) -> bool {
     s == 1 || r == 7
 }
 
+fn parse_stage_parts(stage: &str) -> Option<(i32, i32)> {
+    let mut parts = stage.split('-');
+    let s: i32 = parts.next()?.parse().ok()?;
+    let r: i32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if (1..=8).contains(&s) && (1..=7).contains(&r) {
+        Some((s, r))
+    } else {
+        None
+    }
+}
+
+fn stage_to_seq(stage: &str) -> Option<i32> {
+    let (s, r) = parse_stage_parts(stage)?;
+    if s == 1 {
+        if r <= 4 { Some(r - 1) } else { None }
+    } else {
+        Some(4 + (s - 2) * 7 + (r - 1))
+    }
+}
+
 fn extract_stage(lines: &[BoardOcrLine]) -> Option<String> {
     for line in lines {
         if line.y > 0.16 || line.x < 0.20 || line.x > 0.80 {
@@ -101,9 +130,16 @@ fn extract_stage(lines: &[BoardOcrLine]) -> Option<String> {
                 && bytes[i + 1] == b'-'
                 && bytes[i + 2].is_ascii_digit()
             {
+                let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'-');
+                let next_ok = i + 3 >= bytes.len()
+                    || !(bytes[i + 3].is_ascii_alphanumeric() || bytes[i + 3] == b'-');
+                if !prev_ok || !next_ok {
+                    continue;
+                }
                 let s = (bytes[i] - b'0') as i32;
                 let r = (bytes[i + 2] - b'0') as i32;
-                if (1..=8).contains(&s) && (1..=7).contains(&r) {
+                let max_r = if s == 1 { 4 } else { 7 };
+                if (1..=8).contains(&s) && (1..=max_r).contains(&r) {
                     return Some(format!("{}-{}", s, r));
                 }
             }
@@ -349,6 +385,20 @@ fn extract_lobby_hp(
         })
         .collect();
 
+    // Ensure self HP is still emitted even when lobby_players is empty or missing self
+    if !self_short.is_empty() && !snapshots.iter().any(|s| s.is_self) {
+        if let Some(&hp) = matched.get(self_short) {
+            let hp_delta = prev_lobby_hp.get(self_short).map(|prev| hp - *prev);
+            snapshots.push(LobbyHpSnapshot {
+                name: self_short.to_string(),
+                hp,
+                hp_delta,
+                is_self: true,
+                eliminated: hp <= 0,
+            });
+        }
+    }
+
     snapshots.sort_by(|a, b| b.hp.cmp(&a.hp).then_with(|| a.name.cmp(&b.name)));
     snapshots
 }
@@ -429,6 +479,46 @@ async fn poll_live_client_api() -> Option<LiveClientSnapshot> {
     })
 }
 
+fn confirm_stage_candidate(st: &mut ActiveTrackerState, candidate: &str) -> bool {
+    let Some(cand_seq) = stage_to_seq(candidate) else {
+        return false;
+    };
+    let needs_confirm = match st.last_stage.as_deref().and_then(stage_to_seq) {
+        None => {
+            // Early game (Stage 1 or 2) is accepted immediately; mid/late game start (Stage 3+)
+            // requires 2 consecutive matching ticks to reject 1-frame OCR noise like "6-6".
+            parse_stage_parts(candidate).map(|(s, _)| s >= 3).unwrap_or(true)
+        }
+        Some(prev_seq) => {
+            let delta = cand_seq - prev_seq;
+            // Same stage or normal forward progress (+1 or +2 across carousel) is immediate;
+            // backward jump or >2-round skip requires 2 consecutive ticks to confirm.
+            delta < 0 || delta > 2
+        }
+    };
+
+    if !needs_confirm {
+        st.pending_stage = None;
+        st.pending_stage_hits = 0;
+        return true;
+    }
+
+    if st.pending_stage.as_deref() == Some(candidate) {
+        st.pending_stage_hits = st.pending_stage_hits.saturating_add(1);
+    } else {
+        st.pending_stage = Some(candidate.to_string());
+        st.pending_stage_hits = 1;
+    }
+
+    if st.pending_stage_hits >= 2 {
+        st.pending_stage = None;
+        st.pending_stage_hits = 0;
+        true
+    } else {
+        false
+    }
+}
+
 /// Perform a single round-tracking tick (also called on-demand via `capture_round_now`).
 pub async fn capture_round_tick(app: &AppHandle) -> Result<Option<MatchRoundSession>, String> {
     capture_round_tick_internal(app, false, true, true).await
@@ -440,7 +530,32 @@ async fn capture_round_tick_internal(
     return_session: bool,
     in_match: bool,
 ) -> Result<Option<MatchRoundSession>, String> {
-    let live = if in_match { poll_live_client_api().await } else { None };
+    let now = now_ms();
+    let should_poll_live = if in_match {
+        let last_fail = ACTIVE_STATE
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.last_live_api_fail_ms))
+            .unwrap_or(0);
+        // Back off unreachable 127.0.0.1:2999 polling to once per 10s (zero wasted TCP connects on macOS TFT)
+        last_fail == 0 || now.saturating_sub(last_fail) >= 10_000
+    } else {
+        false
+    };
+
+    let live = if should_poll_live {
+        let res = poll_live_client_api().await;
+        if res.is_none() {
+            if let Ok(mut guard) = ACTIVE_STATE.lock() {
+                if let Some(st) = guard.as_mut() {
+                    st.last_live_api_fail_ms = now;
+                }
+            }
+        }
+        res
+    } else {
+        None
+    };
 
     let live_snap = match live {
         Some(snap) => snap,
@@ -475,7 +590,7 @@ async fn capture_round_tick_internal(
             }
 
             // TFT game window IS open, but Live Client API (127.0.0.1:2999) is unavailable.
-            // Fall back to OCR-only tracking using the active linked player name if known.
+            // Fall back to active linked player + standalone macOS TFT.log lobby discovery (cached <1ms).
             let active_self = app
                 .state::<AppState>()
                 .active_player_info
@@ -483,9 +598,31 @@ async fn capture_round_tick_internal(
                 .ok()
                 .and_then(|g| g.as_ref().map(|p| format!("{}#{}", p.game_name, p.tag_line)))
                 .unwrap_or_default();
+
+            let need_tft_log_poll = ACTIVE_STATE
+                .lock()
+                .ok()
+                .map(|g| match g.as_ref() {
+                    None => true,
+                    Some(st) => st.lobby_players.len() < 2 && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000,
+                })
+                .unwrap_or(true);
+
+            let fallback_lobby = if need_tft_log_poll {
+                if let Ok(mut guard) = ACTIVE_STATE.lock() {
+                    if let Some(st) = guard.as_mut() {
+                        st.last_tft_log_poll_ms = now;
+                    }
+                }
+                let self_arg = if active_self.is_empty() { None } else { Some(active_self.as_str()) };
+                crate::lobby::detect_tft_log_lobby_riot_ids(self_arg)
+            } else {
+                Vec::new()
+            };
+
             LiveClientSnapshot {
                 self_riot_id: active_self,
-                lobby_players: Vec::new(),
+                lobby_players: fallback_lobby,
                 gold: None,
                 level: None,
             }
@@ -496,11 +633,12 @@ async fn capture_round_tick_internal(
     let (session_id, need_session_upsert, self_short, lobby_players, prev_hp, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let st = guard.get_or_insert_with(|| ActiveTrackerState {
-            session_id: Some(format!("sess_{}", now_ms())),
-            started_at: now_ms(),
+            session_id: Some(format!("sess_{}", now)),
+            started_at: now,
             self_riot_id: live_snap.self_riot_id.clone(),
             self_short_name: short_name(&live_snap.self_riot_id),
             lobby_players: live_snap.lobby_players.clone(),
+            last_tft_log_poll_ms: now,
             ..Default::default()
         });
         st.missed_live_ticks = 0;
@@ -518,7 +656,7 @@ async fn capture_round_tick_internal(
             st.session_persisted = true;
         }
         (
-            st.session_id.clone().unwrap_or_else(|| format!("sess_{}", now_ms())),
+            st.session_id.clone().unwrap_or_else(|| format!("sess_{}", now)),
             dirty,
             st.self_short_name.clone(),
             st.lobby_players.clone(),
@@ -570,12 +708,65 @@ async fn capture_round_tick_internal(
             let lhp = extract_lobby_hp(&p.lines, &lobby_players, &self_short, &prev_lobby);
             (st, opp, g, lv, xp, shop, lhp, p.portrait_patches, p.lines)
         }
-        _ => (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+        Some(p) => {
+            let should_log = ACTIVE_STATE
+                .lock()
+                .ok()
+                .and_then(|mut g| {
+                    g.as_mut().map(|st| {
+                        let ok = now.saturating_sub(st.last_ocr_err_logged_ms) >= 30_000;
+                        if ok {
+                            st.last_ocr_err_logged_ms = now;
+                        }
+                        ok
+                    })
+                })
+                .unwrap_or(false);
+            if should_log {
+                hlog!("RoundTracker: board OCR error: {:?}", p.error);
+            }
+            (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        }
+        None => (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()),
     };
 
     let stage = match stage_opt {
-        Some(s) => s,
+        Some(s) => {
+            let accepted = ACTIVE_STATE
+                .lock()
+                .ok()
+                .and_then(|mut g| {
+                    g.as_mut().map(|st| {
+                        st.consecutive_stage_misses = 0;
+                        confirm_stage_candidate(st, &s)
+                    })
+                })
+                .unwrap_or(true);
+            if !accepted {
+                return Ok(if return_session {
+                    get_active_session_from_db(app, &session_id)
+                } else {
+                    None
+                });
+            }
+            s
+        }
         None => {
+            if should_ocr {
+                let misses = ACTIVE_STATE
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| {
+                        g.as_mut().map(|st| {
+                            st.consecutive_stage_misses = st.consecutive_stage_misses.saturating_add(1);
+                            st.consecutive_stage_misses
+                        })
+                    })
+                    .unwrap_or(0);
+                if misses == 30 || (misses > 30 && misses % 120 == 0) {
+                    hlog!("RoundTracker: no stage detected for {} consecutive on-screen ticks", misses);
+                }
+            }
             return Ok(if return_session {
                 get_active_session_from_db(app, &session_id)
             } else {
@@ -636,13 +827,15 @@ async fn capture_round_tick_internal(
         .join(",");
 
     // Update in-memory state: track stage transitions, level-ups, and rerolls within the same stage
-    let (roll_count, leveled_up, changed) = {
+    let (roll_count, leveled_up, changed, is_new_stage) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let mut cur_rolls = 0;
         let mut cur_lv_up = false;
         let mut is_dirty = true;
+        let mut new_stage = false;
         if let Some(st) = guard.as_mut() {
             let stage_changed = st.last_stage.as_deref() != Some(&stage);
+            new_stage = stage_changed;
             if stage_changed {
                 st.last_stage = Some(stage.clone());
                 st.stage_roll_count = 0;
@@ -689,11 +882,23 @@ async fn capture_round_tick_internal(
                 st.last_persisted_sig = sig;
             }
         }
-        (cur_rolls, cur_lv_up, is_dirty)
+        (cur_rolls, cur_lv_up, is_dirty, new_stage)
     };
 
     // Only write to SQLite and notify WebViews when round telemetry actually changed
     if changed {
+        if is_new_stage {
+            hlog!(
+                "RoundTracker: stage {} (result={}, hp={:?}, gold={:?}, lv={:?}, opp='{}', lobby_hp={})",
+                stage,
+                result,
+                self_hp,
+                gold,
+                level,
+                opponent,
+                lobby_hp.len()
+            );
+        }
         let state = app.state::<AppState>();
         if let Ok(conn) = state.db.lock() {
             let _ = db::upsert_match_round(
@@ -766,7 +971,9 @@ pub fn spawn_round_tracker(app: AppHandle, running: Arc<AtomicBool>) {
                     .ok()
                     .and_then(|g| g.as_ref().map(|s| now_ms().saturating_sub(s.last_roll_at_ms) < 6000))
                     .unwrap_or(false);
-                let sleep_ms = if burst_mode { 220 } else { 1000 };
+                // 1000ms normal (non-shop .accurate HUD strips are independently throttled at 1.2-2.0s in Swift),
+                // 250ms during roll-down burst (only .fast shop strip ~6.5ms runs on change, maxFrameAge=200ms).
+                let sleep_ms = if burst_mode { 250 } else { 1000 };
                 tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
             } else {
                 // If TFT match ended while a session was active, finalize it
@@ -778,4 +985,63 @@ pub fn spawn_round_tracker(app: AppHandle, running: Arc<AtomicBool>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(text: &str, x: f64, y: f64) -> BoardOcrLine {
+        BoardOcrLine {
+            text: text.to_string(),
+            x,
+            y,
+            w: 0.05,
+            h: 0.03,
+            confidence: 0.9,
+        }
+    }
+
+    #[test]
+    fn extract_stage_requires_token_boundaries() {
+        // Should reject digit-dash-digit embedded inside a username or score
+        assert_eq!(extract_stage(&[line("Player6-6", 0.45, 0.05)]), None);
+        assert_eq!(extract_stage(&[line("12-34", 0.45, 0.05)]), None);
+        assert_eq!(extract_stage(&[line("1-6", 0.45, 0.05)]), None); // Stage 1 only has 1-1..1-4
+
+        // Should accept standalone stage tokens and prefixed labels
+        assert_eq!(extract_stage(&[line("2-1", 0.42, 0.04)]), Some("2-1".into()));
+        assert_eq!(extract_stage(&[line("Stage 3-2", 0.42, 0.04)]), Some("3-2".into()));
+        assert_eq!(extract_stage(&[line("1-4", 0.42, 0.04)]), Some("1-4".into()));
+    }
+
+    #[test]
+    fn confirm_stage_rejects_single_frame_late_glitch() {
+        let mut st = ActiveTrackerState::default();
+        // Single-frame "6-6" at match start must be rejected
+        assert!(!confirm_stage_candidate(&mut st, "6-6"));
+        // Normal early stage accepted immediately
+        assert!(confirm_stage_candidate(&mut st, "1-3"));
+        st.last_stage = Some("1-3".into());
+        // Normal progression accepted immediately
+        assert!(confirm_stage_candidate(&mut st, "1-4"));
+        st.last_stage = Some("1-4".into());
+        assert!(confirm_stage_candidate(&mut st, "2-1"));
+        st.last_stage = Some("2-1".into());
+        // Sudden 1-frame jump to 6-6 rejected
+        assert!(!confirm_stage_candidate(&mut st, "6-6"));
+        // Confirmed on 2nd consecutive tick (e.g. after long alt-tab)
+        assert!(confirm_stage_candidate(&mut st, "6-6"));
+    }
+
+    #[test]
+    fn extract_lobby_hp_emits_self_when_lobby_empty() {
+        let lines = vec![line("88", 0.92, 0.35)];
+        let prev = HashMap::new();
+        let snaps = extract_lobby_hp(&lines, &[], "bear1", &prev);
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].name, "bear1");
+        assert_eq!(snaps[0].hp, 88);
+        assert!(snaps[0].is_self);
+    }
 }
