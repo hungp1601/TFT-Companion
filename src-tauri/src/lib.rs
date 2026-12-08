@@ -467,6 +467,7 @@ pub fn run() {
             commands::show_dashboard,
             commands::resize_overlay,
             commands::set_panel_size,
+            commands::set_panel_rects,
             commands::focus_overlay_input,
             commands::get_followed_profile,
             commands::follow_profile,

@@ -19,6 +19,11 @@ export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
   );
 
   useEffect(() => {
+    if (!enabled) return;
+    window.dispatchEvent(new CustomEvent("hex-overlay-drag", { detail: { dragging } }));
+  }, [enabled, dragging]);
+
+  useEffect(() => {
     if (!dragging) return;
     let rafId: number | null = null;
     let latestPos: { x: number; y: number } | null = null;

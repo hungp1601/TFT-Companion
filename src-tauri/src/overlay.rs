@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Hit-test rectangle for the overlay panel (in physical pixels).
-/// Clicks inside this rect are captured by the overlay.
-/// Clicks outside pass through to the game. Same pattern as LoLProxChat.
-static PANEL_HIT_RECT: Mutex<(i32, i32, u32, u32)> = Mutex::new((0, 0, 380, 56));
+/// Hit-test rectangles for interactive overlay elements (in logical CSS pixels).
+/// Clicks inside any rect are captured by the overlay.
+/// Clicks outside pass through to the game/apps behind it.
+static PANEL_HIT_RECTS: Mutex<Vec<(i32, i32, u32, u32)>> = Mutex::new(Vec::new());
 static CACHED_OVERLAY_ORIGIN: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static OVERLAY_VISIBLE: AtomicBool = AtomicBool::new(false);
 static FORCE_RESYNC_HIT_TEST: AtomicBool = AtomicBool::new(false);
@@ -266,7 +266,14 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 }
             }
 
-            let (px, py, pw, ph) = *PANEL_HIT_RECT.lock().unwrap();
+            let hit_rects: Vec<(i32, i32, u32, u32)> = {
+                let guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.is_empty() {
+                    vec![(0, 0, 380, 56)]
+                } else {
+                    guard.clone()
+                }
+            };
 
             // Get cursor position in logical screen points on macOS (physical on Windows)
             #[cfg(target_os = "macos")]
@@ -303,11 +310,21 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 },
             };
 
-            // Check if cursor is inside the panel hit area
-            let over_panel = cursor.0 >= win_pos.0 + px
-                && cursor.0 < win_pos.0 + px + pw as i32
-                && cursor.1 >= win_pos.1 + py
-                && cursor.1 < win_pos.1 + py + ph as i32;
+            // Check if cursor is inside any interactive panel hit rect (logical CSS pixels)
+            #[cfg(target_os = "macos")]
+            let (rel_x, rel_y) = (cursor.0 - win_pos.0, cursor.1 - win_pos.1);
+            #[cfg(not(target_os = "macos"))]
+            let (rel_x, rel_y) = (
+                ((cursor.0 - win_pos.0) as f64 / cached_scale) as i32,
+                ((cursor.1 - win_pos.1) as f64 / cached_scale) as i32,
+            );
+
+            let over_panel = hit_rects.iter().any(|&(px, py, pw, ph)| {
+                rel_x >= px
+                    && rel_x < px + pw as i32
+                    && rel_y >= py
+                    && rel_y < py + ph as i32
+            });
 
             // Toggle passthrough based on cursor position (always re-sync right after show_overlay)
             let should_ignore = !over_panel;
@@ -322,21 +339,35 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
     });
 }
 
-/// Update the hit-test rectangle origin and dimensions.
+/// Update a single hit-test rectangle origin and dimensions.
 /// Called from frontend when panel size or dragged pill bar position changes.
 pub fn set_panel_rect(x: i32, y: i32, width: u32, height: u32) {
-    let clamped_x = x.clamp(0, 4000);
-    let clamped_y = y.clamp(0, 4000);
-    let clamped_w = width.clamp(100, 4000);
-    let clamped_h = height.clamp(40, 4000);
-    let mut rect = PANEL_HIT_RECT.lock().unwrap();
-    *rect = (clamped_x, clamped_y, clamped_w, clamped_h);
+    set_panel_rects(vec![(x, y, width, height)]);
 }
 
-/// Get current panel hit-test size.
+/// Update all interactive hit-test rectangles (pill bar + any open drawers).
+/// Clicks outside all rects pass through to the game/apps behind the overlay.
+pub fn set_panel_rects(rects: Vec<(i32, i32, u32, u32)>) {
+    let clamped: Vec<(i32, i32, u32, u32)> = rects
+        .into_iter()
+        .take(32)
+        .map(|(x, y, w, h)| {
+            (
+                x.clamp(0, 4000),
+                y.clamp(0, 4000),
+                w.clamp(16, 4000),
+                h.clamp(16, 4000),
+            )
+        })
+        .collect();
+    let mut guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = clamped;
+}
+
+/// Get current panel hit-test size (first rect).
 pub fn get_panel_size() -> (u32, u32) {
-    let r = *PANEL_HIT_RECT.lock().unwrap();
-    (r.2, r.3)
+    let guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.first().map(|r| (r.2, r.3)).unwrap_or((380, 56))
 }
 
 // ── Platform cursor helpers ──────────────────────────────

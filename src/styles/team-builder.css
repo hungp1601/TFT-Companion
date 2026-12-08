@@ -346,12 +346,14 @@
 }
 
 /* ── Overlay Drawer Mode ────────────────────────────────── */
+.hex-comps-overlay-drawer.tb-overlay-drawer,
 .tb-overlay-drawer {
-  width: 600px;
+  width: min(860px, calc(100vw - 28px));
   max-width: calc(100vw - 28px);
   max-height: calc(100vh - 76px);
   display: flex;
   flex-direction: column;
+  gap: 0;
   padding: 0;
   overflow: hidden;
 }
@@ -359,16 +361,20 @@
 .tb-root-overlay {
   gap: 0;
   padding-bottom: 0;
-  max-height: calc(100vh - 76px);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(100vh - 78px);
+  overflow: hidden;
 }
 
 .tb-overlay-header {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
 }
@@ -389,13 +395,16 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: 12px;
+  padding: 12px 14px 18px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   flex: 1 1 auto;
+  min-height: 0;
 }
 
 .tb-root-overlay .tb-pickers-grid {
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .tb-root-overlay .tb-advanced-body {
@@ -1730,6 +1739,9 @@
 }
 
 @media (max-width: 720px) {
+  .tb-root-overlay .tb-pickers-grid {
+    grid-template-columns: 1fr;
+  }
   .tb-workbench {
     padding: var(--space-3);
   }
