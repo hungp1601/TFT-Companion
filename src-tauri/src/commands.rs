@@ -1602,8 +1602,7 @@ pub fn get_api_mode(state: State<'_, AppState>) -> Result<String, String> {
         crate::api::ApiMode::Mock => "Mock".to_string(),
         crate::api::ApiMode::Direct { region, platform, .. } =>
             format!("Direct ({} / {})", region, platform),
-        crate::api::ApiMode::Proxy { proxy_base } =>
-            format!("Proxy ({})", proxy_base),
+        crate::api::ApiMode::Proxy { .. } => "Proxy".to_string(),
     })
 }
 
