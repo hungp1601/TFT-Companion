@@ -266,8 +266,8 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                 (CropBox(x: 0.39, y: 0.78, w: 0.15, h: 0.10), false, ["en-US"], 0.0),
                 // 3: Bottom shop champion names (.fast OCR ~6ms, generous margin; Rust filters bottom shop row)
                 (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), true, ["en-US"], 0.0),
-                // 4: Right lobby HP sidebar
-                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, ["en-US"], 1.2),
+                // 4: Right lobby HP sidebar (include vi-VN + en-US for Vietnamese player names)
+                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, languages, 1.2),
             ]
             let now = Date()
             let resultsLock = NSLock()

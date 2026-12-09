@@ -17,10 +17,12 @@ import {
   IconLoss,
   IconRoll,
   IconWin,
+  loadAugmentIconMap,
   type MatchRoundSession,
   normAugKey,
   normalizedResult,
   type ResolvedAugmentView,
+  resolveAugmentIconUrl,
   resultFullVi,
   resultShort,
   type RoundAugmentOption,
@@ -55,7 +57,20 @@ export function MatchRoundDetail({
   const [manualPickOverride, setManualPickOverride] = useState<
     Record<string, { api_name: string | null; name_vi: string | null; name_en: string | null; source: string | null }>
   >({});
+  const [augmentIconMap, setAugmentIconMap] = useState<Record<string, string>>({});
   const reconciledKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let alive = true;
+    loadAugmentIconMap().then((map) => {
+      if (alive && Object.keys(map).length > 0) {
+        setAugmentIconMap(map);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedIdx(Math.max(0, rounds.length - 1));
@@ -116,14 +131,23 @@ export function MatchRoundDetail({
       if (offered.length === 0 && !pickedApiName) continue;
 
       const rerollCount = offered.filter((o) => o.rerolled).length;
+      const pickedOpt = pickedApiName
+        ? offered.find((o) => o.api_name.toLowerCase() === pickedApiName!.toLowerCase())
+        : undefined;
       const rarity =
-        offered.find((o) => o.api_name === pickedApiName)?.rarity ||
+        pickedOpt?.rarity ||
         offered[0]?.rarity ||
         "Unknown";
       const pickedDisplayName =
         pickedNameVi ||
         pickedNameEn ||
         (pickedApiName ? cleanAugmentToken(pickedApiName) : null);
+      const pickedIcon = resolveAugmentIconUrl(
+        pickedOpt?.icon,
+        pickedApiName,
+        pickedNameEn,
+        augmentIconMap
+      );
 
       map[r.stage] = {
         offered,
@@ -132,13 +156,14 @@ export function MatchRoundDetail({
         pickedNameEn,
         pickedDisplayName,
         pickedSource,
+        pickedIcon,
         rerollCount,
         rarity,
       };
     }
 
     return map;
-  }, [rounds, confirmedAugments, manualPickOverride]);
+  }, [rounds, confirmedAugments, manualPickOverride, augmentIconMap]);
 
   // Persist Riot API reconciled picks once per (session, stage) into SQLite
   useEffect(() => {
@@ -435,6 +460,7 @@ export function MatchRoundDetail({
             <MatchRoundAugmentPanel
               stage={current.stage}
               augment={currentAugment}
+              augmentIconMap={augmentIconMap}
               onTogglePicked={(st, opt) => void handleTogglePickedAugment(st, opt)}
             />
           )}

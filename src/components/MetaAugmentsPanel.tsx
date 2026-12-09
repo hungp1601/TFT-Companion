@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { GameTooltip } from "./GameTooltip";
-import { loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
+import { loadDDragonAssets, toCachedCdnUrl, type DDragonAssets } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { META_TIER_COLORS } from "../styles/colorTokens";
-import { isTauri } from "../utils/tauri";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -18,17 +17,6 @@ export interface MetaAugmentRow {
 }
 
 const TIERS = ["S", "A", "B", "C", "D"] as const;
-
-function toCachedIconUrl(url: string): string | null {
-  if (!url) return null;
-  const marker = "/cdn/";
-  const idx = url.indexOf(marker);
-  if (idx !== -1 && isTauri()) {
-    const rel = url.slice(idx + marker.length);
-    return `hexasset://localhost/${rel}`;
-  }
-  return url;
-}
 
 async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -201,7 +189,7 @@ export function MetaAugmentsPanel({
                       locale === "vi" ? aug.name_vi || aug.name_en : aug.name_en || aug.name_vi;
                     const secondaryName =
                       locale === "vi" ? aug.name_en : aug.name_vi;
-                    const iconUrl = toCachedIconUrl(aug.icon);
+                    const iconUrl = toCachedCdnUrl(aug.icon);
 
                     return (
                       <GameTooltip

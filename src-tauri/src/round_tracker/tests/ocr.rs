@@ -264,3 +264,50 @@ fn merged_level_and_xp_line_parses_cleanly() {
     let max_lv = vec![line("Level 10", 0.14, 0.82)];
     assert_eq!(extract_level(&max_lv), Some(10));
 }
+
+#[test]
+fn lobby_hp_matches_truncated_fuzzy_and_unreadable_names_for_all_8_players() {
+    let lobby = vec![
+        "KhanhCFM#VN2".to_string(),
+        "Old Ferrari#VN2".to_string(),
+        "ada#VN2".to_string(),
+        "tay chậm mắt mờ#VN2".to_string(),
+        "bear1#6969".to_string(),
+        "VinhĐậmSâu#VN2".to_string(),
+        "SuperLongPlayerName#VN2".to_string(),
+        "白夜#KR1".to_string(),
+    ];
+    // 6 names OCR'd (one truncated with OCR typo "SuperL0ngP", one 4-char/accented),
+    // 1 self enlarged HP, and 1 CJK player whose name didn't OCR but whose HP line (91) IS visible.
+    let lines = vec![
+        line_h("KhanhCFM", 0.86, 0.18, 0.014),
+        line_h("106", 0.95, 0.18, 0.014),
+        line_h("Old Ferrari", 0.86, 0.25, 0.014),
+        line_h("100", 0.95, 0.25, 0.014),
+        line_h("ada", 0.86, 0.32, 0.014),
+        line_h("100", 0.95, 0.32, 0.014),
+        line_h("tay cham mat mo", 0.86, 0.39, 0.014),
+        line_h("100", 0.95, 0.39, 0.014),
+        line_h("SuperL0ngP", 0.86, 0.46, 0.014),
+        line_h("98", 0.95, 0.46, 0.014),
+        line_h("96", 0.935, 0.53, 0.028), // enlarged self HP (bear1)
+        line_h("VinhDamSau", 0.86, 0.60, 0.014),
+        line_h("95", 0.95, 0.60, 0.014),
+        line_h("91", 0.95, 0.67, 0.014), // CJK player HP line with no OCR name
+    ];
+    let snaps = extract_lobby_hp_for_stage(&lines, &lobby, "bear1", &HashMap::new(), Some("2-1"));
+    assert_eq!(snaps.len(), 8, "all 8 lobby players must be captured");
+    assert!(snaps.iter().any(|s| s.name == "SuperLongPlayerName" && s.hp == 98));
+    assert!(snaps.iter().any(|s| s.name == "白夜" && s.hp == 91));
+    assert!(snaps.iter().any(|s| s.is_self && s.hp == 96));
+
+    // On Stage 1, authoritative lobby players missed on a single OCR frame seed at 100 HP.
+    let stage1_lines = vec![
+        line_h("KhanhCFM", 0.86, 0.18, 0.014),
+        line_h("100", 0.95, 0.18, 0.014),
+        line_h("100", 0.935, 0.53, 0.028),
+    ];
+    let s1 = extract_lobby_hp_for_stage(&stage1_lines, &lobby, "bear1", &HashMap::new(), Some("1-3"));
+    assert_eq!(s1.len(), 8, "Stage 1 should seed all 8 authoritative lobby players at 100 HP");
+    assert!(s1.iter().all(|s| s.hp == 100));
+}

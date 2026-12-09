@@ -256,6 +256,29 @@ pub(super) fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
     tokens
 }
 
+fn bounded_levenshtein(ac: &[char], bc: &[char], max_dist: usize) -> Option<usize> {
+    if ac.len().abs_diff(bc.len()) > max_dist {
+        return None;
+    }
+    let mut prev: Vec<usize> = (0..=bc.len()).collect();
+    let mut curr = vec![0; bc.len() + 1];
+    for (i, &ca) in ac.iter().enumerate() {
+        curr[0] = i + 1;
+        let mut row_min = curr[0];
+        for (j, &cb) in bc.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            row_min = row_min.min(curr[j + 1]);
+        }
+        if row_min > max_dist {
+            return None;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    let dist = prev[bc.len()];
+    if dist <= max_dist { Some(dist) } else { None }
+}
+
 /// Bounded Levenshtein similarity check so 1-2 char `.fast` OCR jitter (e.g. "kaisa" vs "kalsa")
 /// is recognized as the same champion rather than a reroll.
 pub(super) fn tokens_similar(a: &str, b: &str) -> bool {
@@ -272,25 +295,46 @@ pub(super) fn tokens_similar(a: &str, b: &str) -> bool {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
     let max_dist = if ac.len().max(bc.len()) <= 5 { 1 } else { 2 };
-    if ac.len().abs_diff(bc.len()) > max_dist {
-        return false;
+    bounded_levenshtein(&ac, &bc, max_dist).is_some()
+}
+
+/// Score how well an OCR'd sidebar name (`nn`) matches an authoritative lobby player (`pn`).
+/// Lower score is better; `None` means no match. Handles exact matches, substrings,
+/// sidebar ellipsis truncation + OCR typos, and Vietnamese/Latin OCR character confusions.
+fn score_lobby_name_match(nn: &str, pn: &str) -> Option<usize> {
+    if nn.is_empty() || pn.is_empty() {
+        return None;
     }
-    let mut prev: Vec<usize> = (0..=bc.len()).collect();
-    let mut curr = vec![0; bc.len() + 1];
-    for (i, &ca) in ac.iter().enumerate() {
-        curr[0] = i + 1;
-        let mut row_min = curr[0];
-        for (j, &cb) in bc.iter().enumerate() {
-            let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
-            row_min = row_min.min(curr[j + 1]);
-        }
-        if row_min > max_dist {
-            return false;
-        }
-        std::mem::swap(&mut prev, &mut curr);
+    if nn == pn {
+        return Some(0);
     }
-    prev[bc.len()] <= max_dist
+    if nn.contains(pn) || (nn.chars().count() >= 3 && pn.contains(nn)) {
+        return Some(1);
+    }
+    let nc: Vec<char> = nn.chars().collect();
+    let pc: Vec<char> = pn.chars().collect();
+    let nlen = nc.len();
+    let plen = pc.len();
+    if nlen >= 4 && plen >= 4 {
+        let max_dist = if nlen.max(plen) <= 5 {
+            1
+        } else if nlen.max(plen) <= 9 {
+            2
+        } else {
+            3
+        };
+        if let Some(d) = bounded_levenshtein(&nc, &pc, max_dist) {
+            return Some(2 + d);
+        }
+        // Handle truncated sidebar names (e.g. "SuperLongPlayerName" -> "SuperL0ngP...")
+        if plen > nlen {
+            let prefix_max = if nlen <= 6 { 1 } else { 2 };
+            if let Some(d) = bounded_levenshtein(&nc, &pc[..nlen], prefix_max) {
+                return Some(5 + d);
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn count_truly_new_tokens(current: &[String], baseline: &[String]) -> usize {
@@ -650,23 +694,21 @@ pub(super) fn extract_lobby_hp_for_stage(
         if nn.len() < 2 {
             continue;
         }
-        let player_match = lobby_players.iter().find(|p| {
-            let pn = norm_name(&short_name(p));
-            if pn.is_empty() {
-                return false;
-            }
-            if nn.contains(&pn) || (nn.len() >= 3 && pn.contains(&nn)) {
-                return true;
-            }
-            nn.len() >= 5 && pn.len() >= 5 && tokens_similar(&nn, &pn)
-        });
-        let display = match player_match {
-            Some(p) => short_name(p),
+        let best_player = lobby_players
+            .iter()
+            .filter_map(|p| {
+                let disp = short_name(p);
+                if matched.contains_key(&disp) {
+                    return None;
+                }
+                let pn = norm_name(&disp);
+                score_lobby_name_match(&nn, &pn).map(|score| (score, disp))
+            })
+            .min_by_key(|(score, _)| *score);
+        let display = match best_player {
+            Some((_, d)) => d,
             None => continue,
         };
-        if matched.contains_key(&display) {
-            continue;
-        }
 
         let closest_hp = hp_lines
             .iter()
@@ -691,11 +733,11 @@ pub(super) fn extract_lobby_hp_for_stage(
 
     // 3. Fallback for `self_short` if enlarged font was not detected (e.g. 1 player visible or uniform font).
     if !canonical_self.is_empty() && !matched.contains_key(&canonical_self) {
-        let unmatched_hps: Vec<(i64, f64)> = hp_lines
+        let unmatched_hps: Vec<(usize, i64, f64)> = hp_lines
             .iter()
             .enumerate()
             .filter(|(idx, _)| !used_hp_indices.contains(idx))
-            .map(|(_, c)| (c.hp, c.h))
+            .map(|(idx, c)| (idx, c.hp, c.h))
             .collect();
 
         if let Some(prev_self) = prev_self_lookup() {
@@ -703,36 +745,79 @@ pub(super) fn extract_lobby_hp_for_stage(
                 // Eliminated player spectating the lobby cannot resurrect to a surviving player's HP
                 matched.insert(canonical_self.clone(), 0);
             } else if unmatched_hps.len() == 1 {
-                let (hp, h) = unmatched_hps[0];
+                let (idx, hp, h) = unmatched_hps[0];
                 // If an Esc menu / tooltip occluded almost the entire multi-player sidebar leaving only 1 small
                 // opponent HP line, do NOT adopt it as self unless it is enlarged or matches prev_self closely.
                 let occluded_single_line =
                     lobby_players.len() >= 2 && hp_lines.len() == 1 && h < 0.018 && (hp - prev_self).abs() > 2;
                 if !occluded_single_line && hp <= prev_self + 35 && prev_self - hp <= max_self_drop {
+                    used_hp_indices.insert(idx);
                     matched.insert(canonical_self.clone(), hp);
                 }
             } else {
                 let best_sane = unmatched_hps
                     .iter()
-                    .map(|&(hp, _)| hp)
-                    .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= max_self_drop.min(35))
-                    .min_by_key(|&hp| {
+                    .copied()
+                    .filter(|&(_, hp, _)| hp <= prev_self + 6 && prev_self - hp <= max_self_drop.min(35))
+                    .min_by_key(|&(_, hp, _)| {
                         let up_penalty = if hp > prev_self { 100 } else { 0 };
                         up_penalty + (prev_self - hp).abs()
                     });
 
-                if let Some(hp) = best_sane {
+                if let Some((idx, hp, _)) = best_sane {
+                    used_hp_indices.insert(idx);
                     matched.insert(canonical_self.clone(), hp);
                 }
             }
-        } else if let Some(hp) = unmatched_hps
+        } else if let Some((idx, hp, _)) = unmatched_hps
             .iter()
-            .map(|&(hp, _)| hp)
-            .filter(|&hp| if is_stage1 { hp >= 50 } else { hp >= 10 })
-            .max()
-            .or_else(|| if is_stage1 { None } else { unmatched_hps.first().map(|&(hp, _)| hp) })
+            .copied()
+            .filter(|&(_, hp, _)| if is_stage1 { hp >= 50 } else { hp >= 10 })
+            .max_by_key(|&(_, hp, _)| hp)
+            .or_else(|| if is_stage1 { None } else { unmatched_hps.first().copied() })
         {
+            used_hp_indices.insert(idx);
             matched.insert(canonical_self.clone(), hp);
+        }
+    }
+
+    // 4. Pair remaining unmatched lobby players (e.g. CJK/symbol/occluded names) with remaining
+    //    unused sidebar HP lines when the counts match 1-to-1 (full sidebar visible).
+    let mut rem_players: Vec<String> = lobby_players
+        .iter()
+        .map(|p| short_name(p))
+        .filter(|n| !n.is_empty() && !matched.contains_key(n))
+        .collect();
+    let mut rem_hps: Vec<(usize, i64, f64)> = hp_lines
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !used_hp_indices.contains(idx))
+        .map(|(idx, c)| (idx, c.hp, c.y))
+        .collect();
+    if !rem_players.is_empty() && rem_players.len() == rem_hps.len() {
+        // First pair players who already have a previous HP to their closest sane unused HP line.
+        let mut still_unpaired = Vec::new();
+        for name in rem_players.drain(..) {
+            if let Some(&prev) = prev_lobby_hp.get(&name) {
+                if let Some((pos, &(idx, hp, _))) = rem_hps
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &(_, hp, _))| hp <= prev + 20 && prev - hp <= 45)
+                    .min_by_key(|(_, &(_, hp, _))| (prev - hp).abs())
+                {
+                    rem_hps.remove(pos);
+                    used_hp_indices.insert(idx);
+                    matched.insert(name, hp);
+                    continue;
+                }
+            }
+            still_unpaired.push(name);
+        }
+        // Pair any remaining players (no prev HP yet, e.g. Stage 1 / 2-1) top-to-bottom.
+        rem_hps.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        for (name, (idx, hp, _)) in still_unpaired.into_iter().zip(rem_hps.into_iter()) {
+            used_hp_indices.insert(idx);
+            matched.insert(name, hp);
         }
     }
 
@@ -764,8 +849,15 @@ pub(super) fn extract_lobby_hp_for_stage(
                 }
                 (Some(cur), None) => cur,
                 (None, Some(prev)) => prev,
-                // Never fabricate 100 HP for unobserved players (avoids skewing lobby avg / mid-game join)
-                (None, None) => return None,
+                // On Stage 1 (PvE), every player in the authoritative lobby starts at 100 HP.
+                // On Stage 2+ (e.g. mid-game join), never fabricate 100 HP for unobserved players.
+                (None, None) => {
+                    if is_stage1 && lobby_players.len() >= 2 {
+                        100
+                    } else {
+                        return None;
+                    }
+                }
             };
             let hp_delta = prev_lobby_hp.get(&name).map(|prev| hp - *prev);
             Some(LobbyHpSnapshot {

@@ -63,10 +63,13 @@ export interface ResolvedAugmentView {
   pickedNameEn: string | null;
   pickedDisplayName: string | null;
   pickedSource: string | null;
+  pickedIcon: string | null;
   rerollCount: number;
   rarity: string;
 }
 
+import { isTauri } from "../../utils/tauri";
+import { toCachedCdnUrl } from "../MetaCompsPanel";
 import { IconCheck as BaseIconCheck, IconClose, IconCoin as BaseIconCoin, IconHeart as BaseIconHeart, IconRefresh } from "../icons";
 
 export const STANDARD_AUGMENT_STAGES = ["2-1", "3-2", "4-2"];
@@ -156,6 +159,73 @@ export function cleanAugmentToken(tok: string): string {
 
 export function normAugKey(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+interface MetaAugmentIconEntry {
+  api_name: string;
+  name_en?: string;
+  icon?: string;
+}
+
+let cachedAugmentIconMapPromise: Promise<Record<string, string>> | null = null;
+
+export function loadAugmentIconMap(): Promise<Record<string, string>> {
+  if (cachedAugmentIconMapPromise) return cachedAugmentIconMapPromise;
+  if (!isTauri()) return Promise.resolve({});
+
+  cachedAugmentIconMapPromise = (async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const rows = await invoke<MetaAugmentIconEntry[]>("get_meta_augments");
+      const map: Record<string, string> = {};
+      for (const row of rows ?? []) {
+        if (!row?.icon) continue;
+        const apiKey = row.api_name?.toLowerCase();
+        if (apiKey) map[apiKey] = row.icon;
+        const normApi = normAugKey(row.api_name || "");
+        if (normApi) map[normApi] = row.icon;
+        const cleanNorm = normAugKey(cleanAugmentToken(row.api_name || ""));
+        if (cleanNorm && !map[cleanNorm]) map[cleanNorm] = row.icon;
+        if (row.name_en) {
+          const normEn = normAugKey(row.name_en);
+          if (normEn && !map[normEn]) map[normEn] = row.icon;
+        }
+      }
+      if (Object.keys(map).length === 0) {
+        cachedAugmentIconMapPromise = null;
+      }
+      return map;
+    } catch {
+      cachedAugmentIconMapPromise = null;
+      return {};
+    }
+  })();
+
+  return cachedAugmentIconMapPromise;
+}
+
+export function resolveAugmentIconUrl(
+  directIcon?: string | null,
+  apiName?: string | null,
+  nameEn?: string | null,
+  iconMap?: Record<string, string>
+): string | null {
+  if (directIcon) {
+    return toCachedCdnUrl(directIcon);
+  }
+  if (!iconMap) return null;
+  const candidates = [
+    apiName?.toLowerCase(),
+    apiName ? normAugKey(apiName) : "",
+    apiName ? normAugKey(cleanAugmentToken(apiName)) : "",
+    nameEn ? normAugKey(nameEn) : "",
+  ];
+  for (const key of candidates) {
+    if (key && iconMap[key]) {
+      return toCachedCdnUrl(iconMap[key]);
+    }
+  }
+  return null;
 }
 
 export function rarityClass(rarity?: string): string {

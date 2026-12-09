@@ -377,9 +377,36 @@
 .rh-aug-option-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
   flex: 1 1 0;
+}
+.rh-aug-icon-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+.rh-aug-icon-sm {
+  width: 17px;
+  height: 17px;
+}
+.rh-aug-icon-md {
+  width: 22px;
+  height: 22px;
+}
+.rh-aug-icon-frame.rh-rarity-prismatic { border-color: var(--tier-master); }
+.rh-aug-icon-frame.rh-rarity-gold { border-color: var(--accent); }
+.rh-aug-icon-frame.rh-rarity-silver { border-color: var(--tier-silver); }
+.rh-aug-icon-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .rh-aug-option-name {
   overflow: hidden;
