@@ -1,0 +1,327 @@
+mod heuristics;
+mod scanner;
+
+use crate::hlog;
+use crate::process_watcher;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+pub use scanner::{run_augment_scan, spawn_auto_scanner};
+
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct SwiftSlotResult {
+    pub(super) index: usize,
+    pub(super) text: String,
+    pub(super) confidence: f32,
+    #[serde(default)]
+    pub(super) anchor_x: Option<f64>,
+    #[serde(default)]
+    pub(super) anchor_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct SwiftScanOutput {
+    pub(super) ok: bool,
+    pub(super) error: Option<String>,
+    pub(super) is_augment_screen: bool,
+    #[serde(default)]
+    pub(super) is_bottom_armory: bool,
+    #[serde(default)]
+    pub(super) skipped_unchanged: bool,
+    #[serde(default)]
+    pub(super) header_hash: String,
+    pub(super) header_text: String,
+    pub(super) slots: Vec<SwiftSlotResult>,
+    pub(super) elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DetectedAugmentSlot {
+    pub index: usize,
+    pub raw_text: String,
+    pub confidence: f32,
+    pub matched_api_name: Option<String>,
+    pub name_vi: String,
+    pub name_en: String,
+    pub icon: String,
+    pub rarity: String,
+    pub tier: String, // "S" | "A" | "B" | "C" | "D" | "?"
+    pub stage_2_1: Option<String>,
+    pub stage_3_2: Option<String>,
+    pub stage_4_2: Option<String>,
+    pub category: String,
+    pub notes: String,
+    pub related_comps: Vec<String>,
+    pub popular_units: Vec<String>,
+    pub avg_placement: Option<f64>,
+    pub match_score: f64,
+    pub anchor_x: Option<f64>,
+    pub anchor_y: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AugmentScanPayload {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub kind: String, // "augment" | "item"
+    pub is_augment_screen: bool,
+    pub skipped_unchanged: bool,
+    pub header_hash: String,
+    pub header_text: String,
+    pub slots: Vec<DetectedAugmentSlot>,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoardOcrLine {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub confidence: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BoardOcrPayload {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub lines: Vec<BoardOcrLine>,
+    #[serde(default)]
+    pub portrait_patches: Vec<String>,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MacOsPermissionStatus {
+    pub is_macos: bool,
+    pub screen_recording: bool,
+    pub helper_available: bool,
+    pub helper_path: String,
+    pub auto_scan: bool,
+}
+
+static AUTO_SCAN_ENABLED: AtomicBool = AtomicBool::new(true);
+pub(super) static OVERLAY_CARDS_SHOWN: AtomicBool = AtomicBool::new(false);
+static SCAN_Y_OFFSET: Mutex<f64> = Mutex::new(0.0);
+
+pub fn mark_overlay_cards_shown(shown: bool) {
+    OVERLAY_CARDS_SHOWN.store(shown, Ordering::SeqCst);
+}
+
+pub fn is_overlay_cards_shown() -> bool {
+    OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+    fn hexforge_scan_augments(
+        image_path: *const std::ffi::c_char,
+        window_id: u32,
+        y_offset: f64,
+        fast_gate: bool,
+        prev_hash: *const std::ffi::c_char,
+        lang: *const std::ffi::c_char,
+    ) -> *mut std::ffi::c_char;
+    fn hexforge_capture_board_ocr(
+        image_path: *const std::ffi::c_char,
+        window_id: u32,
+        lang: *const std::ffi::c_char,
+        fast: bool,
+        burst: bool,
+    ) -> *mut std::ffi::c_char;
+    fn hexforge_free_string(ptr: *mut std::ffi::c_char);
+}
+
+pub fn capture_tft_board_ocr_sync(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+) -> BoardOcrPayload {
+    capture_tft_board_ocr_with_mode(image_path, lang, false)
+}
+
+pub fn capture_tft_board_ocr_with_mode(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+    fast: bool,
+) -> BoardOcrPayload {
+    capture_tft_board_ocr_with_opts(image_path, lang, fast, false)
+}
+
+pub fn capture_tft_board_ocr_with_opts(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+    fast: bool,
+    burst: bool,
+) -> BoardOcrPayload {
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::{CStr, CString};
+
+        let window_id = if image_path.is_none() {
+            if fast {
+                process_watcher::get_tft_game_window_id().unwrap_or(0)
+            } else {
+                process_watcher::get_tft_game_window_id()
+                    .or_else(|| process_watcher::get_tft_window_rect().and_then(|r| r.window_id))
+                    .unwrap_or(0)
+            }
+        } else {
+            0
+        };
+        let c_img = image_path.and_then(|s| CString::new(s).ok());
+        let c_lang = lang.and_then(|s| CString::new(s).ok());
+
+        let ptr = unsafe {
+            hexforge_capture_board_ocr(
+                c_img.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+                window_id,
+                c_lang.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+                fast,
+                burst,
+            )
+        };
+        if ptr.is_null() {
+            return BoardOcrPayload {
+                ok: false,
+                error: Some("Board capture OCR returned null".into()),
+                lines: vec![],
+                portrait_patches: vec![],
+                image_width: 0,
+                image_height: 0,
+                elapsed_ms: 0,
+            };
+        }
+        let json_str = unsafe {
+            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            hexforge_free_string(ptr);
+            s
+        };
+        match serde_json::from_str::<BoardOcrPayload>(&json_str) {
+            Ok(payload) => payload,
+            Err(e) => BoardOcrPayload {
+                ok: false,
+                error: Some(format!("Invalid board OCR JSON: {}", e)),
+                lines: vec![],
+                portrait_patches: vec![],
+                image_width: 0,
+                image_height: 0,
+                elapsed_ms: 0,
+            },
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (image_path, lang, fast, burst);
+        BoardOcrPayload {
+            ok: false,
+            error: Some(
+                "Capture OCR trực tiếp hiện hỗ trợ trên macOS. Trên Windows/Linux, dùng nút Dán từ Clipboard (02...TFTSet19)."
+                    .into(),
+            ),
+            lines: vec![],
+            portrait_patches: vec![],
+            image_width: 0,
+            image_height: 0,
+            elapsed_ms: 0,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn scan_in_process(
+    image_path: Option<&str>,
+    window_id: u32,
+    y_offset: f64,
+    fast_gate: bool,
+    prev_hash: Option<&str>,
+    lang: Option<&str>,
+) -> Result<SwiftScanOutput, String> {
+    use std::ffi::{CStr, CString};
+
+    let c_img = image_path.and_then(|s| CString::new(s).ok());
+    let c_prev = prev_hash.and_then(|s| CString::new(s).ok());
+    let c_lang = lang.and_then(|s| CString::new(s).ok());
+
+    let ptr = unsafe {
+        hexforge_scan_augments(
+            c_img.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+            window_id,
+            y_offset,
+            fast_gate,
+            c_prev.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+            c_lang.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
+        )
+    };
+    if ptr.is_null() {
+        return Err("In-process scanner returned null".into());
+    }
+    let json_str = unsafe {
+        let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        hexforge_free_string(ptr);
+        s
+    };
+    serde_json::from_str::<SwiftScanOutput>(&json_str)
+        .map_err(|e| format!("Invalid scanner JSON: {}", e))
+}
+
+
+pub fn set_auto_scan_enabled(enabled: bool) {
+    AUTO_SCAN_ENABLED.store(enabled, Ordering::SeqCst);
+    hlog!("Augment auto-scan set to {}", enabled);
+}
+
+pub fn is_auto_scan_enabled() -> bool {
+    AUTO_SCAN_ENABLED.load(Ordering::SeqCst)
+}
+
+pub fn set_scan_y_offset(offset: f64) {
+    if let Ok(mut guard) = SCAN_Y_OFFSET.lock() {
+        *guard = offset.clamp(-0.15, 0.15);
+    }
+}
+
+pub fn get_scan_y_offset() -> f64 {
+    SCAN_Y_OFFSET.lock().map(|g| *g).unwrap_or(0.0)
+}
+
+pub fn check_macos_permissions() -> MacOsPermissionStatus {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return MacOsPermissionStatus {
+            is_macos: false,
+            screen_recording: true,
+            helper_available: false,
+            helper_path: String::new(),
+            auto_scan: is_auto_scan_enabled(),
+        };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let granted = unsafe { CGPreflightScreenCaptureAccess() };
+        MacOsPermissionStatus {
+            is_macos: true,
+            screen_recording: granted,
+            helper_available: true,
+            helper_path: "in-process (Swift Vision + ScreenCaptureKit)".into(),
+            auto_scan: is_auto_scan_enabled(),
+        }
+    }
+}
+
+pub fn request_macos_screen_permission() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return unsafe { CGRequestScreenCaptureAccess() };
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+

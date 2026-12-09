@@ -1,0 +1,239 @@
+import type { PointerEventHandler } from "react";
+import { TRAIT_LADDER_MILESTONES } from "../../data/teamBuilderData";
+import type { BuilderMode } from "../../utils/teamBuilderSolver";
+import {
+  IconCollab,
+  IconLadder,
+  IconReset,
+  IconSearchGrid,
+  IconUnlock,
+  Stepper,
+} from "./teamBuilderControls";
+
+interface ModeTabsProps {
+  enabledModes: BuilderMode[];
+  mode: BuilderMode;
+  compact?: boolean;
+  onSwitchMode: (mode: BuilderMode) => void;
+}
+
+function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTabsProps) {
+  return (
+    <div
+      className={compact ? "tb-mode-tabs tb-mode-tabs-compact" : "tb-mode-tabs"}
+      role="tablist"
+      aria-label="Chế độ ghép đội hình"
+    >
+      {enabledModes.includes("smeech") && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "smeech"}
+          className={`tb-mode-tab ${!compact && mode === "smeech" ? "tb-mode-tab-active" : ""}`}
+          onClick={() => onSwitchMode("smeech")}
+        >
+          <IconUnlock />
+          <span>{compact ? "Smeech" : "Mở khóa Smeech"}</span>
+        </button>
+      )}
+      {enabledModes.includes("ladder") && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "ladder"}
+          className={`tb-mode-tab ${!compact && mode === "ladder" ? "tb-mode-tab-active" : ""}`}
+          onClick={() => onSwitchMode("ladder")}
+        >
+          <IconLadder />
+          <span>{compact ? "Thứ Hạng" : "Thứ Hạng Tộc Hệ"}</span>
+        </button>
+      )}
+      {enabledModes.includes("collab") && (
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "collab"}
+          className={`tb-mode-tab ${!compact && mode === "collab" ? "tb-mode-tab-active" : ""}`}
+          onClick={() => onSwitchMode("collab")}
+        >
+          <IconCollab />
+          <span>{compact ? "Collab" : "Ghép Collab"}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface OverlayHeaderProps {
+  enabledModes: BuilderMode[];
+  mode: BuilderMode;
+  dragging: boolean;
+  onPointerDown: PointerEventHandler<HTMLDivElement>;
+  onSwitchMode: (mode: BuilderMode) => void;
+  onClose?: () => void;
+}
+
+export function TeamBuilderOverlayHeader({
+  enabledModes,
+  mode,
+  dragging,
+  onPointerDown,
+  onSwitchMode,
+  onClose,
+}: OverlayHeaderProps) {
+  return (
+    <div
+      className={`hex-meta-header hex-drag-handle tb-overlay-header ${dragging ? "hex-dragging" : ""}`}
+      onPointerDown={onPointerDown}
+    >
+      <div className="tb-overlay-title-row">
+        <h2 className="hex-meta-title" style={{ margin: 0 }}>
+          Ghép bài Mùa 19
+        </h2>
+        <ModeTabs enabledModes={enabledModes} mode={mode} compact onSwitchMode={onSwitchMode} />
+      </div>
+      {onClose && (
+        <button
+          type="button"
+          className="hex-small-btn"
+          onClick={onClose}
+          aria-label="Đóng bảng ghép bài"
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface ActionBarProps {
+  overlayMode: boolean;
+  enabledModes: BuilderMode[];
+  mode: BuilderMode;
+  modeSubtitle: string;
+  levelChoices: number[];
+  level: number;
+  targetTraits: number;
+  tacticianSlot: boolean;
+  currentSlots: number;
+  solving: boolean;
+  canSolve: boolean;
+  onSwitchMode: (mode: BuilderMode) => void;
+  onLevelChange: (lv: number) => void;
+  onTargetTraitsChange: (val: number) => void;
+  onToggleTactician: () => void;
+  onResetAll: () => void;
+  onSolve: () => void;
+}
+
+export function TeamBuilderActionBar({
+  overlayMode,
+  enabledModes,
+  mode,
+  modeSubtitle,
+  levelChoices,
+  level,
+  targetTraits,
+  tacticianSlot,
+  currentSlots,
+  solving,
+  canSolve,
+  onSwitchMode,
+  onLevelChange,
+  onTargetTraitsChange,
+  onToggleTactician,
+  onResetAll,
+  onSolve,
+}: ActionBarProps) {
+  return (
+    <>
+      {!overlayMode && (
+        <div className="tb-wb-top">
+          <div className="tb-heading-group">
+            <h2 className="tb-title">Xưởng Ghép Bài</h2>
+            <p className="tb-subtitle">{modeSubtitle}</p>
+          </div>
+          <ModeTabs enabledModes={enabledModes} mode={mode} onSwitchMode={onSwitchMode} />
+        </div>
+      )}
+
+      <div className="tb-action-bar">
+        <div className="tb-level-strip" role="radiogroup" aria-label="Cấp độ đội hình">
+          {levelChoices.map((lv) => (
+            <button
+              key={lv}
+              type="button"
+              role="radio"
+              aria-checked={level === lv}
+              className={`tb-level-btn ${level === lv ? "tb-level-btn-active" : ""}`}
+              onClick={() => onLevelChange(lv)}
+            >
+              Lv.{lv}
+            </button>
+          ))}
+        </div>
+
+        {mode === "smeech" && (
+          <div className="tb-adv-row">
+            <span className="tb-field-label">Tộc cần bật</span>
+            <Stepper
+              label="Tộc cần bật"
+              value={targetTraits}
+              min={1}
+              max={14}
+              onChange={onTargetTraitsChange}
+            />
+          </div>
+        )}
+
+        {mode === "ladder" && (
+          <div className="tb-adv-row">
+            <span className="tb-field-label">Mốc tộc</span>
+            <div className="tb-seg-group" role="group" aria-label="Mốc lõi Thứ Hạng Tộc Hệ">
+              {TRAIT_LADDER_MILESTONES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`tb-seg-btn ${targetTraits === m ? "tb-seg-btn-active" : ""}`}
+                  onClick={() => onTargetTraitsChange(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className={`tb-seg-btn ${tacticianSlot ? "tb-seg-btn-active" : ""}`}
+              onClick={onToggleTactician}
+              aria-pressed={tacticianSlot}
+            >
+              {tacticianSlot ? "✓ +1 Ô" : "+1 Ô"}
+            </button>
+            <span className="tb-hint-text">{currentSlots} ô</span>
+          </div>
+        )}
+
+        <div className="tb-rail-solve-row" style={{ marginLeft: "auto" }}>
+          <button
+            type="button"
+            className="tb-btn tb-btn-ghost"
+            onClick={onResetAll}
+            title="Đặt lại toàn bộ lựa chọn"
+            aria-label="Đặt lại toàn bộ lựa chọn"
+          >
+            <IconReset />
+          </button>
+          <button
+            type="button"
+            className="tb-btn tb-btn-primary"
+            disabled={!canSolve}
+            onClick={onSolve}
+          >
+            <IconSearchGrid />
+            <span>{solving ? "Đang tính..." : "Ghép đội hình"}</span>
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}

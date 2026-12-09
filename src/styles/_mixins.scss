@@ -1,0 +1,108 @@
+// Shared SCSS mixins & helper maps for HexForge Companion
+
+@mixin flex-center($gap: 0) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  @if $gap != 0 {
+    gap: $gap;
+  }
+}
+
+@mixin flex-row($gap: 8px, $align: center) {
+  display: flex;
+  align-items: $align;
+  gap: $gap;
+}
+
+@mixin truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@mixin card($bg: var(--bg-surface), $radius: var(--radius-md), $pad: var(--space-3)) {
+  background: $bg;
+  border: 1px solid var(--border-subtle);
+  border-radius: $radius;
+  padding: $pad;
+}
+
+@mixin overlay-surface($radius: 10px) {
+  background: var(--bg-overlay-panel);
+  border: 1px solid var(--border-accent);
+  border-radius: $radius;
+  box-shadow: var(--shadow-lg);
+}
+
+@mixin control-btn($radius: var(--radius-sm)) {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-control);
+  color: var(--text-secondary);
+  border-radius: $radius;
+  cursor: pointer;
+  transition: background var(--ease-fast), border-color var(--ease-fast), color var(--ease-fast);
+
+  &:hover:not(:disabled) {
+    background: var(--bg-surface-hover);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+@mixin badge-pill($pad: 2px 7px, $size: 10px) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: $pad;
+  border-radius: var(--radius-xs);
+  font-size: $size;
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+}
+
+@mixin thin-scrollbar($size: 6px) {
+  &::-webkit-scrollbar {
+    width: $size;
+    height: $size;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: var(--border-default);
+    border-radius: var(--radius-pill);
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: var(--border-strong);
+  }
+}
+
+$cost-levels: (1, 2, 3, 4, 5, 6);
+
+$meta-tiers: (
+  S: (bg: var(--meta-s), fg: var(--ink-on-dark)),
+  A: (bg: var(--meta-a), fg: var(--ink-on-badge)),
+  B: (bg: var(--meta-b), fg: var(--ink-on-dark)),
+  C: (bg: var(--meta-c), fg: var(--ink-on-badge)),
+  D: (bg: var(--meta-unknown), fg: var(--ink-on-dark)),
+);
+
+$unit-roles: (
+  carry: var(--role-carry),
+  tank: var(--role-tank),
+  dame: var(--role-dame),
+  fighter: var(--role-fighter),
+);
+
+$trait-styles: (
+  1: bronze,
+  3: silver,
+  4: gold,
+  5: prismatic,
+);

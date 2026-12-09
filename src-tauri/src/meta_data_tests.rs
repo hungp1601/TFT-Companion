@@ -1,0 +1,71 @@
+use super::*;
+
+#[test]
+fn test_parse_metatft_comps_json() {
+    let sample = r#"{
+        "tft_set": "TFTSet19",
+        "results": {
+            "data": {
+                "cluster_details": {
+                    "430000": {
+                        "name_string": "DA_Virtuosos19, DA_Jhin19",
+                        "units_string": "DA_Galio19, DA_Jhin19",
+                        "traits_string": "DA_Virtuosos19_2, DA_Jazz19_2",
+                        "overall": {"count": 49662, "avg": 3.9086},
+                        "levelling": "Fast 8",
+                        "builds": [
+                            {"unit": "DA_Jhin19", "avg": 2.94, "buildName": ["DA_InfinityEdge", "DA_LastWhisper"]}
+                        ],
+                        "top_augments": []
+                    }
+                }
+            }
+        }
+    }"#;
+    let (set, comps) = parse_metatft_comps_json(sample).unwrap();
+    assert_eq!(set, "TFTSet19");
+    assert_eq!(comps.len(), 1);
+    assert_eq!(comps[0].levelling, "Fast 8");
+    assert_eq!(comps[0].units.len(), 2);
+    assert_eq!(comps[0].builds[0].items.len(), 2);
+}
+
+#[test]
+fn test_vietnamese_fuzzy_match() {
+    let dict = vec![
+        AugmentDictEntry {
+            api_name: "TFT_Augment_PandorasItems".into(),
+            name_en: "Pandora's Items".into(),
+            name_vi: "Hộp Pandora".into(),
+            desc_en: String::new(),
+            desc_vi: String::new(),
+            icon: String::new(),
+            tier_type: "Silver".into(),
+        },
+        AugmentDictEntry {
+            api_name: "TFT_Augment_JeweledLotus".into(),
+            name_en: "Jeweled Lotus".into(),
+            name_vi: "Khảm Bảo Thạch".into(),
+            desc_en: String::new(),
+            desc_vi: String::new(),
+            icon: String::new(),
+            tier_type: "Gold".into(),
+        },
+    ];
+    // Simulated noisy OCR without Vietnamese tone marks
+    let (matched, score) = match_augment_text("Hop Pandora", &dict).unwrap();
+    assert_eq!(matched.api_name, "TFT_Augment_PandorasItems");
+    assert!(score >= 0.9);
+
+    let (matched_en, _) = match_augment_text("Jeweled Lotuz", &dict).unwrap();
+    assert_eq!(matched_en.api_name, "TFT_Augment_JeweledLotus");
+}
+
+#[test]
+fn test_infer_augment_rarity_token_boundary() {
+    assert_eq!(parsers::infer_augment_rarity("DA_InvestedPlus", ""), "Unknown");
+    assert_eq!(parsers::infer_augment_rarity("DA_ItemGrabBag", ""), "Unknown");
+    assert_eq!(parsers::infer_augment_rarity("TFT_Augment_CyberneticImplants_I", ""), "Silver");
+    assert_eq!(parsers::infer_augment_rarity("TFT_Augment_CyberneticImplants_II", ""), "Gold");
+    assert_eq!(parsers::infer_augment_rarity("TFT_Augment_CyberneticImplants_III", ""), "Prismatic");
+}

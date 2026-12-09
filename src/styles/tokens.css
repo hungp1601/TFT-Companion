@@ -62,15 +62,65 @@
   --tier-iron: #94a3b8;
   --tier-hyperroll: #38bdf8;
 
+  /* ── Champion Cost Colors (1–6g) ─────────────────────── */
+  --cost-1: #6b7280;
+  --cost-2: #22c55e;
+  --cost-3: #3b82f6;
+  --cost-4: #a855f7;
+  --cost-5: #eab308;
+  --cost-6: #f97316;
+
+  /* ── Meta / Augment / Item Tier Colors ───────────────── */
+  --meta-s: #f06565;
+  --meta-a: #f2a65a;
+  --meta-b: #60a5fa;
+  --meta-c: #4ade80;
+  --meta-d: #94a3b8;
+  --meta-unknown: #475569;
+
+  /* ── Unit Role & Trait Style Colors ──────────────────── */
+  --role-carry: var(--accent);
+  --role-tank: #38bdf8;
+  --role-dame: #f87171;
+  --role-fighter: #fb923c;
+  --trait-bronze-bg: rgba(180, 118, 70, 0.14);
+  --trait-bronze-border: rgba(180, 118, 70, 0.55);
+  --trait-bronze-text: #e2b089;
+  --trait-silver-bg: rgba(148, 163, 184, 0.16);
+  --trait-silver-border: rgba(148, 163, 184, 0.55);
+  --trait-silver-text: #e2e8f0;
+  --trait-gold-bg: rgba(200, 168, 78, 0.18);
+  --trait-gold-border: rgba(200, 168, 78, 0.65);
+  --trait-gold-text: #f6d57a;
+  --trait-prismatic-bg: rgba(56, 189, 248, 0.18);
+  --trait-prismatic-border: rgba(125, 211, 252, 0.65);
+  --trait-prismatic-text: #bae6fd;
+  --trait-chromatic-bg: rgba(192, 132, 252, 0.18);
+  --trait-chromatic-border: rgba(192, 132, 252, 0.7);
+  --trait-chromatic-text: #e9d5ff;
+  --trait-unique-bg: rgba(245, 158, 11, 0.16);
+  --trait-unique-border: rgba(245, 158, 11, 0.65);
+  --trait-unique-text: #fde68a;
+  --bg-scrim: rgba(0, 0, 0, 0.55);
+  --bg-qr-plate: #ffffff;
+  --shadow-icon: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+  --ink-on-badge: #0b0e17;
+  --ink-on-dark: #f8fafc;
+  --bg-emblem-chip: var(--bg-surface);
+  --bg-emblem-chip-hover: var(--bg-surface-hover);
+  --bg-emblem-chip-active: var(--accent-soft);
+  --bg-trait-chip: var(--bg-surface);
+  --text-trait-chip: var(--text-secondary);
+
   /* ── Typography Scale ────────────────────────────────── */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
-  --text-xs: 10px;
-  --text-sm: 11.5px;
-  --text-base: 13px;
-  --text-md: 14px;
-  --text-lg: 16px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13.5px;
+  --text-md: 15px;
+  --text-lg: 17px;
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -171,6 +221,56 @@
   --tier-bronze: #9a3412;
   --tier-iron: #4b5563;
   --tier-hyperroll: #0369a1;
+
+  /* ── Champion Cost Colors (1–6g, Light) ──────────────── */
+  --cost-1: #4b5563;
+  --cost-2: #15803d;
+  --cost-3: #1d4ed8;
+  --cost-4: #7e22ce;
+  --cost-5: #a16207;
+  --cost-6: #c2410c;
+
+  /* ── Meta / Augment / Item Tier Colors (Light) ───────── */
+  --meta-s: #dc2626;
+  --meta-a: #d97706;
+  --meta-b: #2563eb;
+  --meta-c: #16a34a;
+  --meta-d: #64748b;
+  --meta-unknown: #475569;
+
+  /* ── Unit Role & Trait Style Colors (Light) ──────────── */
+  --role-carry: var(--accent);
+  --role-tank: #0284c7;
+  --role-dame: #dc2626;
+  --role-fighter: #ea580c;
+  --trait-bronze-bg: rgba(92, 54, 28, 0.9);
+  --trait-bronze-border: rgba(154, 52, 18, 0.55);
+  --trait-bronze-text: #f3c8a4;
+  --trait-silver-bg: rgba(51, 65, 85, 0.9);
+  --trait-silver-border: rgba(71, 85, 105, 0.55);
+  --trait-silver-text: #e2e8f0;
+  --trait-gold-bg: rgba(92, 70, 20, 0.92);
+  --trait-gold-border: rgba(161, 98, 7, 0.65);
+  --trait-gold-text: #fde68a;
+  --trait-prismatic-bg: rgba(14, 74, 110, 0.92);
+  --trait-prismatic-border: rgba(3, 105, 161, 0.65);
+  --trait-prismatic-text: #bae6fd;
+  --trait-chromatic-bg: rgba(88, 28, 135, 0.9);
+  --trait-chromatic-border: rgba(107, 33, 168, 0.85);
+  --trait-chromatic-text: #f3e8ff;
+  --trait-unique-bg: rgba(124, 45, 18, 0.92);
+  --trait-unique-border: rgba(154, 52, 18, 0.9);
+  --trait-unique-text: #ffedd5;
+  --bg-scrim: rgba(15, 23, 42, 0.45);
+  --bg-qr-plate: #ffffff;
+  --shadow-icon: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.3));
+  --ink-on-badge: #0b0e17;
+  --ink-on-dark: #f8fafc;
+  --bg-emblem-chip: #334155;
+  --bg-emblem-chip-hover: #1e293b;
+  --bg-emblem-chip-active: #475569;
+  --bg-trait-chip: rgba(46, 52, 64, 0.86);
+  --text-trait-chip: #f1f5f9;
 
   /* ── Elevation (Soft Light) ──────────────────────────── */
   --shadow-sm: 0 2px 6px rgba(30, 41, 59, 0.08);

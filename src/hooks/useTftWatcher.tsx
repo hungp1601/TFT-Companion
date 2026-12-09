@@ -10,13 +10,16 @@ export interface TftWindowInfo {
 export type TftConnectionState = "searching" | "attached" | "detached";
 
 interface TftStatePayload {
-  state: {
-    state: string;
-    x?: number;
-    y?: number;
-    width?: number;
-    height?: number;
-  };
+  state:
+    | "Detached"
+    | { Attached?: { x?: number; y?: number; width?: number; height?: number } }
+    | {
+        state?: string;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+      };
 }
 
 // —— Window label detection ———————————————————————————————————
@@ -91,17 +94,24 @@ async function hideOverlay(): Promise<void> {
  *
  * Returns the current connection state + window geometry.
  */
-export function useTftWatcher(options?: { autoManageWindow?: boolean }) {
+export function useTftWatcher(options?: { autoManageWindow?: boolean; enabled?: boolean }) {
   const autoManage = options?.autoManageWindow ?? true;
+  const enabled = options?.enabled ?? true;
   const [state, setState] = useState<TftConnectionState>("searching");
   const [windowInfo, setWindowInfo] = useState<TftWindowInfo | null>(null);
   const lastAttachedRef = useRef<TftWindowInfo | null>(null);
 
   const handleAttached = useCallback(
     (payload: TftStatePayload) => {
-      const s = payload?.state;
+      const raw = payload?.state;
+      const s =
+        raw && typeof raw === "object" && "Attached" in raw && raw.Attached
+          ? raw.Attached
+          : raw && typeof raw === "object"
+          ? raw
+          : null;
       setState("attached");
-      if (s && typeof s.x === "number" && (s.width ?? 0) >= 400 && (s.height ?? 0) >= 300) {
+      if (s && "x" in s && typeof s.x === "number" && (s.width ?? 0) >= 400 && (s.height ?? 0) >= 300) {
         const info: TftWindowInfo = {
           x: s.x ?? 0,
           y: s.y ?? 0,
@@ -139,6 +149,7 @@ export function useTftWatcher(options?: { autoManageWindow?: boolean }) {
   }, [autoManage]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let unlistenAttach: (() => void) | undefined;
     let unlistenDetach: (() => void) | undefined;
@@ -182,7 +193,7 @@ export function useTftWatcher(options?: { autoManageWindow?: boolean }) {
       unlistenDetach?.();
       unlistenClear?.();
     };
-  }, [handleAttached, handleDetached]);
+  }, [enabled, handleAttached, handleDetached]);
 
   return { state, windowInfo };
 }
@@ -192,9 +203,9 @@ export function useTftWatcher(options?: { autoManageWindow?: boolean }) {
  */
 export function TftConnectionBadge({ state }: { state: TftConnectionState }) {
   const colors: Record<TftConnectionState, string> = {
-    searching: "#888",
-    attached: "#44ff44",
-    detached: "#ff4444",
+    searching: "var(--text-muted)",
+    attached: "var(--status-ok)",
+    detached: "var(--status-danger)",
   };
 
   const labels: Record<TftConnectionState, string> = {

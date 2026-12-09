@@ -14,6 +14,7 @@ static AUTO_RECORD_ENABLED: AtomicBool = AtomicBool::new(false);
 static RECORD_QUALITY: AtomicU8 = AtomicU8::new(0);
 static PREFS_LOADED: OnceLock<()> = OnceLock::new();
 static CURRENT_FILE: Mutex<Option<String>> = Mutex::new(None);
+static RECORDER_OP_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RecorderPrefs {
@@ -188,6 +189,25 @@ pub fn set_quality(app: &AppHandle, quality: &str) -> RecordingStatus {
     status
 }
 
+fn finalize_current_file(app: Option<&AppHandle>) {
+    let finished_path = CURRENT_FILE.lock().ok().and_then(|mut g| g.take());
+    if let Some(ref p) = finished_path {
+        if let Ok(meta) = std::fs::metadata(p) {
+            if meta.len() < 10_000 {
+                let _ = std::fs::remove_file(p);
+                hlog!("Removed empty replay file (<10KB): {}", p);
+            } else {
+                hlog!("Match recording saved ({} KB): {}", meta.len() / 1024, p);
+            }
+        }
+    }
+    if finished_path.is_some() {
+        if let Some(a) = app {
+            let _ = a.emit("match-recording-changed", get_status());
+        }
+    }
+}
+
 pub fn start_recording(window_id: u32, app: Option<&AppHandle>) -> Result<String, String> {
     #[cfg(not(target_os = "macos"))]
     {
@@ -197,6 +217,7 @@ pub fn start_recording(window_id: u32, app: Option<&AppHandle>) -> Result<String
 
     #[cfg(target_os = "macos")]
     {
+        let _op_guard = RECORDER_OP_LOCK.lock().map_err(|e| e.to_string())?;
         if is_recording() {
             return Err("Recording already in progress".to_string());
         }
@@ -234,26 +255,18 @@ pub fn stop_recording(app: Option<&AppHandle>) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
+        let _op_guard = RECORDER_OP_LOCK.lock().map_err(|e| e.to_string())?;
         if !is_recording() {
+            finalize_current_file(app);
             return Ok(());
         }
         let res = unsafe { take_ffi_result(hexforge_stop_recording()) };
-        let finished_path = CURRENT_FILE.lock().ok().and_then(|mut g| g.take());
-
-        // Remove empty/tiny files if no frames were captured
-        if let Some(ref p) = finished_path {
-            if let Ok(meta) = std::fs::metadata(p) {
-                if meta.len() < 10_000 {
-                    let _ = std::fs::remove_file(p);
-                    hlog!("Removed empty replay file (<10KB): {}", p);
-                } else {
-                    hlog!("Match recording saved ({} KB): {}", meta.len() / 1024, p);
-                }
+        let had_file = CURRENT_FILE.lock().ok().map(|g| g.is_some()).unwrap_or(false);
+        finalize_current_file(app);
+        if !had_file {
+            if let Some(a) = app {
+                let _ = a.emit("match-recording-changed", get_status());
             }
-        }
-
-        if let Some(a) = app {
-            let _ = a.emit("match-recording-changed", get_status());
         }
         res
     }
@@ -369,6 +382,15 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
             let enabled = AUTO_RECORD_ENABLED.load(Ordering::Relaxed);
             let recording = is_recording();
 
+            // Reconcile if SCStream stopped unexpectedly (e.g. TFT window closed before stop_streak)
+            if !recording && CURRENT_FILE.lock().ok().map(|g| g.is_some()).unwrap_or(false) {
+                if let Ok(_op_guard) = RECORDER_OP_LOCK.lock() {
+                    if !is_recording() {
+                        finalize_current_file(Some(&app));
+                    }
+                }
+            }
+
             if !enabled {
                 start_streak = 0;
                 stop_streak = 0;
@@ -420,19 +442,5 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_recorder_status_and_path_safety() {
-        let status = get_status();
-        assert_eq!(status.supported, cfg!(target_os = "macos"));
-        assert!(!status.replays_dir.is_empty());
-        assert_eq!(quality_params(quality_to_code("lite")), (1280, 15, 1_000_000));
-        assert_eq!(quality_params(quality_to_code("balanced")), (1280, 24, 1_800_000));
-        assert_eq!(quality_params(quality_to_code("high")), (1600, 30, 2_800_000));
-        assert!(ensure_inside_replays_dir("/etc/passwd").is_err());
-        assert!(ensure_inside_replays_dir("../secret.mp4").is_err());
-        let _ = list_replays();
-    }
-}
+#[path = "match_recorder_tests.rs"]
+mod tests;

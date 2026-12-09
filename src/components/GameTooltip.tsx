@@ -1,4 +1,4 @@
-import { useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
 
 export interface TooltipItem {
   name: string;
@@ -26,6 +26,13 @@ export function GameTooltip({
   const [pos, setPos] = useState<{ x: number; y: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    if (!pos) return;
+    const onScroll = () => setPos(null);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", onScroll, { capture: true });
+  }, [pos]);
+
   const handleEnter = () => {
     const el = triggerRef.current;
     if (!el) return;
@@ -33,7 +40,7 @@ export function GameTooltip({
     const tooltipW = 240;
     const halfW = tooltipW / 2;
     const centerX = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, rect.left + rect.width / 2));
-    const above = rect.top > 130;
+    const above = rect.top > 200 || rect.top > window.innerHeight - rect.bottom;
     const y = above ? rect.top - 8 : rect.bottom + 8;
     setPos({ x: centerX, y, above });
   };

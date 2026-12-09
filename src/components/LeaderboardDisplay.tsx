@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApi } from "../hooks/useApi";
+import { rankTierColor } from "../styles/colorTokens";
 
 interface LeaderboardEntry {
   puuid?: string;
@@ -18,16 +19,6 @@ interface LeagueListResponse {
   queue?: string;
   name?: string;
   entries?: LeaderboardEntry[];
-}
-
-function tierColor(tier?: string): string {
-  switch (tier?.toUpperCase()) {
-    case "CHALLENGER": return "var(--tier-challenger)";
-    case "GRANDMASTER": return "var(--tier-grandmaster)";
-    case "MASTER": return "var(--tier-master)";
-    case "HYPERROLL": return "var(--tier-hyperroll)";
-    default: return "var(--text-muted)";
-  }
 }
 
 const TABS = ["challenger", "grandmaster", "master", "hyperroll"] as const;
@@ -59,7 +50,7 @@ export function LeaderboardDisplay() {
               className={`hex-lb-tab ${active === tab ? "hex-lb-tab-active" : ""}`}
               onClick={() => setActive(tab)}
               style={{
-                color: active === tab ? tierColor(tab) : "var(--text-muted)",
+                color: active === tab ? rankTierColor(tab) : "var(--text-muted)",
               }}
             >
               {tab === "challenger" ? "Challenger" : tab === "grandmaster" ? "GM" : tab === "master" ? "Master" : "Hyper Roll"}
@@ -68,7 +59,7 @@ export function LeaderboardDisplay() {
         </div>
       </div>
 
-      {loading && entries.length === 0 && <div className="hex-loading-pulse" />}
+      {loading && <div className="hex-loading-pulse" />}
 
       {!loading && entries.length > 0 && (
         <div className="hex-lb-entries">
@@ -79,7 +70,7 @@ export function LeaderboardDisplay() {
             return (
               <div key={`${displayTier || active}-${i}`} className="hex-lb-row">
                 <span className="hex-lb-rank">#{i + 1}</span>
-                <span className="hex-lb-lp" style={{ color: tierColor(displayTier) }}>
+                <span className="hex-lb-lp" style={{ color: rankTierColor(displayTier) }}>
                   {score}
                 </span>
                 <span className="hex-lb-wr">{wr}%</span>

@@ -8,8 +8,8 @@ interface Stats {
   win_rate_pct: number;
 }
 
-export function PlayerStats() {
-  const { data: stats, loading } = useApi<Stats>("get_player_stats", {}, []);
+export function PlayerStats({ refreshKey }: { refreshKey?: string | number } = {}) {
+  const { data: stats, loading } = useApi<Stats>("get_player_stats", {}, [refreshKey]);
 
   if (loading || !stats || stats.total_games === 0) return null;
 

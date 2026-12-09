@@ -1,0 +1,91 @@
+mod matcher;
+mod parsers;
+mod storage;
+mod sync;
+
+use serde::{Deserialize, Serialize};
+
+pub use matcher::*;
+#[allow(unused_imports)]
+pub use parsers::*;
+pub use storage::*;
+pub use sync::*;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AugmentDictEntry {
+    pub api_name: String,
+    pub name_en: String,
+    pub name_vi: String,
+    pub desc_en: String,
+    pub desc_vi: String,
+    pub icon: String,
+    pub tier_type: String, // "Silver" | "Gold" | "Prismatic" | "Unknown"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AugmentTierEntry {
+    pub api_name: String,
+    pub tier: String, // "S" | "A" | "B" | "C" | "D"
+    #[serde(default)]
+    pub stage_2_1: Option<String>,
+    #[serde(default)]
+    pub stage_3_2: Option<String>,
+    #[serde(default)]
+    pub stage_4_2: Option<String>,
+    #[serde(default)]
+    pub category: String, // "Combat" | "Econ" | "Item" | "Trait" | "General"
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaCompBuild {
+    pub unit: String,
+    pub items: Vec<String>,
+    pub avg: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaComp {
+    pub cluster_id: String,
+    pub name: String,
+    pub tft_set: String,
+    pub units: Vec<String>,
+    pub traits: Vec<String>,
+    pub builds: Vec<MetaCompBuild>,
+    pub avg_placement: f64,
+    pub pick_count: i64,
+    pub levelling: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetaItem {
+    pub item_name: String,
+    #[serde(default)]
+    pub name_en: String,
+    #[serde(default)]
+    pub name_vi: String,
+    pub tier: String,      // "S" | "A" | "B" | "C" | "D"
+    pub item_type: String, // "Emblem" | "Radiant" | "Artifact" | "Craftable"
+    pub avg_placement: f64,
+    pub win_rate: f64,
+    pub top4_rate: f64,
+    pub frequency: i64,
+    pub popular_units: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SyncMetaResult {
+    pub comps_synced: usize,
+    pub augments_synced: usize,
+    pub items_synced: usize,
+    pub tft_set: String,
+    pub errors: Vec<String>,
+}
+
+
+#[cfg(test)]
+#[path = "../meta_data_tests.rs"]
+mod tests;

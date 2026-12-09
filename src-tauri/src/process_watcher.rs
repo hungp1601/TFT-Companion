@@ -248,24 +248,27 @@ fn macos_riot_pid_roles() -> std::collections::HashMap<i32, (bool, bool)> {
         }
     }
 
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
     let mut roles = std::collections::HashMap::new();
-    let workspace = NSWorkspace::sharedWorkspace();
-    let apps = workspace.runningApplications();
-    for app in apps.iter() {
-        let bundle = app
-            .bundleIdentifier()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let name = app
-            .localizedName()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let (is_game, is_lobby) = classify_macos_app(&bundle, &name);
-        if is_game || is_lobby {
-            roles.insert(app.processIdentifier(), (is_game, is_lobby));
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let apps = workspace.runningApplications();
+        for app in apps.iter() {
+            let bundle = app
+                .bundleIdentifier()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let name = app
+                .localizedName()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let (is_game, is_lobby) = classify_macos_app(&bundle, &name);
+            if is_game || is_lobby {
+                roles.insert(app.processIdentifier(), (is_game, is_lobby));
+            }
         }
-    }
+    });
 
     if let Ok(mut guard) = MACOS_ROLES_CACHE.lock() {
         *guard = Some((Instant::now(), roles.clone()));
@@ -497,8 +500,11 @@ fn get_tft_geometry() -> Option<(i32, i32, i32, i32)> {
 
 // ── Watcher thread ───────────────────────────────────────
 
-pub fn spawn_watcher(app_handle: AppHandle, interval_ms: u64) -> Arc<AtomicBool> {
-    let running = Arc::new(AtomicBool::new(true));
+pub fn spawn_watcher(
+    app_handle: AppHandle,
+    interval_ms: u64,
+    running: Arc<AtomicBool>,
+) -> Arc<AtomicBool> {
     let running_clone = running.clone();
 
     thread::spawn(move || {
@@ -588,7 +594,7 @@ pub fn spawn_watcher(app_handle: AppHandle, interval_ms: u64) -> Arc<AtomicBool>
                     let payload = TftStatePayload { state: TftState::Detached };
                     let _ = app_handle.emit("tft-detached", &payload);
                     detach_since = Some(Instant::now());
-                    puuid_clear_emitted = true;
+                    puuid_clear_emitted = false;
                 }
                 last_process_running = Some(process_running);
             }
@@ -614,58 +620,5 @@ pub fn spawn_watcher(app_handle: AppHandle, interval_ms: u64) -> Arc<AtomicBool>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_classify_macos_window_distinguishes_game_and_lobby() {
-        assert_eq!(classify_macos_window("TFTClient-Mac-Shipping", ""), (true, false));
-        assert_eq!(classify_macos_window("TFTClient", ""), (true, false));
-        assert_eq!(
-            classify_macos_window("League of Legends", "League of Legends (TM) Client"),
-            (true, false)
-        );
-        assert_eq!(classify_macos_window("LeagueClientUx", "League of Legends"), (false, true));
-        // Browser tab with TFT or League in title must NOT trigger game or lobby detection
-        assert_eq!(
-            classify_macos_window("Google Chrome", "Teamfight Tactics - MetaTFT"),
-            (false, false)
-        );
-        assert_eq!(
-            classify_macos_window("Google Chrome", "League of Legends"),
-            (false, false)
-        );
-    }
-
-    #[test]
-    fn test_classify_macos_app_bundle_and_name() {
-        assert_eq!(
-            classify_macos_app("com.riotgames.league.teamfighttactics", "Teamfight Tactics"),
-            (true, false)
-        );
-        assert_eq!(
-            classify_macos_app("com.riotgames.LeagueofLegends.GameClient", "League of Legends"),
-            (true, false)
-        );
-        assert_eq!(
-            classify_macos_app("com.riotgames.LeagueofLegends.LeagueClientUx", "LeagueClientUx"),
-            (false, true)
-        );
-        assert_eq!(
-            classify_macos_app(
-                "com.riotgames.LeagueofLegends.Helper",
-                "LeagueClientUx Helper (Renderer)"
-            ),
-            (false, false)
-        );
-        assert_eq!(
-            classify_macos_app("com.google.Chrome", "Google Chrome"),
-            (false, false)
-        );
-    }
-
-    #[test]
-    fn test_get_tft_game_window_id_does_not_panic() {
-        let _ = get_tft_game_window_id();
-    }
-}
+#[path = "process_watcher_tests.rs"]
+mod tests;

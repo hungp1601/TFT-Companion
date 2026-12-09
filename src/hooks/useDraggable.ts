@@ -21,6 +21,11 @@ export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
   useEffect(() => {
     if (!enabled) return;
     window.dispatchEvent(new CustomEvent("hex-overlay-drag", { detail: { dragging } }));
+    return () => {
+      if (dragging) {
+        window.dispatchEvent(new CustomEvent("hex-overlay-drag", { detail: { dragging: false } }));
+      }
+    };
   }, [enabled, dragging]);
 
   useEffect(() => {
@@ -53,12 +58,16 @@ export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [dragging]);
 

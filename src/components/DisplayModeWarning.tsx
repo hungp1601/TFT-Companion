@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IconClose } from "./icons";
 
 export function DisplayModeWarning() {
   const [dismissed, setDismissed] = useState(false);
@@ -8,8 +9,8 @@ export function DisplayModeWarning() {
   return (
     <div
       style={{
-        background: "#b8860b",
-        color: "#000",
+        background: "var(--status-warn)",
+        color: "var(--ink-on-badge)",
         padding: "6px 16px",
         fontSize: 12,
         display: "flex",
@@ -28,16 +29,20 @@ export function DisplayModeWarning() {
       </span>
       <button
         onClick={() => setDismissed(true)}
+        aria-label="Dismiss warning"
+        title="Dismiss"
         style={{
-          background: "rgba(0,0,0,0.3)",
+          background: "var(--bg-scrim)",
           border: "none",
-          color: "#fff",
+          color: "var(--text-primary)",
           borderRadius: 4,
-          padding: "2px 8px",
+          padding: "2px 6px",
           cursor: "pointer",
+          display: "inline-flex",
+          alignItems: "center",
         }}
       >
-        ✕
+        <IconClose size={12} />
       </button>
     </div>
   );

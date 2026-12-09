@@ -16,8 +16,8 @@ interface PlatformStatusData {
   incidents?: StatusEvent[];
 }
 
-export function PlatformStatus() {
-  const { data, loading } = useApi<PlatformStatusData>("get_platform_status", {}, []);
+export function PlatformStatus({ refreshKey }: { refreshKey?: string | number } = {}) {
+  const { data, loading } = useApi<PlatformStatusData>("get_platform_status", {}, [refreshKey]);
 
   const maintenances = data?.maintenances ?? [];
   const incidents = data?.incidents ?? [];
@@ -35,7 +35,7 @@ export function PlatformStatus() {
         fontSize: 10,
         padding: "2px 10px",
         marginBottom: 8,
-        color: hasIssues ? "#ff6666" : "#88cc88",
+        color: hasIssues ? "var(--status-danger)" : "var(--status-ok)",
       }}
     >
       <span

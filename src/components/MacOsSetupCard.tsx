@@ -7,6 +7,7 @@ interface MacOsPermissionStatus {
   screen_recording: boolean;
   helper_available: boolean;
   helper_path: string;
+  auto_scan?: boolean;
 }
 
 interface RecordingStatus {
@@ -52,6 +53,9 @@ export function MacOsSetupCard() {
     try {
       const p = await invokeCmd<MacOsPermissionStatus>("check_macos_permissions");
       setPerm(p);
+      if (typeof p.auto_scan === "boolean") {
+        setAutoScan(p.auto_scan);
+      }
     } catch {
       // Not in Tauri
     }
@@ -74,20 +78,24 @@ export function MacOsSetupCard() {
     refreshPerm();
     refreshReplays();
 
+    let alive = true;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen<RecordingStatus>("match-recording-changed", (ev) => {
+          if (!alive) return;
           setRecStatus(ev.payload);
           refreshReplays();
         })
       )
       .then((fn) => {
-        unlisten = fn;
+        if (alive) unlisten = fn;
+        else fn();
       })
       .catch(() => {});
 
     return () => {
+      alive = false;
       if (unlisten) unlisten();
     };
   }, []);

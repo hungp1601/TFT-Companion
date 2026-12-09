@@ -1,0 +1,185 @@
+import { useMemo } from "react";
+import {
+  cleanAugmentToken,
+  IconArrowDown,
+  IconAugment,
+  IconCheck,
+  rarityClass,
+  type ResolvedAugmentView,
+  type RoundAugmentOption,
+  sourceLabelVi,
+} from "./roundDetailUtils";
+
+interface MatchRoundAugmentOverviewProps {
+  items: Array<{ stage: string; idx: number; aug: ResolvedAugmentView }>;
+  safeIdx: number;
+  onSelectIdx: (idx: number) => void;
+}
+
+export function MatchRoundAugmentOverview({
+  items,
+  safeIdx,
+  onSelectIdx,
+}: MatchRoundAugmentOverviewProps) {
+  if (items.length === 0) return null;
+
+  return (
+    <div className="rh-aug-overview" role="group" aria-label="Các vòng chọn lõi công nghệ">
+      <span className="rh-aug-overview-label">
+        <IconAugment size={12} />
+        <span>Lõi đã chọn:</span>
+      </span>
+      {items.map(({ stage, idx, aug }) => {
+        const isSelected = idx === safeIdx;
+        const totalSeen = aug.offered.length;
+        return (
+          <button
+            key={stage}
+            type="button"
+            aria-pressed={isSelected}
+            className={`rh-aug-jump-btn ${isSelected ? "rh-aug-jump-active" : ""}`}
+            onClick={() => onSelectIdx(idx)}
+            title={`Round ${stage}: ${
+              aug.pickedDisplayName ? `Chọn ${aug.pickedDisplayName}` : "Chưa đánh dấu lõi chọn"
+            }${totalSeen > 0 ? ` · Đã thấy ${totalSeen} lõi` : ""}${
+              aug.rerollCount > 0 ? ` (${aug.rerollCount} lần roll lõi)` : ""
+            }`}
+          >
+            <span className="rh-aug-jump-stage">{stage}</span>
+            <span className={rarityClass(aug.rarity)}>
+              <IconAugment size={11} />
+            </span>
+            <span className={aug.pickedDisplayName ? "rh-aug-jump-name" : "rh-aug-jump-unpicked"}>
+              {aug.pickedDisplayName ?? `${totalSeen} lõi (chưa chọn)`}
+            </span>
+            {aug.rerollCount > 0 && <span className="rh-aug-jump-rolls">+{aug.rerollCount}R</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface MatchRoundAugmentPanelProps {
+  stage: string;
+  augment: ResolvedAugmentView;
+  onTogglePicked: (stage: string, opt: RoundAugmentOption) => void;
+}
+
+export function MatchRoundAugmentPanel({
+  stage,
+  augment,
+  onTogglePicked,
+}: MatchRoundAugmentPanelProps) {
+  const slotColumns = useMemo(() => {
+    if (augment.offered.length === 0) return [];
+    const cols: RoundAugmentOption[][] = [[], [], []];
+    for (const opt of augment.offered) {
+      const idx = Math.max(0, Math.min(2, opt.slot_index ?? 0));
+      cols[idx].push(opt);
+    }
+    for (const col of cols) {
+      col.sort((a, b) => (a.roll_step ?? 0) - (b.roll_step ?? 0));
+    }
+    return cols;
+  }, [augment]);
+
+  return (
+    <div className="rh-aug-panel">
+      <div className="rh-aug-panel-head">
+        <span className="rh-aug-panel-title">
+          <span className={rarityClass(augment.rarity)}>
+            <IconAugment size={13} />
+          </span>
+          <span>Lõi công nghệ — Round {stage}</span>
+        </span>
+        <span className="rh-aug-panel-meta">
+          {augment.offered.length > 0 ? (
+            <>
+              {augment.offered.length} lõi xuất hiện
+              {augment.rerollCount > 0 ? ` · ${augment.rerollCount} lần roll` : ""}
+              {" · Bấm lõi để đánh dấu đã chọn"}
+            </>
+          ) : (
+            "Xác nhận từ lịch sử trận"
+          )}
+        </span>
+      </div>
+
+      {slotColumns.length > 0 ? (
+        <div className="rh-aug-slots">
+          {slotColumns.map((col, colIdx) => (
+            <div key={colIdx} className="rh-aug-slot-col">
+              <span className="rh-aug-slot-label">Ô {colIdx + 1}</span>
+              {col.length === 0 ? (
+                <span className="rh-empty-msg">—</span>
+              ) : (
+                col.map((opt, optIdx) => {
+                  const isPicked =
+                    Boolean(augment.pickedApiName) &&
+                    augment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
+                  const displayName = opt.name_vi || opt.name_en || cleanAugmentToken(opt.api_name);
+                  const srcNote = isPicked ? sourceLabelVi(augment.pickedSource) : "";
+                  return (
+                    <div key={`${opt.api_name}-${optIdx}`}>
+                      {opt.rerolled && (
+                        <span className="rh-aug-roll-arrow">
+                          <IconArrowDown />
+                          <span>Roll {opt.roll_step ?? optIdx}</span>
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        aria-pressed={isPicked}
+                        className={`rh-aug-option-btn ${isPicked ? "rh-aug-option-picked" : ""}`}
+                        onClick={() => onTogglePicked(stage, opt)}
+                        title={
+                          isPicked
+                            ? `Đã chọn: ${displayName}${srcNote ? ` (${srcNote})` : ""} — bấm lại để bỏ chọn`
+                            : `${displayName}${opt.tier && opt.tier !== "?" ? ` · Tier ${opt.tier}` : ""} — bấm để đánh dấu là lõi đã chọn`
+                        }
+                      >
+                        <span className="rh-aug-option-main">
+                          <span className={rarityClass(opt.rarity)}>
+                            <IconAugment size={11} />
+                          </span>
+                          <span className="rh-aug-option-name">{displayName}</span>
+                        </span>
+                        <span className="rh-aug-option-right">
+                          {opt.tier && opt.tier !== "?" && (
+                            <span className={`rh-aug-tier-tag rh-aug-tier-${opt.tier}`}>
+                              {opt.tier}
+                            </span>
+                          )}
+                          {isPicked && (
+                            <span className="rh-aug-picked-check" aria-label="Đã chọn">
+                              <IconCheck />
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        augment.pickedDisplayName && (
+          <div className="rh-aug-confirmed-only">
+            <span className="rh-aug-option-main">
+              <span className="rh-aug-picked-check">
+                <IconCheck />
+              </span>
+              <strong>{augment.pickedDisplayName}</strong>
+            </span>
+            <span className="rh-aug-panel-meta">
+              Chưa ghi được các lõi roll (bật Tự quét lõi khi đang chơi để ghi đủ 3 ô &amp; các lần roll)
+            </span>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
