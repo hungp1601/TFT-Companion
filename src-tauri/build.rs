@@ -75,7 +75,24 @@ fn compile_macos_scanner_lib() {
     println!("cargo:rustc-link-lib=framework=CoreMedia");
     println!("cargo:rustc-link-lib=framework=CoreVideo");
 
-    // Link macOS system Swift runtime
+    // Link macOS system Swift runtime & toolchain compatibility libraries (e.g. swiftCompatibility56)
+    if let Ok(output) = Command::new("swiftc")
+        .args(["-target", &swift_target, "-print-target-info"])
+        .output()
+    {
+        if output.status.success() {
+            let info = String::from_utf8_lossy(&output.stdout);
+            if let Some(rest) = info.split("\"runtimeLibraryPaths\"").nth(1) {
+                if let Some(array) = rest.split('[').nth(1).and_then(|s| s.split(']').next()) {
+                    for part in array.split('"').filter(|s| s.starts_with('/')) {
+                        if part != "/usr/lib/swift" && PathBuf::from(part).is_dir() {
+                            println!("cargo:rustc-link-search=native={}", part);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Ok(output) = Command::new("xcrun").args(["--show-sdk-path"]).output() {
         let sdk = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if !sdk.is_empty() {
