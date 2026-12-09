@@ -766,86 +766,140 @@ struct TftLogCache {
 
 static TFT_LOG_CACHE: Mutex<Option<TftLogCache>> = Mutex::new(None);
 
+fn extract_cell_player(
+    cell: &serde_json::Value,
+    local_cell_id: Option<i64>,
+    self_riot_id: Option<&str>,
+) -> Option<DetectedPlayer> {
+    let mut game_name = cell
+        .get("gameName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut tag_line = cell
+        .get("tagLine")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    if game_name.is_empty() {
+        let fallback = cell
+            .get("riotId")
+            .or_else(|| cell.get("summonerName"))
+            .or_else(|| cell.get("displayName"))
+            .or_else(|| cell.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if let Some((g, t)) = fallback.split_once('#') {
+            game_name = g.trim().to_string();
+            if tag_line.is_empty() {
+                tag_line = t.trim().to_string();
+            }
+        } else if !fallback.is_empty() {
+            game_name = fallback.to_string();
+        }
+    }
+
+    if game_name.is_empty() {
+        return None;
+    }
+
+    let cell_id = cell.get("cellId").and_then(|v| v.as_i64());
+    let full_id = if tag_line.is_empty() {
+        game_name.clone()
+    } else {
+        format!("{}#{}", game_name, tag_line)
+    };
+    let is_self = match (local_cell_id, cell_id) {
+        (Some(a), Some(b)) => a == b,
+        _ => self_riot_id
+            .map(|s| s.eq_ignore_ascii_case(&full_id))
+            .unwrap_or(false),
+    };
+
+    Some(DetectedPlayer {
+        game_name,
+        tag_line,
+        is_self,
+    })
+}
+
 fn parse_tbd_payload_from_text(
     text: &str,
     self_riot_id: Option<&str>,
 ) -> Option<Vec<DetectedPlayer>> {
-    let mut latest_payload: Option<serde_json::Value> = None;
+    // Scan from newest to oldest; prefer the newest payload that has a full 8-player lobby,
+    // falling back to the newest non-empty payload if none has 8.
+    let mut best_players: Option<Vec<DetectedPlayer>> = None;
     for line in text.lines().rev() {
         if !line.contains("teambuilder/v1/tbdGameDtoV1/tft") || !line.contains("alliedTeam") {
             continue;
         }
+        let mut parsed_val: Option<serde_json::Value> = None;
         if let Some(idx) = line.find("payload '{") {
             let json_start = idx + "payload '".len();
             let rest = &line[json_start..];
             if let Some(end_quote) = rest.rfind('\'') {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&rest[..end_quote]) {
-                    latest_payload = Some(val);
-                    break;
+                    parsed_val = Some(val);
                 }
             }
         }
-        if let Some(idx) = line.find("Got message '{") {
-            let json_start = idx + "Got message '".len();
-            let rest = &line[json_start..];
-            if let Some(end_quote) = rest.rfind('\'') {
-                if let Ok(outer) = serde_json::from_str::<serde_json::Value>(&rest[..end_quote]) {
-                    if let Some(inner_str) = outer.pointer("/payload/payload").and_then(|v| v.as_str()) {
-                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(inner_str) {
-                            latest_payload = Some(val);
-                            break;
+        if parsed_val.is_none() {
+            if let Some(idx) = line.find("Got message '{") {
+                let json_start = idx + "Got message '".len();
+                let rest = &line[json_start..];
+                if let Some(end_quote) = rest.rfind('\'') {
+                    if let Ok(outer) = serde_json::from_str::<serde_json::Value>(&rest[..end_quote]) {
+                        if let Some(inner_str) = outer.pointer("/payload/payload").and_then(|v| v.as_str()) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(inner_str) {
+                                parsed_val = Some(val);
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    let root = latest_payload?;
-    let local_cell_id = root
-        .pointer("/championSelectState/localPlayerCellId")
-        .and_then(|v| v.as_i64());
-    let allied = root
-        .pointer("/championSelectState/cells/alliedTeam")
-        .and_then(|v| v.as_array())?;
+        let Some(root) = parsed_val else { continue };
+        let local_cell_id = root
+            .pointer("/championSelectState/localPlayerCellId")
+            .and_then(|v| v.as_i64());
 
-    let mut players = Vec::new();
-    for cell in allied {
-        let game_name = cell
-            .get("gameName")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let tag_line = cell
-            .get("tagLine")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if game_name.is_empty() {
-            continue;
+        let mut players: Vec<DetectedPlayer> = Vec::new();
+        for team_ptr in [
+            "/championSelectState/cells/alliedTeam",
+            "/championSelectState/cells/enemyTeam",
+        ] {
+            if let Some(team) = root.pointer(team_ptr).and_then(|v| v.as_array()) {
+                for cell in team {
+                    if let Some(p) = extract_cell_player(cell, local_cell_id, self_riot_id) {
+                        let dup = players.iter().any(|x| {
+                            x.game_name.eq_ignore_ascii_case(&p.game_name)
+                                && x.tag_line.eq_ignore_ascii_case(&p.tag_line)
+                        });
+                        if !dup {
+                            players.push(p);
+                        }
+                    }
+                }
+            }
         }
-        let cell_id = cell.get("cellId").and_then(|v| v.as_i64());
-        let full_id = if tag_line.is_empty() {
-            game_name.clone()
-        } else {
-            format!("{}#{}", game_name, tag_line)
-        };
-        let is_self = match (local_cell_id, cell_id) {
-            (Some(a), Some(b)) => a == b,
-            _ => self_riot_id
-                .map(|s| s.eq_ignore_ascii_case(&full_id))
-                .unwrap_or(false),
-        };
 
-        players.push(DetectedPlayer {
-            game_name,
-            tag_line,
-            is_self,
-        });
+        if players.len() >= 8 {
+            return Some(players);
+        }
+        if !players.is_empty() {
+            if best_players.as_ref().map(|b| players.len() > b.len()).unwrap_or(true) {
+                best_players = Some(players);
+            }
+        }
     }
-    if players.is_empty() { None } else { Some(players) }
+
+    best_players
 }
 
 /// Parse standalone macOS TFT (`TFTClient-Mac-Shipping`) live log at `~/Library/Logs/TFT/TFT.log`.
@@ -883,16 +937,32 @@ fn detect_standalone_tft_log_players(
                         let mut delta = String::new();
                         if f.read_to_string(&mut delta).is_ok() {
                             if let Some(new_players) = parse_tbd_payload_from_text(&delta, self_riot_id) {
+                                // Only replace an 8-player cached lobby with a smaller payload if it's a genuinely new match
+                                // (fewer than 3 overlapping players), preventing partial late payloads from dropping a player.
+                                let overlap = new_players
+                                    .iter()
+                                    .filter(|np| {
+                                        cached.players.iter().any(|cp| {
+                                            cp.game_name.eq_ignore_ascii_case(&np.game_name)
+                                        })
+                                    })
+                                    .count();
+                                let keep_cached = cached.players.len() > new_players.len() && overlap >= 3;
+                                let chosen = if keep_cached {
+                                    cached.players.clone()
+                                } else {
+                                    new_players
+                                };
                                 let plat = cached.platform.clone();
                                 drop(guard);
                                 if let Ok(mut w) = TFT_LOG_CACHE.lock() {
                                     *w = Some(TftLogCache {
                                         file_len,
-                                        players: new_players.clone(),
+                                        players: chosen.clone(),
                                         platform: plat.clone(),
                                     });
                                 }
-                                return Some((new_players, plat));
+                                return Some((chosen, plat));
                             } else {
                                 let res = (cached.players.clone(), cached.platform.clone());
                                 drop(guard);
@@ -1078,4 +1148,21 @@ pub async fn scout_current_lobby(
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_tbd_payload_recovers_all_8_players_with_fallback_names_and_prefers_full_lobby() {
+        let full_line = r#"teambuilder/v1/tbdGameDtoV1/tft payload '{"championSelectState":{"localPlayerCellId":7,"cells":{"alliedTeam":[{"cellId":0,"gameName":"P1","tagLine":"VN2"},{"cellId":1,"gameName":"P2","tagLine":"VN2"},{"cellId":2,"gameName":"P3","tagLine":"VN2"},{"cellId":3,"gameName":"P4","tagLine":"VN2"},{"cellId":4,"gameName":"P5","tagLine":"VN2"},{"cellId":5,"gameName":"P6","tagLine":"VN2"},{"cellId":6,"gameName":"","summonerName":"P7Fallback#VN2"},{"cellId":7,"gameName":"bear1","tagLine":"6969"}]}}}'"#;
+        let partial_late_line = r#"teambuilder/v1/tbdGameDtoV1/tft payload '{"championSelectState":{"localPlayerCellId":7,"cells":{"alliedTeam":[{"cellId":0,"gameName":"P1","tagLine":"VN2"},{"cellId":1,"gameName":"P2","tagLine":"VN2"},{"cellId":2,"gameName":"P3","tagLine":"VN2"},{"cellId":3,"gameName":"P4","tagLine":"VN2"},{"cellId":4,"gameName":"P5","tagLine":"VN2"},{"cellId":5,"gameName":"P6","tagLine":"VN2"},{"cellId":7,"gameName":"bear1","tagLine":"6969"}]}}}'"#;
+        let log = format!("{}\n{}\n", full_line, partial_late_line);
+
+        let players = parse_tbd_payload_from_text(&log, Some("bear1#6969")).expect("parsed 8 players");
+        assert_eq!(players.len(), 8);
+        assert!(players.iter().any(|p| p.game_name == "P7Fallback" && p.tag_line == "VN2"));
+        assert!(players.iter().any(|p| p.game_name == "bear1" && p.is_self));
+    }
 }

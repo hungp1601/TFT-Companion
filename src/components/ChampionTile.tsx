@@ -47,34 +47,36 @@ export function ChampionTile({
   const framePx = size === "sm" ? 30 : 36;
   const tileTitle = stars ? `${name} (${stars}★)` : name;
 
-  const frame = (
+  const frameContent = imageUrl ? (
+    <img src={imageUrl} alt={name} className="hex-champ-img" loading="lazy" />
+  ) : (
+    <span className="hex-champ-fallback">{name.slice(0, 2)}</span>
+  );
+
+  const frame = onClick ? (
+    <button
+      type="button"
+      className={`hex-champ-frame hex-champ-frame-btn ${active ? "hex-champ-frame-active" : ""}`}
+      style={{
+        borderColor,
+        width: framePx,
+        height: framePx,
+      }}
+      onClick={onClick}
+      aria-label={tileTitle}
+    >
+      {frameContent}
+    </button>
+  ) : (
     <div
       className={`hex-champ-frame ${active ? "hex-champ-frame-active" : ""}`}
       style={{
         borderColor,
         width: framePx,
         height: framePx,
-        cursor: onClick ? "pointer" : undefined,
       }}
-      onClick={onClick}
-      role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={
-        onClick
-          ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
     >
-      {imageUrl ? (
-        <img src={imageUrl} alt={name} className="hex-champ-img" loading="lazy" />
-      ) : (
-        <span className="hex-champ-fallback">{name.slice(0, 2)}</span>
-      )}
+      {frameContent}
     </div>
   );
 

@@ -502,6 +502,7 @@ pub fn run() {
             commands::get_last_combat_board,
             commands::capture_round_now,
             commands::delete_round_session,
+            commands::set_round_picked_augment,
             commands::get_app_version,
             commands::check_app_update,
             commands::open_external_url,

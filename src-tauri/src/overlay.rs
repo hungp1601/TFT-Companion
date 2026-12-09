@@ -387,6 +387,26 @@ fn get_cursor_pos(_scale: f64) -> Option<(i32, i32)> {
     None
 }
 
+/// Public one-shot cursor position in screen coordinates (logical points on macOS, physical px on Windows).
+pub fn get_cursor_screen_pos() -> Option<(i32, i32)> {
+    #[cfg(target_os = "macos")]
+    {
+        let src = core_graphics::event_source::CGEventSource::new(
+            core_graphics::event_source::CGEventSourceStateID::CombinedSessionState,
+        )
+        .ok()?;
+        get_cursor_pos_macos(&src)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        get_cursor_pos(1.0)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 // ── Focus-aware overlay passthrough ──────────────────────
 //
 // When the user alt-tabs away from TFT, the overlay should pass

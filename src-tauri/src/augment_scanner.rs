@@ -743,6 +743,7 @@ fn run_augment_scan_opts(
 pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let mut last_signature = String::new();
+        let mut last_detected_kind = String::new();
         let mut last_header_hash: Option<String> = None;
         while running.load(Ordering::Relaxed) {
             let sleep_ms = if OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
@@ -758,7 +759,11 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             if !process_watcher::is_tft_process_running() || !process_watcher::is_tft_game_window_on_screen() {
                 // Immediately hide augment/item cards when TFT is minimized or on a hidden Space
                 if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || !last_signature.is_empty() {
+                    if last_detected_kind == "augment" {
+                        crate::round_tracker::finalize_augment_selection(&app_handle);
+                    }
                     last_signature.clear();
+                    last_detected_kind.clear();
                     last_header_hash = None;
                     let _ = app_handle.emit("augments-cleared", ());
                     hlog!("Auto-scan cleared cards (TFT not on screen)");
@@ -833,7 +838,11 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                     .join("|");
                 if !sig.is_empty() && sig != last_signature {
                     last_signature = sig;
+                    last_detected_kind = payload.kind.clone();
                     OVERLAY_CARDS_SHOWN.store(true, Ordering::SeqCst);
+                    if payload.kind == "augment" {
+                        crate::round_tracker::record_augment_offer(&app_handle, &payload);
+                    }
                     let _ = app_handle.emit("augments-detected", &payload);
                     if let Some(overlay) = app_handle.get_webview_window("overlay") {
                         crate::overlay::order_front_overlay(&overlay);
@@ -842,7 +851,11 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             } else if !payload.is_augment_screen
                 && (OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || !last_signature.is_empty())
             {
+                if last_detected_kind == "augment" {
+                    crate::round_tracker::finalize_augment_selection(&app_handle);
+                }
                 last_signature.clear();
+                last_detected_kind.clear();
                 let _ = app_handle.emit("augments-cleared", ());
                 hlog!("Auto-scan cleared cards (selection closed)");
             }

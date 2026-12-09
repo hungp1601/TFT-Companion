@@ -1091,14 +1091,23 @@ function App() {
       <LegalFooter />
       <UpdateBadge update={updateInfo} onOpenSettings={() => setActiveTab("settings")} />
       {showCoffeeModal && (
-        <div
+        <dialog
+          open
           className="hex-coffee-backdrop"
-          role="dialog"
           aria-modal="true"
           aria-label={locale === "vi" ? "Mời ly cà phê" : "Buy Me a Coffee"}
-          onClick={() => setShowCoffeeModal(false)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCoffeeModal(false);
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            setShowCoffeeModal(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setShowCoffeeModal(false);
+          }}
         >
-          <div className="hex-coffee-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="hex-coffee-modal">
             <div className="hex-coffee-head">
               <strong>{locale === "vi" ? "Mời mình ly cà phê" : "Buy Me a Coffee"}</strong>
               <button
@@ -1135,7 +1144,7 @@ function App() {
             <img className="hex-coffee-qr" src="/momo-qr.jpg" alt="MoMo / VietQR - PHAM VIET HUNG" />
             <span className="hex-coffee-name">PHAM VIET HUNG · MoMo / VietQR (VN)</span>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

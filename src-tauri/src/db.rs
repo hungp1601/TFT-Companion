@@ -10,6 +10,40 @@ pub struct LobbyHpSnapshot {
     pub eliminated: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RoundAugmentOption {
+    pub api_name: String,
+    pub name_vi: String,
+    pub name_en: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub rarity: String, // "Silver" | "Gold" | "Prismatic" | "Unknown"
+    #[serde(default)]
+    pub tier: String,   // "S" | "A" | "B" | "C" | "D" | "?"
+    pub slot_index: usize,
+    #[serde(default)]
+    pub rerolled: bool,
+    #[serde(default)]
+    pub roll_step: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct RoundAugmentChoice {
+    #[serde(default)]
+    pub offered: Vec<RoundAugmentOption>,
+    #[serde(default)]
+    pub final_slots: Vec<String>,
+    #[serde(default)]
+    pub picked_api_name: Option<String>,
+    #[serde(default)]
+    pub picked_name_vi: Option<String>,
+    #[serde(default)]
+    pub picked_name_en: Option<String>,
+    #[serde(default)]
+    pub picked_source: Option<String>, // "cursor" | "riot_api" | "manual"
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchRoundRecord {
     pub id: i64,
@@ -25,6 +59,8 @@ pub struct MatchRoundRecord {
     pub roll_count: i64,
     pub leveled_up: bool,
     pub lobby_hp: Vec<LobbyHpSnapshot>,
+    #[serde(default)]
+    pub augment_choice: Option<RoundAugmentChoice>,
     pub recorded_at: i64,
 }
 
@@ -181,6 +217,7 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
             roll_count INTEGER NOT NULL DEFAULT 0,
             leveled_up INTEGER NOT NULL DEFAULT 0,
             lobby_hp_json TEXT NOT NULL DEFAULT '[]',
+            augment_choice_json TEXT NOT NULL DEFAULT '',
             recorded_at INTEGER NOT NULL,
             UNIQUE(session_id, stage)
         );
@@ -189,12 +226,13 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
             ON match_rounds(session_id, recorded_at ASC);
     ")?;
 
-    // Safe migration for existing DBs created before name_en/name_vi or round roll/xp columns
+    // Safe migration for existing DBs created before name_en/name_vi or round roll/xp/augment columns
     let _ = conn.execute("ALTER TABLE meta_items ADD COLUMN name_en TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE meta_items ADD COLUMN name_vi TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN xp_text TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN roll_count INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN leveled_up INTEGER NOT NULL DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN augment_choice_json TEXT NOT NULL DEFAULT ''", []);
 
     Ok(conn)
 }
@@ -389,6 +427,76 @@ pub fn patch_round_outcome(
     Ok(())
 }
 
+/// Insert or update the augment offering/pick snapshot for a specific stage in a session.
+/// Creates a placeholder round row if the augment screen appeared before the first round tick.
+pub fn upsert_round_augment_choice(
+    conn: &Connection,
+    session_id: &str,
+    stage: &str,
+    choice: &RoundAugmentChoice,
+    recorded_at: i64,
+) -> Result<(), rusqlite::Error> {
+    let choice_json = serde_json::to_string(choice).unwrap_or_default();
+    conn.execute(
+        "INSERT INTO match_rounds
+           (session_id, stage, result, opponent, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at)
+         VALUES (?1, ?2, 'UNKNOWN', '', '', 0, 0, '[]', ?3, ?4)
+         ON CONFLICT(session_id, stage) DO UPDATE SET
+           augment_choice_json = excluded.augment_choice_json",
+        params![session_id, stage, choice_json, recorded_at],
+    )?;
+    Ok(())
+}
+
+/// Update the picked augment on an existing round (from manual user selection or Riot API reconciliation).
+pub fn set_round_picked_augment(
+    conn: &Connection,
+    session_id: &str,
+    stage: &str,
+    picked_api_name: Option<&str>,
+    picked_name_vi: Option<&str>,
+    picked_name_en: Option<&str>,
+    picked_source: Option<&str>,
+) -> Result<bool, rusqlite::Error> {
+    let existing: Option<String> = conn
+        .query_row(
+            "SELECT augment_choice_json FROM match_rounds WHERE session_id = ?1 AND stage = ?2",
+            params![session_id, stage],
+            |row| row.get(0),
+        )
+        .ok();
+
+    let Some(raw) = existing else {
+        return Ok(false);
+    };
+
+    let mut choice: RoundAugmentChoice = if raw.trim().is_empty() {
+        RoundAugmentChoice::default()
+    } else {
+        serde_json::from_str(&raw).unwrap_or_default()
+    };
+
+    choice.picked_api_name = picked_api_name.map(str::to_string);
+    choice.picked_name_vi = picked_name_vi.map(str::to_string);
+    choice.picked_name_en = picked_name_en.map(str::to_string);
+    choice.picked_source = picked_source.map(str::to_string);
+
+    let updated_json = serde_json::to_string(&choice).unwrap_or_default();
+    conn.execute(
+        "UPDATE match_rounds SET augment_choice_json = ?3 WHERE session_id = ?1 AND stage = ?2",
+        params![session_id, stage, updated_json],
+    )?;
+    Ok(true)
+}
+
+fn parse_augment_choice(raw: &str) -> Option<RoundAugmentChoice> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<RoundAugmentChoice>(trimmed).ok()
+}
+
 /// Load a single round-tracking session and its rounds by `session_id`.
 pub fn get_round_session_by_id(
     conn: &Connection,
@@ -421,7 +529,7 @@ pub fn get_round_session_by_id(
     };
 
     let mut round_stmt = conn.prepare(
-        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, recorded_at
+        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at
          FROM match_rounds
          WHERE session_id = ?1
          ORDER BY recorded_at ASC, id ASC",
@@ -432,6 +540,8 @@ pub fn get_round_session_by_id(
             let lhp_json: String = r.get(12)?;
             let lobby_hp: Vec<LobbyHpSnapshot> =
                 serde_json::from_str(&lhp_json).unwrap_or_default();
+            let aug_json: String = r.get(13)?;
+            let augment_choice = parse_augment_choice(&aug_json);
             let lv_up_int: i64 = r.get(11)?;
             Ok(MatchRoundRecord {
                 id: r.get(0)?,
@@ -447,7 +557,8 @@ pub fn get_round_session_by_id(
                 roll_count: r.get(10)?,
                 leveled_up: lv_up_int != 0,
                 lobby_hp,
-                recorded_at: r.get(13)?,
+                augment_choice,
+                recorded_at: r.get(14)?,
             })
         })?
         .filter_map(|r| r.ok())
@@ -501,7 +612,7 @@ pub fn list_round_sessions(
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
-        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, recorded_at
+        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at
          FROM match_rounds
          WHERE session_id IN ({})
          ORDER BY recorded_at ASC, id ASC",
@@ -520,6 +631,8 @@ pub fn list_round_sessions(
         let lhp_json: String = r.get(12)?;
         let lobby_hp: Vec<LobbyHpSnapshot> =
             serde_json::from_str(&lhp_json).unwrap_or_default();
+        let aug_json: String = r.get(13)?;
+        let augment_choice = parse_augment_choice(&aug_json);
         let lv_up_int: i64 = r.get(11)?;
         Ok(MatchRoundRecord {
             id: r.get(0)?,
@@ -535,7 +648,8 @@ pub fn list_round_sessions(
             roll_count: r.get(10)?,
             leveled_up: lv_up_int != 0,
             lobby_hp,
-            recorded_at: r.get(13)?,
+            augment_choice,
+            recorded_at: r.get(14)?,
         })
     })?;
 

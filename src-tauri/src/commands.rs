@@ -100,6 +100,8 @@ pub struct DetailedMatch {
     pub game_duration: i64,
     pub traits: Vec<MatchTrait>,
     pub units: Vec<MatchUnit>,
+    #[serde(default)]
+    pub augments: Vec<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -433,6 +435,16 @@ async fn fetch_metatft_profile(
                     })
                     .unwrap_or_default();
 
+                let augments: Vec<String> = m
+                    .pointer("/summary/augments")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
                 detailed_list.push(DetailedMatch {
                     match_id: match_id.to_string(),
                     game_datetime: ts,
@@ -446,6 +458,7 @@ async fn fetch_metatft_profile(
                     game_duration: duration as i64,
                     traits: Vec::new(),
                     units,
+                    augments,
                 });
 
                 if db::upsert_match_participant(
@@ -819,6 +832,15 @@ pub async fn refresh_matches(
             });
         let traits = self_entry.map(parse_participant_traits).unwrap_or_default();
         let units = self_entry.map(parse_participant_units).unwrap_or_default();
+        let augments: Vec<String> = self_entry
+            .and_then(|e| e.get("augments"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         fetched_detailed.push(DetailedMatch {
             match_id: match_id.clone(),
@@ -833,6 +855,7 @@ pub async fn refresh_matches(
             game_duration: game_length.round() as i64,
             traits,
             units,
+            augments,
         });
 
         // Re-acquire conn for SQLite write if not yet persisted
@@ -2081,6 +2104,35 @@ pub fn delete_round_session(
 ) -> Result<(), String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     crate::db::delete_round_session(&conn, &session_id).map_err(|e| e.to_string())
+}
+
+/// Set or clear the picked augment for a specific stage in a round-tracking session.
+#[tauri::command]
+pub fn set_round_picked_augment(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    stage: String,
+    picked_api_name: Option<String>,
+    picked_name_vi: Option<String>,
+    picked_name_en: Option<String>,
+    picked_source: Option<String>,
+) -> Result<bool, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let updated = crate::db::set_round_picked_augment(
+        &conn,
+        &session_id,
+        &stage,
+        picked_api_name.as_deref(),
+        picked_name_vi.as_deref(),
+        picked_name_en.as_deref(),
+        picked_source.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    if updated {
+        let _ = app.emit("round-tracker-updated", &session_id);
+    }
+    Ok(updated)
 }
 
 /// ── APP UPDATES (GitHub Releases) ────────────────────────
