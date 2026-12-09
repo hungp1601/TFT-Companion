@@ -18,6 +18,7 @@ export {
   copyTextToClipboard,
   hexAssetUrl,
   loadDDragonAssets,
+  toCachedCdnUrl,
   type ChampionLookupMeta,
   type DDragonAsset,
   type DDragonAssets,

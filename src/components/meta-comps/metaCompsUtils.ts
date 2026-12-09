@@ -87,6 +87,17 @@ export function hexAssetUrl(version: string, group: string, file: string): strin
   return `https://ddragon.leagueoflegends.com/cdn/${path}`;
 }
 
+export function toCachedCdnUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const marker = "/cdn/";
+  const idx = url.indexOf(marker);
+  if (idx !== -1 && isTauri()) {
+    const rel = url.slice(idx + marker.length);
+    return `hexasset://localhost/${rel}`;
+  }
+  return url;
+}
+
 export async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);

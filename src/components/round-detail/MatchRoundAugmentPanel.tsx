@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   cleanAugmentToken,
   IconArrowDown,
@@ -6,9 +6,46 @@ import {
   IconCheck,
   rarityClass,
   type ResolvedAugmentView,
+  resolveAugmentIconUrl,
   type RoundAugmentOption,
   sourceLabelVi,
 } from "./roundDetailUtils";
+
+function AugmentIconBadge({
+  iconUrl,
+  rarity,
+  size = "md",
+  alt = "",
+}: {
+  iconUrl?: string | null;
+  rarity?: string;
+  size?: "sm" | "md";
+  alt?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [iconUrl]);
+
+  const fallbackSize = size === "sm" ? 11 : 13;
+
+  return (
+    <span className={`rh-aug-icon-frame rh-aug-icon-${size} ${rarityClass(rarity)}`}>
+      {iconUrl && !failed ? (
+        <img
+          src={iconUrl}
+          alt={alt}
+          className="rh-aug-icon-img"
+          loading="lazy"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <IconAugment size={fallbackSize} />
+      )}
+    </span>
+  );
+}
 
 interface MatchRoundAugmentOverviewProps {
   items: Array<{ stage: string; idx: number; aug: ResolvedAugmentView }>;
@@ -46,9 +83,12 @@ export function MatchRoundAugmentOverview({
             }`}
           >
             <span className="rh-aug-jump-stage">{stage}</span>
-            <span className={rarityClass(aug.rarity)}>
-              <IconAugment size={11} />
-            </span>
+            <AugmentIconBadge
+              iconUrl={aug.pickedIcon}
+              rarity={aug.rarity}
+              size="sm"
+              alt={aug.pickedDisplayName ?? ""}
+            />
             <span className={aug.pickedDisplayName ? "rh-aug-jump-name" : "rh-aug-jump-unpicked"}>
               {aug.pickedDisplayName ?? `${totalSeen} lõi (chưa chọn)`}
             </span>
@@ -63,12 +103,14 @@ export function MatchRoundAugmentOverview({
 interface MatchRoundAugmentPanelProps {
   stage: string;
   augment: ResolvedAugmentView;
+  augmentIconMap?: Record<string, string>;
   onTogglePicked: (stage: string, opt: RoundAugmentOption) => void;
 }
 
 export function MatchRoundAugmentPanel({
   stage,
   augment,
+  augmentIconMap,
   onTogglePicked,
 }: MatchRoundAugmentPanelProps) {
   const slotColumns = useMemo(() => {
@@ -120,6 +162,12 @@ export function MatchRoundAugmentPanel({
                     augment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
                   const displayName = opt.name_vi || opt.name_en || cleanAugmentToken(opt.api_name);
                   const srcNote = isPicked ? sourceLabelVi(augment.pickedSource) : "";
+                  const optIconUrl = resolveAugmentIconUrl(
+                    opt.icon,
+                    opt.api_name,
+                    opt.name_en,
+                    augmentIconMap
+                  );
                   return (
                     <div key={`${opt.api_name}-${optIdx}`}>
                       {opt.rerolled && (
@@ -140,9 +188,12 @@ export function MatchRoundAugmentPanel({
                         }
                       >
                         <span className="rh-aug-option-main">
-                          <span className={rarityClass(opt.rarity)}>
-                            <IconAugment size={11} />
-                          </span>
+                          <AugmentIconBadge
+                            iconUrl={optIconUrl}
+                            rarity={opt.rarity}
+                            size="md"
+                            alt={displayName}
+                          />
                           <span className="rh-aug-option-name">{displayName}</span>
                         </span>
                         <span className="rh-aug-option-right">
@@ -169,10 +220,16 @@ export function MatchRoundAugmentPanel({
         augment.pickedDisplayName && (
           <div className="rh-aug-confirmed-only">
             <span className="rh-aug-option-main">
-              <span className="rh-aug-picked-check">
+              <AugmentIconBadge
+                iconUrl={augment.pickedIcon}
+                rarity={augment.rarity}
+                size="md"
+                alt={augment.pickedDisplayName}
+              />
+              <strong>{augment.pickedDisplayName}</strong>
+              <span className="rh-aug-picked-check" aria-label="Đã chọn">
                 <IconCheck />
               </span>
-              <strong>{augment.pickedDisplayName}</strong>
             </span>
             <span className="rh-aug-panel-meta">
               Chưa ghi được các lõi roll (bật Tự quét lõi khi đang chơi để ghi đủ 3 ô &amp; các lần roll)

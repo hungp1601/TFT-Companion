@@ -291,7 +291,7 @@ async fn capture_round_tick_internal(
         None
     };
 
-    let live_snap = match live {
+    let mut live_snap = match live {
         Some(snap) => snap,
         None => {
             if !in_match {
@@ -326,8 +326,6 @@ async fn capture_round_tick_internal(
                 return Ok(None);
             }
 
-            // TFT game window IS open, but Live Client API (127.0.0.1:2999) is unavailable.
-            // Fall back to active linked player + standalone macOS TFT.log lobby discovery (cached <1ms).
             let active_self = app
                 .state::<AppState>()
                 .active_player_info
@@ -336,47 +334,51 @@ async fn capture_round_tick_internal(
                 .and_then(|g| g.as_ref().map(|p| format!("{}#{}", p.game_name, p.tag_line)))
                 .unwrap_or_default();
 
-            let need_tft_log_poll = ACTIVE_STATE
-                .lock()
-                .ok()
-                .map(|g| match g.as_ref() {
-                    None => true,
-                    Some(st) => st.lobby_players.len() < 8 && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000,
-                })
-                .unwrap_or(true);
-
-            let (fallback_lobby, detected_self) = if need_tft_log_poll {
-                if let Ok(mut guard) = ACTIVE_STATE.lock() {
-                    if let Some(st) = guard.as_mut() {
-                        st.last_tft_log_poll_ms = now;
-                    }
-                }
-                let self_owned = if active_self.is_empty() {
-                    None
-                } else {
-                    Some(active_self.clone())
-                };
-                tokio::task::spawn_blocking(move || {
-                    crate::lobby::detect_tft_log_lobby_riot_ids(self_owned.as_deref())
-                })
-                .await
-                .unwrap_or_else(|_| (Vec::new(), None))
-            } else {
-                (Vec::new(), None)
-            };
-
-            // Prefer the actual local player from TFT.log over whichever profile is open in the dashboard.
-            let resolved_self = detected_self.unwrap_or(active_self);
-
             LiveClientSnapshot {
-                self_riot_id: resolved_self,
-                lobby_players: fallback_lobby,
+                self_riot_id: active_self,
+                lobby_players: Vec::new(),
                 self_hp: None,
                 gold: None,
                 level: None,
             }
         }
     };
+
+    // Always ensure we have the full 8-player lobby roster using the exact same authoritative
+    // detection chain as Lobby Scout (TFT.log -> LCU -> Live Client API).
+    let need_lobby_poll = live_snap.lobby_players.len() < 8
+        && ACTIVE_STATE
+            .lock()
+            .ok()
+            .map(|g| match g.as_ref() {
+                None => true,
+                Some(st) => {
+                    st.lobby_players.len() < 8
+                        && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000
+                }
+            })
+            .unwrap_or(true);
+
+    if need_lobby_poll {
+        if let Ok(mut guard) = ACTIVE_STATE.lock() {
+            if let Some(st) = guard.as_mut() {
+                st.last_tft_log_poll_ms = now;
+            }
+        }
+        let self_hint = if live_snap.self_riot_id.is_empty() {
+            None
+        } else {
+            Some(live_snap.self_riot_id.as_str())
+        };
+        let (detected_lobby, detected_self) =
+            crate::lobby::detect_current_lobby_riot_ids(self_hint).await;
+        if detected_lobby.len() > live_snap.lobby_players.len() {
+            live_snap.lobby_players = detected_lobby;
+        }
+        if let Some(self_id) = detected_self {
+            live_snap.self_riot_id = self_id;
+        }
+    }
 
     // Ensure session exists & detect if session metadata needs persisting
     let (session_id, session_started_at, need_session_upsert, self_riot_id, self_short, lobby_players, prev_lobby) = {
