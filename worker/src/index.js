@@ -39,6 +39,23 @@ function getCacheTtl(pathname) {
   return 0;
 }
 
+function isAllowedRiotPath(pathname) {
+  return (
+    pathname.startsWith("/riot/") ||
+    pathname.startsWith("/tft/") ||
+    pathname.startsWith("/lol/spectator/tft/")
+  );
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 function resolveTargetUrl(request) {
   const targetHeader = request.headers.get("X-Riot-Target");
   if (targetHeader) {
@@ -48,29 +65,38 @@ function resolveTargetUrl(request) {
     } catch {
       return null;
     }
-    if (parsed.protocol !== "https:" || !ALLOWED_HOSTS.has(parsed.hostname)) {
-      return null;
-    }
     if (
-      !parsed.pathname.startsWith("/riot/") &&
-      !parsed.pathname.startsWith("/tft/") &&
-      !parsed.pathname.startsWith("/lol/")
+      parsed.protocol !== "https:" ||
+      parsed.port !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      !ALLOWED_HOSTS.has(parsed.hostname) ||
+      !isAllowedRiotPath(parsed.pathname)
     ) {
       return null;
     }
-    return parsed;
+    return new URL(`https://${parsed.hostname}${parsed.pathname}${parsed.search}`);
   }
 
   // Fallback for direct curl/browser testing without X-Riot-Target header
-  const reqUrl = new URL(request.url);
+  let reqUrl;
+  try {
+    reqUrl = new URL(request.url);
+  } catch {
+    return null;
+  }
   const riotPath = reqUrl.pathname.replace(/^\/api\/riot\/v1/, "");
-  if (!riotPath.startsWith("/")) return null;
+  if (!isAllowedRiotPath(riotPath)) return null;
   const host = riotPath.startsWith("/riot/account/")
     ? "asia.api.riotgames.com"
     : riotPath.startsWith("/tft/match/")
     ? "sea.api.riotgames.com"
     : "vn2.api.riotgames.com";
-  return new URL(`https://${host}${riotPath}${reqUrl.search}`);
+  try {
+    return new URL(`https://${host}${riotPath}${reqUrl.search}`);
+  } catch {
+    return null;
+  }
 }
 
 export default {
@@ -99,6 +125,14 @@ export default {
       );
     }
 
+    // Require shared app token when PROXY_AUTH_TOKEN secret is configured on Worker
+    if (env.PROXY_AUTH_TOKEN) {
+      const provided = request.headers.get("X-HexForge-Token") || "";
+      if (!timingSafeEqual(provided, env.PROXY_AUTH_TOKEN)) {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+    }
+
     const targetUrl = resolveTargetUrl(request);
     if (!targetUrl) {
       return Response.json({ error: "Invalid Riot target URL" }, { status: 400 });
@@ -106,7 +140,11 @@ export default {
 
     const ttl = getCacheTtl(targetUrl.pathname);
     const cache = caches.default;
-    const cacheKey = new Request(targetUrl.toString(), { method: "GET" });
+    // Key cache on Worker's own origin so caches.default works on custom domains
+    const cacheKey = new Request(
+      `https://${reqUrl.host}/__cache/${targetUrl.hostname}${targetUrl.pathname}${targetUrl.search}`,
+      { method: "GET" }
+    );
 
     if (ttl > 0) {
       const cached = await cache.match(cacheKey);
@@ -115,13 +153,25 @@ export default {
       }
     }
 
-    const upstream = await fetch(targetUrl.toString(), {
-      method: "GET",
-      headers: {
-        "X-Riot-Token": env.RGAPI_KEY,
-        "User-Agent": "HexForge-Riot-Proxy/1.0",
-      },
-    });
+    let upstream;
+    try {
+      upstream = await fetch(targetUrl.toString(), {
+        method: "GET",
+        headers: {
+          "X-Riot-Token": env.RGAPI_KEY,
+          "User-Agent": "HexForge-Riot-Proxy/1.0",
+        },
+        cf:
+          ttl > 0
+            ? {
+                cacheEverything: true,
+                cacheTtlByStatus: { "200-299": ttl, "400-599": 0 },
+              }
+            : undefined,
+      });
+    } catch {
+      return Response.json({ error: "Upstream Riot API unreachable" }, { status: 502 });
+    }
 
     const body = await upstream.arrayBuffer();
     const headers = new Headers();
@@ -129,6 +179,10 @@ export default {
       "Content-Type",
       upstream.headers.get("Content-Type") || "application/json; charset=utf-8"
     );
+    const retryAfter = upstream.headers.get("Retry-After");
+    if (retryAfter) {
+      headers.set("Retry-After", retryAfter);
+    }
     if (upstream.ok && ttl > 0) {
       headers.set("Cache-Control", `public, max-age=${ttl}`);
     } else {

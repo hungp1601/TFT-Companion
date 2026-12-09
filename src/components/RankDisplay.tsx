@@ -1,7 +1,8 @@
 import { useApi } from "../hooks/useApi";
 import { useI18n } from "../i18n";
+import { rankTierColor } from "../styles/colorTokens";
 
-interface RankInfo {
+export interface RankDisplayRankInfo {
   tier?: string;
   rank?: string;
   league_points?: number;
@@ -15,6 +16,12 @@ interface RankInfo {
   prev_season_peak?: string;
 }
 
+interface RankDisplayProps {
+  ranks?: RankDisplayRankInfo[] | null;
+  loading?: boolean;
+  refreshKey?: string | number;
+}
+
 interface ServerCutoffs {
   platform: string;
   gm_cutoff_lp: number;
@@ -23,22 +30,6 @@ interface ServerCutoffs {
   challenger_needed_lp: number;
   player_rating_numeric: number;
   peak_rating: string;
-}
-
-function tierColor(t?: string): string {
-  switch (t?.toUpperCase()) {
-    case "CHALLENGER": return "#c8a84e";
-    case "GRANDMASTER": return "#cd4c3e";
-    case "MASTER": return "#9b59b6";
-    case "DIAMOND": return "#5dade2";
-    case "EMERALD": return "#2ecc71";
-    case "PLATINUM": return "#58d68d";
-    case "GOLD": return "#f4d03f";
-    case "SILVER": return "#aab7b8";
-    case "BRONZE": return "#cd6155";
-    case "IRON": return "#566573";
-    default: return "#888";
-  }
 }
 
 function tierRankToNumeric(tier?: string, rank?: string, lp = 0): number {
@@ -62,10 +53,9 @@ function tierRankToNumeric(tier?: string, rank?: string, lp = 0): number {
   return base + div + Math.max(0, lp);
 }
 
-export function RankDisplay() {
+export function RankDisplay({ ranks, loading = false, refreshKey }: RankDisplayProps = {}) {
   const { t } = useI18n();
-  const { data: ranks, loading } = useApi<RankInfo[]>("get_player_rank", {}, []);
-  const { data: cutoffs } = useApi<ServerCutoffs>("get_server_cutoffs", {}, []);
+  const { data: cutoffs } = useApi<ServerCutoffs>("get_server_cutoffs", {}, [refreshKey]);
 
   if (loading) return <div className="hex-loading-pulse" />;
 
@@ -114,8 +104,8 @@ export function RankDisplay() {
             <span
               className="hex-rank-badge"
               style={{
-                color: tierColor(tftRank.tier),
-                borderColor: tierColor(tftRank.tier),
+                color: rankTierColor(tftRank.tier),
+                borderColor: rankTierColor(tftRank.tier),
               }}
             >
               {tftRank.tier} {tftRank.rank || ""}

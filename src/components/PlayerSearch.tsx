@@ -1,5 +1,6 @@
 import { useState, FormEvent } from "react";
 import { useI18n } from "../i18n";
+import { isTauri } from "../utils/tauri";
 
 interface PlayerInfo {
   puuid: string;
@@ -13,15 +14,6 @@ interface PlayerInfo {
 interface Props {
   onPlayerResolved: (player: PlayerInfo, platform: string) => void;
   onError: (error: string | null) => void;
-}
-
-/** Check if running inside Tauri WebView */
-function isTauri(): boolean {
-  try {
-    return !!(window as any).__TAURI_INTERNALS__;
-  } catch {
-    return false;
-  }
 }
 
 /** Proxy URL for browser mode — uses current host */
@@ -79,7 +71,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
   const [loading, setLoading] = useState(false);
 
   const handleDetectClient = async () => {
-    if (!isTauri()) return;
+    if (!isTauri() || loading) return;
     setLoading(true);
     onError(null);
     try {
@@ -108,14 +100,13 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const gn = gameName.trim();
+    const tl = tagLine.trim();
+    if (loading || !gn || !tl) return;
     setLoading(true);
     onError(null);
     try {
-      const player = await invokePlayer(
-        gameName.trim(),
-        tagLine.trim(),
-        server
-      );
+      const player = await invokePlayer(gn, tl, server);
       onPlayerResolved(player, player.platform || server);
     } catch (err) {
       onError(String(err));

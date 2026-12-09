@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { useApi } from "../hooks/useApi";
 import { useI18n } from "../i18n";
+import { placementColor, rankTierColor } from "../styles/colorTokens";
 
 interface RankInfo {
   tier?: string;
@@ -15,6 +15,12 @@ interface DetailedMatch {
   placement: number;
   queue_id: number;
   lp_delta?: number | null;
+}
+
+interface RankGraphProps {
+  ranks?: RankInfo[] | null;
+  ranksLoading?: boolean;
+  matches?: DetailedMatch[] | null;
 }
 
 const TIER_ORDER = [
@@ -61,29 +67,6 @@ const EST_LP_BY_PLACE: Record<number, number> = {
   8: -45,
 };
 
-function tierColor(t?: string): string {
-  switch (t?.toUpperCase()) {
-    case "CHALLENGER": return "var(--tier-challenger)";
-    case "GRANDMASTER": return "var(--tier-grandmaster)";
-    case "MASTER": return "var(--tier-master)";
-    case "DIAMOND": return "var(--tier-diamond)";
-    case "EMERALD": return "var(--tier-emerald)";
-    case "PLATINUM": return "var(--tier-platinum)";
-    case "GOLD": return "var(--tier-gold)";
-    case "SILVER": return "var(--tier-silver)";
-    case "BRONZE": return "var(--tier-bronze)";
-    case "IRON": return "var(--tier-iron)";
-    default: return "var(--accent)";
-  }
-}
-
-function placementColor(p: number): string {
-  if (p === 1) return "var(--accent)";
-  if (p <= 4) return "var(--status-ok)";
-  if (p <= 6) return "var(--status-warn)";
-  return "var(--status-danger)";
-}
-
 function rankToScore(tier?: string, div?: string, lp = 0): number {
   const t = (tier || "IRON").toUpperCase();
   const idx = TIER_ORDER.indexOf(t as (typeof TIER_ORDER)[number]);
@@ -126,10 +109,8 @@ interface GraphPoint {
   timestamp: number;
 }
 
-export function RankGraph() {
+export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphProps = {}) {
   const { t } = useI18n();
-  const { data: ranks } = useApi<RankInfo[]>("get_player_rank", {}, []);
-  const { data: matches } = useApi<DetailedMatch[]>("get_detailed_matches", { limit: 20 }, []);
   const [mode, setMode] = useState<"lp" | "placement">("lp");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -170,11 +151,11 @@ export function RankGraph() {
     return { points: chronological, hasExactLp: hasExact, netDelta: totalDelta };
   }, [matches, tftRank]);
 
-  if (points.length < 2) {
+  if (points.length < 2 || (mode === "lp" && ranksLoading && !tftRank)) {
     return null;
   }
 
-  const accent = tierColor(tftRank?.tier);
+  const accent = rankTierColor(tftRank?.tier, "var(--accent)");
   const W = 680;
   const H = 168;
   const PAD_L = 96;
@@ -231,7 +212,7 @@ export function RankGraph() {
       ticks.push({
         y,
         label: `${scoreToLabel(v)}đ`,
-        color: tierColor(scoreToTier(v)),
+        color: rankTierColor(scoreToTier(v), "var(--accent)"),
       });
     }
     return ticks;
@@ -262,11 +243,11 @@ export function RankGraph() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-primary, #f1f5f9)" }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-primary)" }}>
             {mode === "lp" ? "Rank & LP Graph" : "Placement Trend"}
           </span>
           {mode === "lp" && !hasExactLp && (
-            <span style={{ fontSize: 11, color: "var(--text-muted, #94a3b8)" }}>
+            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
               (est.)
             </span>
           )}
@@ -288,7 +269,7 @@ export function RankGraph() {
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {hovered && (
-            <span style={{ fontSize: 11, color: "var(--text-secondary, #cbd5e1)", marginRight: 6 }}>
+            <span style={{ fontSize: 11, color: "var(--text-secondary)", marginRight: 6 }}>
               <strong style={{ color: placementColor(hovered.placement) }}>
                 #{hovered.placement}
               </strong>{" "}
@@ -387,17 +368,17 @@ export function RankGraph() {
                 cy={cy}
                 r={isHover ? 5.5 : 3.5}
                 fill={placementColor(p.placement)}
-                stroke="#0f172a"
+                stroke="var(--bg-canvas)"
                 strokeWidth="1.5"
               />
             </g>
           );
         })}
 
-        <text x={PAD_L} y={H - 4} fontSize="10" fill="#64748b">
+        <text x={PAD_L} y={H - 4} fontSize="10" fill="var(--text-faint)">
           {formatShortDate(points[0].timestamp) || "Oldest"}
         </text>
-        <text x={W - PAD_R} y={H - 4} textAnchor="end" fontSize="10" fill="#64748b">
+        <text x={W - PAD_R} y={H - 4} textAnchor="end" fontSize="10" fill="var(--text-faint)">
           {formatShortDate(points[points.length - 1].timestamp) || "Latest"}
         </text>
       </svg>

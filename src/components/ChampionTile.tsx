@@ -1,13 +1,8 @@
 import { GameTooltip } from "./GameTooltip";
+import { IconClose } from "./icons";
+import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
 
-export const CHAMPION_COST_COLORS: Record<number, string> = {
-  1: "#6b7280",
-  2: "#22c55e",
-  3: "#3b82f6",
-  4: "#a855f7",
-  5: "#eab308",
-  6: "#f97316",
-};
+export { CHAMPION_COST_COLORS };
 
 export interface ChampionTileItem {
   name: string;
@@ -116,20 +111,7 @@ export function ChampionTile({
             onRemove();
           }}
         >
-          <svg
-            width="9"
-            height="9"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
+          <IconClose size={9} strokeWidth={3} />
         </button>
       )}
 

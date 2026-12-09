@@ -11,24 +11,49 @@ fn compile_macos_scanner_lib() {
     use std::path::PathBuf;
     use std::process::Command;
 
-    println!("cargo:rerun-if-changed=macos-helper/AugmentScannerLib.swift");
+    let swift_files = [
+        "macos-helper/ScannerShared.swift",
+        "macos-helper/AugmentScannerLib.swift",
+        "macos-helper/BoardOcr.swift",
+        "macos-helper/MatchRecorder.swift",
+        "macos-helper/ClipboardHelper.swift",
+    ];
+    for file in &swift_files {
+        println!("cargo:rerun-if-changed={}", file);
+    }
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+
+    let target_arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        _ => "arm64",
+    };
+    let min_macos = env::var("MACOSX_DEPLOYMENT_TARGET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "13.0".to_string());
+    let swift_target = format!("{}-apple-macosx{}", target_arch, min_macos);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let obj_path = out_dir.join("AugmentScannerLib.o");
     let lib_path = out_dir.join("libaugment_scanner.a");
 
-    let status = Command::new("swiftc")
-        .args([
-            "-O",
-            "-parse-as-library",
-            "-emit-object",
-            "macos-helper/AugmentScannerLib.swift",
-            "-o",
-        ])
+    let mut cmd = Command::new("swiftc");
+    cmd.args([
+        "-O",
+        "-target",
+        &swift_target,
+        "-parse-as-library",
+        "-whole-module-optimization",
+        "-emit-object",
+    ]);
+    cmd.args(&swift_files);
+    let status = cmd
+        .arg("-o")
         .arg(&obj_path)
         .status()
         .expect("failed to invoke swiftc");
-    assert!(status.success(), "swiftc failed to compile AugmentScannerLib.swift");
+    assert!(status.success(), "swiftc failed to compile macos-helper Swift files");
 
     let ar_status = Command::new("ar")
         .args(["rcs"])
@@ -41,6 +66,7 @@ fn compile_macos_scanner_lib() {
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=augment_scanner");
     println!("cargo:rustc-link-lib=framework=Foundation");
+    println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=CoreGraphics");
     println!("cargo:rustc-link-lib=framework=ImageIO");
     println!("cargo:rustc-link-lib=framework=Vision");

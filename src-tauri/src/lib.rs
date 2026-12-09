@@ -81,13 +81,22 @@ fn warn_if_production_mock(api_mode: &api::ApiMode) {
 }
 
 /// Reposition and resize the overlay window to match TFT's exact monitor & bounds.
+/// Coordinates are logical points on macOS and physical pixels on Windows/Linux.
 pub fn sync_overlay_to_rect(handle: &tauri::AppHandle, x: i32, y: i32, width: i32, height: i32) {
     if width < 400 || height < 300 {
         return;
     }
     if let Some(overlay) = handle.get_webview_window("overlay") {
-        let _ = overlay.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
-        let _ = overlay.set_size(tauri::LogicalSize::new(width as f64, height as f64));
+        #[cfg(target_os = "macos")]
+        {
+            let _ = overlay.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
+            let _ = overlay.set_size(tauri::LogicalSize::new(width as f64, height as f64));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
+            let _ = overlay.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
+        }
         overlay::set_cached_overlay_origin(x, y);
         overlay::order_front_overlay(&overlay);
         hlog!("Overlay snapped to TFT rect ({},{}) {}x{}", x, y, width, height);
@@ -124,14 +133,27 @@ pub fn show_overlay(handle: &tauri::AppHandle) {
             if let Some(m) = monitor {
                 let pos = m.position();
                 let size = m.size();
-                let scale = m.scale_factor().max(1.0);
-                sync_overlay_to_rect(
-                    handle,
-                    (pos.x as f64 / scale).round() as i32,
-                    (pos.y as f64 / scale).round() as i32,
-                    (size.width as f64 / scale).round() as i32,
-                    (size.height as f64 / scale).round() as i32,
-                );
+                #[cfg(target_os = "macos")]
+                {
+                    let scale = m.scale_factor().max(1.0);
+                    sync_overlay_to_rect(
+                        handle,
+                        (pos.x as f64 / scale).round() as i32,
+                        (pos.y as f64 / scale).round() as i32,
+                        (size.width as f64 / scale).round() as i32,
+                        (size.height as f64 / scale).round() as i32,
+                    );
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    sync_overlay_to_rect(
+                        handle,
+                        pos.x,
+                        pos.y,
+                        size.width as i32,
+                        size.height as i32,
+                    );
+                }
             }
         }
         let _ = overlay.set_ignore_cursor_events(true);
@@ -253,8 +275,10 @@ pub fn run() {
         .build()
         .expect("build asset HTTP client");
 
-    // Shared flag for the process watcher thread
+    // Shared flag for all background watcher/worker threads
     let watcher_flag = Arc::new(AtomicBool::new(true));
+    let watcher_flag_setup = watcher_flag.clone();
+    let watcher_flag_exit = watcher_flag.clone();
 
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("hexasset", move |_ctx, request, responder| {
@@ -263,7 +287,7 @@ pub fn run() {
             let rel_path = request.uri().path().trim_start_matches('/').to_string();
             tauri::async_runtime::spawn(async move {
                 // Reject path traversal
-                if rel_path.is_empty() || rel_path.contains("..") {
+                if rel_path.is_empty() || rel_path.contains("..") || rel_path.contains('\\') {
                     let resp = tauri::http::Response::builder()
                         .status(400)
                         .body(Vec::new())
@@ -284,7 +308,23 @@ pub fn run() {
                                 if let Some(parent) = local_file.parent() {
                                     let _ = tokio::fs::create_dir_all(parent).await;
                                 }
-                                let _ = tokio::fs::write(&local_file, &vec).await;
+                                let tmp_name = format!(
+                                    ".{}.{}.tmp",
+                                    local_file
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("asset"),
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_nanos())
+                                        .unwrap_or(0)
+                                );
+                                let tmp_path = local_file.with_file_name(tmp_name);
+                                if tokio::fs::write(&tmp_path, &vec).await.is_ok() {
+                                    if tokio::fs::rename(&tmp_path, &local_file).await.is_err() {
+                                        let _ = tokio::fs::remove_file(&tmp_path).await;
+                                    }
+                                }
                                 vec
                             }
                             Err(_) => Vec::new(),
@@ -300,9 +340,18 @@ pub fn run() {
                         .unwrap();
                     responder.respond(resp);
                 } else {
+                    let content_type = if rel_path.ends_with(".jpg") || rel_path.ends_with(".jpeg") {
+                        "image/jpeg"
+                    } else if rel_path.ends_with(".webp") {
+                        "image/webp"
+                    } else if rel_path.ends_with(".svg") {
+                        "image/svg+xml"
+                    } else {
+                        "image/png"
+                    };
                     let resp = tauri::http::Response::builder()
                         .status(200)
-                        .header("Content-Type", "image/png")
+                        .header("Content-Type", content_type)
                         .header("Cache-Control", "public, max-age=31536000, immutable")
                         .body(bytes)
                         .unwrap();
@@ -334,17 +383,17 @@ pub fn run() {
 
             // Start TFT process watcher
             let handle = app.handle().clone();
-            let watcher_flag = process_watcher::spawn_watcher(handle.clone(), 2000);
+            process_watcher::spawn_watcher(handle.clone(), 2000, watcher_flag_setup.clone());
             eprintln!("[HexForge] Process watcher started (polling every 2s)");
 
             // Start optional background augment auto-scanner
-            augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag.clone());
+            augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag_setup.clone());
 
             // Start lightweight automatic match screen recorder
-            match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag.clone());
+            match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag_setup.clone());
 
             // Start automatic round-by-round telemetry tracker (Win/Loss, Opponent, HP, Gold, Lobby HP)
-            round_tracker::spawn_round_tracker(handle.clone(), watcher_flag);
+            round_tracker::spawn_round_tracker(handle.clone(), watcher_flag_setup);
 
             // On macOS, prompt for Screen Recording permission at most once on first launch
             // if not already granted (never nags on subsequent launches).
@@ -407,6 +456,9 @@ pub fn run() {
                                 .count();
                             if payload.ok && matched_count >= 1 {
                                 augment_scanner::mark_overlay_cards_shown(true);
+                                if payload.kind == "augment" {
+                                    round_tracker::record_augment_offer(&h, &payload);
+                                }
                                 let _ = h.emit("augments-detected", &payload);
                             } else {
                                 augment_scanner::mark_overlay_cards_shown(false);
@@ -509,9 +561,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building HexForge Companion")
-        .run(|_app_handle, event| {
+        .run(move |_app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                watcher_flag_exit.store(false, std::sync::atomic::Ordering::SeqCst);
                 match_recorder::stop_recording_on_exit();
+                logger::flush_logs();
             }
         });
 }

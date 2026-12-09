@@ -33,19 +33,35 @@ function getSharedCanvasCtx(): CanvasRenderingContext2D | null {
   return sharedCtx;
 }
 
-function loadImageFingerprint(url: string): Promise<Uint8Array | null> {
+function loadImageFingerprint(url: string, timeoutMs = 6000): Promise<Uint8Array | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: Uint8Array | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(val);
+    };
     const img = new Image();
     img.crossOrigin = "anonymous";
+    const timer = window.setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      finish(null);
+    }, timeoutMs);
     img.onload = () => {
       try {
         const ctx = getSharedCanvasCtx();
         if (!ctx) {
-          resolve(null);
+          finish(null);
           return;
         }
         // Center-crop square to match TFT's square/circular Damage Meter portrait icon
         const s = Math.min(img.naturalWidth, img.naturalHeight);
+        if (s <= 0) {
+          finish(null);
+          return;
+        }
         const sx = (img.naturalWidth - s) * 0.5;
         const sy = (img.naturalHeight - s) * 0.5;
         ctx.clearRect(0, 0, 8, 8);
@@ -57,12 +73,12 @@ function loadImageFingerprint(url: string): Promise<Uint8Array | null> {
           rgb[i * 3 + 1] = data[i * 4 + 1];
           rgb[i * 3 + 2] = data[i * 4 + 2];
         }
-        resolve(rgb);
+        finish(rgb);
       } catch {
-        resolve(null);
+        finish(null);
       }
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => finish(null);
     img.src = url;
   });
 }
@@ -72,11 +88,13 @@ function getChampionFingerprints(champions: BuilderChampion[]): Promise<Champion
   cachedFingerprintsPromise = (async () => {
     const out: ChampionFingerprint[] = [];
     const CONCURRENCY = 10;
+    let expected = 0;
     for (let i = 0; i < champions.length; i += CONCURRENCY) {
       const batch = champions.slice(i, i + CONCURRENCY);
       const res = await Promise.all(
         batch.map(async (u) => {
           if (!u.imageUrl) return null;
+          expected++;
           const rgb = await loadImageFingerprint(u.imageUrl);
           return rgb ? { id: u.id, rgb } : null;
         })
@@ -84,6 +102,10 @@ function getChampionFingerprints(champions: BuilderChampion[]): Promise<Champion
       for (const item of res) {
         if (item) out.push(item);
       }
+    }
+    if (out.length === 0 || (expected > 0 && out.length < Math.ceil(expected * 0.5))) {
+      // Allow retry if portrait loading failed or was heavily degraded (e.g. offline/flaky network)
+      cachedFingerprintsPromise = null;
     }
     return out;
   })();

@@ -251,10 +251,16 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
     const [dd, lookupRes, unitStatsRes] = await Promise.all([
       loadDDragonAssets(),
       fetch("https://data.metatft.com/lookups/TFTSet19_latest_en_us.json")
-        .then((r) => r.json())
+        .then((r) => {
+          if (!r.ok) throw new Error(`Lookup HTTP ${r.status}`);
+          return r.json();
+        })
         .catch(() => ({ units: [], traits: [], items: [] })),
       fetch("https://api-hc.metatft.com/tft-stat-api/units?queue=1100")
-        .then((r) => r.json())
+        .then((r) => {
+          if (!r.ok) throw new Error(`Stats HTTP ${r.status}`);
+          return r.json();
+        })
         .catch(() => ({ results: [] })),
     ]);
 
@@ -433,7 +439,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       unitIds: preset.slugs.map(resolveSlug).filter((x): x is string => Boolean(x)),
     })).filter((p) => p.unitIds.length >= 3);
 
-    return {
+    const dataset: TeamBuilderDataset = {
       version: dd.version,
       champions,
       championById,
@@ -444,7 +450,14 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       codeToChampionId,
       hasLiveTiers,
     };
-  })();
+    if (champions.length === 0 || Object.keys(traits).length === 0) {
+      cachedDatasetPromise = null;
+    }
+    return dataset;
+  })().catch((err) => {
+    cachedDatasetPromise = null;
+    throw err;
+  });
 
   return cachedDatasetPromise;
 }

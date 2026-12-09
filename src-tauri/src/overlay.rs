@@ -260,15 +260,6 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 }
             }
 
-            let hit_rects: Vec<(i32, i32, u32, u32)> = {
-                let guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.is_empty() {
-                    vec![(0, 0, 380, 56)]
-                } else {
-                    guard.clone()
-                }
-            };
-
             // Get cursor position in logical screen points on macOS (physical on Windows)
             #[cfg(target_os = "macos")]
             let cursor = cg_source
@@ -304,7 +295,7 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 },
             };
 
-            // Check if cursor is inside any interactive panel hit rect (logical CSS pixels)
+            // Check if cursor is inside any interactive panel hit rect (logical CSS pixels) without cloning Vec
             #[cfg(target_os = "macos")]
             let (rel_x, rel_y) = (cursor.0 - win_pos.0, cursor.1 - win_pos.1);
             #[cfg(not(target_os = "macos"))]
@@ -313,12 +304,19 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
                 ((cursor.1 - win_pos.1) as f64 / cached_scale) as i32,
             );
 
-            let over_panel = hit_rects.iter().any(|&(px, py, pw, ph)| {
-                rel_x >= px
-                    && rel_x < px + pw as i32
-                    && rel_y >= py
-                    && rel_y < py + ph as i32
-            });
+            let over_panel = {
+                let guard = PANEL_HIT_RECTS.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.is_empty() {
+                    rel_x >= 0 && rel_x < 380 && rel_y >= 0 && rel_y < 56
+                } else {
+                    guard.iter().any(|&(px, py, pw, ph)| {
+                        rel_x >= px
+                            && rel_x < px + pw as i32
+                            && rel_y >= py
+                            && rel_y < py + ph as i32
+                    })
+                }
+            };
 
             // Toggle passthrough based on cursor position (always re-sync right after show_overlay)
             let should_ignore = !over_panel;
@@ -335,6 +333,7 @@ pub fn spawn_hit_test_loop(window: tauri::WebviewWindow) {
 
 /// Update a single hit-test rectangle origin and dimensions.
 /// Called from frontend when panel size or dragged pill bar position changes.
+#[allow(dead_code)]
 pub fn set_panel_rect(x: i32, y: i32, width: u32, height: u32) {
     set_panel_rects(vec![(x, y, width, height)]);
 }
@@ -347,10 +346,10 @@ pub fn set_panel_rects(rects: Vec<(i32, i32, u32, u32)>) {
         .take(32)
         .map(|(x, y, w, h)| {
             (
-                x.clamp(0, 4000),
-                y.clamp(0, 4000),
-                w.clamp(16, 4000),
-                h.clamp(16, 4000),
+                x.clamp(0, 8000),
+                y.clamp(0, 8000),
+                w.clamp(16, 8000),
+                h.clamp(16, 8000),
             )
         })
         .collect();
@@ -469,7 +468,7 @@ pub fn spawn_focus_tracker(overlay: tauri::WebviewWindow) {
 
 /// Check if the currently focused window is the League of Legends game.
 #[cfg(target_os = "windows")]
-fn is_league_window_focused() -> bool {
+fn is_foreground_matching(include_hexforge: bool) -> bool {
     unsafe {
         let hwnd = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
         if hwnd.is_invalid() {
@@ -503,41 +502,54 @@ fn is_league_window_focused() -> bool {
             || class_name == "RCLIENT"
             || title == "League of Legends (TM) Client"
             || title == "Teamfight Tactics"
-            || title == "HexForge Companion"
+            || (include_hexforge && title == "HexForge Companion")
     }
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_league_window_focused() -> bool {
+    is_foreground_matching(true)
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_tft_game_focused() -> bool {
+    is_foreground_matching(false)
 }
 
 #[cfg(target_os = "macos")]
 fn is_frontmost_matching(include_hexforge: bool) -> bool {
+    use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
 
-    let workspace = NSWorkspace::sharedWorkspace();
-    let Some(app) = workspace.frontmostApplication() else {
-        return false;
-    };
-    if let Some(bundle) = app.bundleIdentifier() {
-        let id = bundle.to_string().to_ascii_lowercase();
-        if id.contains("com.riotgames.league") {
-            return true;
+    autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let Some(app) = workspace.frontmostApplication() else {
+            return false;
+        };
+        if let Some(bundle) = app.bundleIdentifier() {
+            let id = bundle.to_string().to_ascii_lowercase();
+            if id.contains("com.riotgames.league") {
+                return true;
+            }
+            if include_hexforge && id.contains("com.hexforge.companion") {
+                return true;
+            }
         }
-        if include_hexforge && id.contains("com.hexforge.companion") {
-            return true;
+        if let Some(name) = app.localizedName() {
+            let n = name.to_string();
+            let lower = n.to_ascii_lowercase();
+            if lower.contains("league of legends")
+                || lower.contains("leagueoflegends")
+                || lower.contains("leagueclientux")
+                || lower.contains("teamfight tactics")
+                || lower.contains("tftclient")
+                || n.contains("Đấu Trường Chân Lý")
+            {
+                return true;
+            }
         }
-    }
-    if let Some(name) = app.localizedName() {
-        let n = name.to_string();
-        let lower = n.to_ascii_lowercase();
-        if lower.contains("league of legends")
-            || lower.contains("leagueoflegends")
-            || lower.contains("leagueclientux")
-            || lower.contains("teamfight tactics")
-            || lower.contains("tftclient")
-            || n.contains("Đấu Trường Chân Lý")
-        {
-            return true;
-        }
-    }
-    false
+        false
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -545,7 +557,18 @@ pub fn is_league_window_focused() -> bool {
     is_frontmost_matching(true)
 }
 
+/// Strict check that the TFT/League game itself (not HexForge Dashboard/Overlay) has OS focus.
+#[cfg(target_os = "macos")]
+pub fn is_tft_game_focused() -> bool {
+    is_frontmost_matching(false)
+}
+
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn is_league_window_focused() -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn is_tft_game_focused() -> bool {
     false
 }

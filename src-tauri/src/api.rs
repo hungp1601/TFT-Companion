@@ -311,7 +311,7 @@ fn shared_http_client() -> reqwest::Client {
     SHARED_HTTP_CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .user_agent("HexForge-Companion/1.0.14")
+                .user_agent(concat!("HexForge-Companion/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(12))
                 .pool_max_idle_per_host(6)
                 .build()
@@ -357,6 +357,12 @@ impl RiotApiClient {
         }
         if let Some(target) = proxy_target {
             req = req.header("X-Riot-Target", target);
+            if let Ok(token) = std::env::var("HEXFORGE_PROXY_TOKEN") {
+                let trimmed = token.trim();
+                if !trimmed.is_empty() {
+                    req = req.header("X-HexForge-Token", trimmed);
+                }
+            }
         }
         Ok(req.send().await?)
     }
@@ -532,11 +538,14 @@ impl RiotApiClient {
                 if ppuuid == puuid {
                     Some(ParticipantInfo {
                         puuid: ppuuid.to_string(),
-                        placement: p.get("placement")?.as_i64().unwrap_or(8),
-                        gold_left: p.get("gold_left")?.as_i64().unwrap_or(0),
-                        last_round: p.get("last_round")?.as_i64().unwrap_or(0),
-                        level: p.get("level")?.as_i64().unwrap_or(1),
-                        total_damage: p.get("total_damage_to_players")?.as_i64().unwrap_or(0),
+                        placement: p.get("placement").and_then(|v| v.as_i64()).unwrap_or(8),
+                        gold_left: p.get("gold_left").and_then(|v| v.as_i64()).unwrap_or(0),
+                        last_round: p.get("last_round").and_then(|v| v.as_i64()).unwrap_or(0),
+                        level: p.get("level").and_then(|v| v.as_i64()).unwrap_or(1),
+                        total_damage: p
+                            .get("total_damage_to_players")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0),
                     })
                 } else {
                     None
@@ -636,27 +645,5 @@ impl RiotApiClient {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_auto_detect_mock() {
-        std::env::set_var("USE_MOCK", "true");
-        assert_eq!(ApiMode::from_env(), ApiMode::Mock);
-    }
-
-    #[test]
-    fn test_auto_detect_direct() {
-        std::env::set_var("USE_MOCK", "");
-        std::env::set_var("RGAPI_KEY", "RGAPI-test-key-12345");
-        std::env::set_var("RIOT_REGION", "asia");
-        std::env::set_var("RIOT_PLATFORM", "kr");
-        if let ApiMode::Direct { api_key, region, platform } = ApiMode::from_env() {
-            assert_eq!(api_key, "RGAPI-test-key-12345");
-            assert_eq!(region, "asia");
-            assert_eq!(platform, "kr");
-        } else {
-            panic!("Expected Direct mode");
-        }
-    }
-}
+#[path = "api_tests.rs"]
+mod tests;

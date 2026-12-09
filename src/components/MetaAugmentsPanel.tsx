@@ -4,6 +4,8 @@ import { loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
+import { META_TIER_COLORS } from "../styles/colorTokens";
+import { isTauri } from "../utils/tauri";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -17,27 +19,11 @@ export interface MetaAugmentRow {
 
 const TIERS = ["S", "A", "B", "C", "D"] as const;
 
-const TIER_COLORS: Record<string, string> = {
-  S: "#f06565",
-  A: "#f2a65a",
-  B: "#e8d68a",
-  C: "#74c97e",
-  D: "#94a3b8",
-};
-
-function isTauriEnv(): boolean {
-  try {
-    return !!(window as any).__TAURI_INTERNALS__;
-  } catch {
-    return false;
-  }
-}
-
 function toCachedIconUrl(url: string): string | null {
   if (!url) return null;
   const marker = "/cdn/";
   const idx = url.indexOf(marker);
-  if (idx !== -1 && isTauriEnv()) {
+  if (idx !== -1 && isTauri()) {
     const rel = url.slice(idx + marker.length);
     return `hexasset://localhost/${rel}`;
   }
@@ -74,16 +60,27 @@ export function MetaAugmentsPanel({
   };
 
   useEffect(() => {
-    loadAugments();
-    loadDDragonAssets().then(setAssets).catch(() => {});
+    let alive = true;
+    const safeLoadAugments = async () => {
+      try {
+        const data = await invokeCmd<MetaAugmentRow[]>("get_meta_augments");
+        if (alive) setAugments(data ?? []);
+      } catch {
+        // Not in Tauri or empty
+      }
+    };
+    void safeLoadAugments();
+    loadDDragonAssets().then((a) => { if (alive) setAssets(a); }).catch(() => {});
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event")
-      .then(({ listen }) => listen("meta-data-synced", () => loadAugments()))
+      .then(({ listen }) => listen("meta-data-synced", () => { if (alive) void safeLoadAugments(); }))
       .then((fn) => {
-        unlisten = fn;
+        if (alive) unlisten = fn;
+        else fn();
       })
       .catch(() => {});
     return () => {
+      alive = false;
       unlisten?.();
     };
   }, []);
@@ -100,22 +97,26 @@ export function MetaAugmentsPanel({
     }
   };
 
+  const indexedAugments = useMemo(() => {
+    return augments.map((a) => ({
+      aug: a,
+      searchText: `${normalizeViSearch(a.name_vi)} ${normalizeViSearch(a.name_en)} ${normalizeViSearch(a.api_name)}`,
+    }));
+  }, [augments]);
+
   const grouped = useMemo(() => {
     const q = normalizeViSearch(search);
-    const filtered = augments.filter((a) => {
-      if (selectedTier !== "All" && a.tier !== selectedTier) return false;
-      if (!q) return true;
-      return (
-        normalizeViSearch(a.name_vi).includes(q) ||
-        normalizeViSearch(a.name_en).includes(q) ||
-        normalizeViSearch(a.api_name).includes(q)
-      );
-    });
+    const buckets: Record<string, MetaAugmentRow[]> = { S: [], A: [], B: [], C: [], D: [] };
+    for (const row of indexedAugments) {
+      if (selectedTier !== "All" && row.aug.tier !== selectedTier) continue;
+      if (q && !row.searchText.includes(q)) continue;
+      if (buckets[row.aug.tier]) buckets[row.aug.tier].push(row.aug);
+    }
     return TIERS.map((tier) => ({
       tier,
-      items: filtered.filter((a) => a.tier === tier),
+      items: buckets[tier],
     })).filter((g) => g.items.length > 0);
-  }, [augments, search, selectedTier]);
+  }, [indexedAugments, search, selectedTier]);
 
   return (
     <section
@@ -184,7 +185,7 @@ export function MetaAugmentsPanel({
       ) : (
         <div className={`hex-augments-board ${overlayMode ? "hex-augments-overlay-scroll" : ""}`}>
           {grouped.map((group) => {
-            const color = TIER_COLORS[group.tier] ?? "#94a3b8";
+            const color = META_TIER_COLORS[group.tier] ?? "var(--meta-d)";
             return (
               <div key={group.tier} className="hex-augment-tier-row">
                 <div

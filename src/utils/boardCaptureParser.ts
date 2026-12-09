@@ -180,17 +180,21 @@ export function parseCapturedBoardOcr(
 
     // Left trait sidebar detection (x < 0.24, y between 0.14 and 0.86)
     if (line.x < 0.24 && line.y >= 0.14 && line.y <= 0.86) {
+      const words = lineNorm.split(" ");
+      let matchedTrait = false;
       for (const tm of traitMatchers) {
         const hit = tm.aliases.some(
           (al) =>
             lineNorm === al ||
-            lineNorm.includes(al) ||
+            (al.includes(" ") ? lineNorm.includes(al) : words.includes(al)) ||
             (al.length >= 5 && editDistanceAtMostOne(lineNorm, al))
         );
         if (hit) {
           traitSet.add(tm.id);
+          matchedTrait = true;
         }
       }
+      if (matchedTrait) continue;
     }
 
     // Champion detection: split Shop bar (bottom y >= 0.78) vs Board / Team Planner / Damage panel (y < 0.78)
@@ -239,7 +243,7 @@ export function parseCapturedBoardOcr(
     const detectedSet = new Set(detectedTraitIds);
     while (inferredBoardUnitIds.length < maxSlots && uncovered.size > 0) {
       let bestUnitId: string | null = null;
-      let bestScore = 0;
+      let bestScore = -Infinity;
       for (const u of dataset.champions) {
         if (picked.has(u.id) || u.cost > maxRealisticCost) continue;
         // Prefer units whose traits are all present on the sidebar (zero spurious traits)

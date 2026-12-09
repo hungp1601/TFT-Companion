@@ -1,0 +1,266 @@
+use super::{line, line_h};
+use crate::db::LobbyHpSnapshot;
+use crate::round_tracker::augment::*;
+use crate::round_tracker::ocr::*;
+use crate::round_tracker::sanitize::*;
+use crate::round_tracker::*;
+use std::collections::HashMap;
+
+#[test]
+fn extract_stage_requires_token_boundaries() {
+    // Should reject digit-dash-digit embedded inside a username or score
+    assert_eq!(extract_stage(&[line("Player6-6", 0.45, 0.05)]), None);
+    assert_eq!(extract_stage(&[line("12-34", 0.45, 0.05)]), None);
+    assert_eq!(extract_stage(&[line("1-6", 0.45, 0.05)]), None); // Stage 1 only has 1-1..1-4
+
+    // Should accept standalone stage tokens and prefixed labels
+    assert_eq!(extract_stage(&[line("2-1", 0.42, 0.04)]), Some("2-1".into()));
+    assert_eq!(extract_stage(&[line("Stage 3-2", 0.42, 0.04)]), Some("3-2".into()));
+    assert_eq!(extract_stage(&[line("1-4", 0.42, 0.04)]), Some("1-4".into()));
+}
+
+#[test]
+fn confirm_stage_rejects_single_frame_late_glitch() {
+    let mut st = ActiveTrackerState::default();
+    // Single-frame "6-6" at match start must be rejected
+    assert!(!confirm_stage_candidate(&mut st, "6-6"));
+    // Normal early stage accepted immediately
+    assert!(confirm_stage_candidate(&mut st, "1-3"));
+    st.last_stage = Some("1-3".into());
+    // Normal progression accepted immediately
+    assert!(confirm_stage_candidate(&mut st, "1-4"));
+    st.last_stage = Some("1-4".into());
+    assert!(confirm_stage_candidate(&mut st, "2-1"));
+    st.last_stage = Some("2-1".into());
+    // Sudden 1-frame jump to 6-6 rejected
+    assert!(!confirm_stage_candidate(&mut st, "6-6"));
+    // Confirmed on 2nd consecutive tick (e.g. after long alt-tab)
+    assert!(confirm_stage_candidate(&mut st, "6-6"));
+}
+
+#[test]
+fn pve_and_carousel_stage_classification() {
+    assert!(is_pve_stage("1-2"));
+    assert!(is_pve_stage("1-4"));
+    assert!(is_pve_stage("2-7"));
+    assert!(is_pve_stage("4-7"));
+    assert!(!is_pve_stage("2-1"));
+    assert!(!is_pve_stage("2-4"));
+
+    assert!(is_carousel_stage("2-4"));
+    assert!(is_carousel_stage("3-4"));
+    assert!(is_carousel_stage("5-4"));
+    assert!(!is_carousel_stage("1-4"));
+    assert!(!is_carousel_stage("2-7"));
+}
+
+#[test]
+fn extract_opponent_ignores_short_name_substrings() {
+    let lobby = vec!["ai#VN2".to_string(), "da#VN2".to_string(), "ProPlayer#VN2".to_string()];
+    // "Quái" contains "ai" and "Người Đá" contains "da" — neither should match 2-char names
+    assert_eq!(extract_opponent(&[line("Quai Vat", 0.5, 0.05)], &lobby, "self"), None);
+    assert_eq!(extract_opponent(&[line("Nguoi Da", 0.5, 0.05)], &lobby, "self"), None);
+    // Exact match for short name still works
+    assert_eq!(extract_opponent(&[line("ai", 0.5, 0.05)], &lobby, "self"), Some("ai".into()));
+    // Normal player name still matches
+    assert_eq!(
+        extract_opponent(&[line("vs ProPlayer", 0.5, 0.05)], &lobby, "self"),
+        Some("ProPlayer".into())
+    );
+}
+
+#[test]
+fn extract_gold_xp_shop_and_hp_handle_non_16_9_and_punctuation() {
+    // 16:10 MacBook (x=0.436) and 5:4 (x=0.422) gold badges
+    assert_eq!(extract_gold(&[line("• 4", 0.436, 0.821)]), Some(4));
+    assert_eq!(extract_gold(&[line("9 7,", 0.422, 0.821)]), Some(7));
+    // 5:4 XP indicator at x=0.108
+    assert_eq!(extract_xp(&[line("2/6", 0.108, 0.825)]), "2/6");
+    // Shop excludes trait rows (y=0.916, 0.941) and strips leading cost digit ("1 Udyr")
+    let shop = extract_shop_tokens(&[
+        line("Draconic", 0.46, 0.916),
+        line("Skirmisher", 0.46, 0.941),
+        line("Vayne", 0.226, 0.970),
+        line("1 Udyr", 0.462, 0.968),
+        line("2 Senna", 0.568, 0.968),
+    ]);
+    assert_eq!(shop, vec!["senna", "udyr", "vayne"]);
+    // Trailing comma on HP ("100,") and no 100 HP fabrication for unseen players
+    let lobby = vec!["PlayerA#VN2".to_string(), "Unseen#VN2".to_string(), "bear1#6969".to_string()];
+    let lines = vec![
+        line_h("PlayerA", 0.89, 0.20, 0.014),
+        line_h("100,", 0.95, 0.20, 0.014),
+        line_h("88", 0.935, 0.45, 0.028),
+    ];
+    let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &HashMap::new());
+    assert_eq!(snaps.len(), 2, "unseen player must not be fabricated as 100 HP");
+    assert!(snaps.iter().any(|s| s.name == "PlayerA" && s.hp == 100));
+    assert!(snaps.iter().any(|s| s.is_self && s.hp == 88));
+}
+
+#[test]
+fn vietnamese_names_match_without_diacritics_in_sidebar() {
+    let lobby = vec![
+        "Phú Búa#VN2".to_string(),
+        "Chú Luffy#VN2".to_string(),
+        "Hi Im Thuận#VN2".to_string(),
+        "bear1#6969".to_string(),
+    ];
+    // Vision OCR strips Vietnamese accents ("Phu Bua", "Chu Luffy", "Hi Im Thuan")
+    let lines = vec![
+        line_h("Phu Bua", 0.87, 0.20, 0.014),
+        line_h("100", 0.95, 0.20, 0.014),
+        line_h("Chu Luffy", 0.87, 0.30, 0.014),
+        line_h("96", 0.95, 0.30, 0.014),
+        line_h("Hi Im Thuan", 0.87, 0.40, 0.014),
+        line_h("92", 0.95, 0.40, 0.014),
+        line_h("100", 0.935, 0.50, 0.028),
+    ];
+    let snaps = extract_lobby_hp_for_stage(&lines, &lobby, "bear1", &HashMap::new(), Some("1-4"));
+    assert_eq!(snaps.len(), 4);
+    assert!(snaps.iter().any(|s| s.name == "Phú Búa" && s.hp == 100));
+    assert!(snaps.iter().any(|s| s.name == "Chú Luffy" && s.hp == 96));
+    assert!(snaps.iter().any(|s| s.name == "Hi Im Thuận" && s.hp == 92));
+    assert!(snaps.iter().any(|s| s.is_self && s.hp == 100));
+}
+
+#[test]
+fn user_actions_scouting_alttab_multiskip_and_sidebar_occlusion() {
+    // 1. Scouting / checking lobby: "Player's Arena" & "Sân đấu của Player" must NOT match combat opponent
+    let lobby = vec!["ProPlayer#VN2".to_string(), "bear1#6969".to_string()];
+    assert_eq!(
+        extract_opponent(&[line("ProPlayer's Arena", 0.50, 0.06)], &lobby, "bear1"),
+        None
+    );
+    assert_eq!(
+        extract_opponent(&[line("Sân đấu của ProPlayer", 0.50, 0.06)], &lobby, "bear1"),
+        None
+    );
+    assert_eq!(
+        extract_opponent(&[line("vs ProPlayer", 0.50, 0.06)], &lobby, "bear1"),
+        Some("ProPlayer".into())
+    );
+
+    // 2. Alt-Tab skipping multiple stages (2-2 -> 2-5): must NOT retroactively dump cumulative loss onto 2-2
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("2-2".into());
+    st.stage_start_hp = Some(100);
+    st.last_self_hp = Some(100);
+    st.stage_start_lobby_hp.insert("bear1".into(), 100);
+    st.last_lobby_hp.insert("bear1".into(), 100);
+    let mk = |hp: i64| {
+        vec![LobbyHpSnapshot {
+            name: "bear1".into(),
+            hp,
+            hp_delta: None,
+            is_self: true,
+            eliminated: hp <= 0,
+        }]
+    };
+    let mut l1 = mk(100);
+    let (_, _, retro1) = resolve_round_hp_and_result_inner(&mut st, "2-5", true, 100_000, Some(100), &mut l1, true);
+    st.last_stage = Some("2-5".into());
+    assert!(retro1.is_none());
+    let mut l2 = mk(70);
+    let (d2, r2, retro2) = resolve_round_hp_and_result_inner(&mut st, "2-5", false, 102_000, Some(70), &mut l2, true);
+    assert!(retro2.is_none(), "non-adjacent Alt-Tab jump 2-2 -> 2-5 must NOT retro-patch 2-2");
+    assert_eq!(d2, Some(0), "non-adjacent Alt-Tab jump must rebase 2-5 start HP instead of recording -30");
+    assert_eq!(r2, "UNKNOWN", "non-adjacent Alt-Tab jump must NOT falsely mark 2-5 as LOSS during planning");
+    // Subsequent real combat loss on 2-5 (70 -> 62) is still recorded accurately
+    let mut l3 = mk(62);
+    let (d3, r3, _) = resolve_round_hp_and_result_inner(&mut st, "2-5", false, 145_000, Some(62), &mut l3, true);
+    assert_eq!(d3, Some(-8));
+    assert_eq!(r3, "LOSS");
+
+    // 3. Esc menu / tooltip occluding sidebar leaving 1 small opponent HP (44) must NOT overwrite self HP (80)
+    let mut prev = HashMap::new();
+    prev.insert("ProPlayer".into(), 44);
+    prev.insert("bear1".into(), 80);
+    let occluded_lines = vec![line_h("44", 0.95, 0.30, 0.014)];
+    let snaps = extract_lobby_hp_for_stage(&occluded_lines, &lobby, "bear1", &prev, Some("3-2"));
+    assert!(
+        snaps.iter().find(|s| s.is_self).map(|s| s.hp) != Some(44),
+        "occluded single small opponent HP must not hijack self HP"
+    );
+}
+
+#[test]
+fn user_actions_split_scouting_spectate_modals_level_and_view_board() {
+    // 1. Split-line scouting banner ("ProPlayer" + "'s Arena" or "Đấu trường của" + "ProPlayer")
+    let lobby = vec!["ProPlayer#VN2".to_string(), "bear1#6969".to_string()];
+    let split_en = vec![
+        line("ProPlayer", 0.45, 0.05),
+        line("'s Arena", 0.56, 0.05),
+    ];
+    assert!(is_scouting_frame(&split_en));
+    assert_eq!(extract_opponent(&split_en, &lobby, "bear1"), None);
+
+    let split_vi = vec![
+        line("Đấu trường của", 0.42, 0.05),
+        line("ProPlayer", 0.56, 0.05),
+    ];
+    assert!(is_scouting_frame(&split_vi));
+    assert_eq!(extract_opponent(&split_vi, &lobby, "bear1"), None);
+
+    // 2. Eliminated (0 HP) player spectating cannot resurrect to a surviving opponent's HP
+    let mut st = ActiveTrackerState::default();
+    st.last_self_hp = Some(0);
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 200_000, Some(28)), Some(0));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 202_000, Some(28)), Some(0));
+    let mut prev0 = HashMap::new();
+    prev0.insert("bear1".into(), 0);
+    let spectate_lines = vec![line_h("28", 0.95, 0.30, 0.014)];
+    let snaps0 = extract_lobby_hp_for_stage(&spectate_lines, &lobby, "bear1", &prev0, Some("5-2"));
+    assert_eq!(snaps0.iter().find(|s| s.is_self).unwrap().hp, 0);
+
+    // 3. Team Planner / Augment "View Board" / Esc modal button text at bottom must not become shop tokens
+    let modal_lines = vec![
+        line("View Board", 0.50, 0.96),
+        line("Reroll", 0.27, 0.96),
+        line("Close", 0.73, 0.96),
+        line("Xem bàn đấu", 0.40, 0.96),
+        line("Đổi lại", 0.60, 0.96),
+    ];
+    assert!(extract_shop_tokens(&modal_lines).is_empty());
+
+    // 4. Level OCR drop (6 -> 1 -> 6) and 1-frame spike (6 -> 9) are sanitized monotonically
+    let mut lst = ActiveTrackerState::default();
+    lst.last_self_level = Some(6);
+    assert_eq!(sanitize_self_level(&mut lst, Some(1)), Some(6));
+    assert_eq!(sanitize_self_level(&mut lst, Some(6)), Some(6));
+    assert_eq!(sanitize_self_level(&mut lst, Some(9)), Some(6)); // 1-frame +3 spike held
+    assert_eq!(sanitize_self_level(&mut lst, Some(9)), Some(9)); // confirmed on 2nd tick
+    lst.last_self_level = Some(6);
+    assert_eq!(sanitize_self_level(&mut lst, Some(7)), Some(7)); // normal +1 immediate
+
+    // 5. Augment cursor pick rejects "View Board" (y=0.81) and Reroll button (y=0.77) clicks
+    let anchors = vec![AugmentSlotAnchor {
+        slot_index: 1,
+        anchor_x: 0.50,
+        anchor_y: 0.70,
+        api_name: "AugMid".into(),
+        name_vi: "Giữa".into(),
+        name_en: "AugMid".into(),
+    }];
+    let rect = (0, 0, 1920, 1080);
+    assert!(infer_picked_augment_from_cursor(&anchors, (960, 875), rect).is_none()); // y=0.81 View Board
+    assert!(infer_picked_augment_from_cursor(&anchors, (960, 832), rect).is_none()); // y=0.77 Reroll
+    assert_eq!(
+        infer_picked_augment_from_cursor(&anchors, (960, 540), rect).map(|a| a.api_name.as_str()),
+        Some("AugMid")
+    );
+}
+
+#[test]
+fn merged_level_and_xp_line_parses_cleanly() {
+    let vi_merged = vec![line("Cấp 4 2/48", 0.14, 0.82)];
+    assert_eq!(extract_level(&vi_merged), Some(4));
+    assert_eq!(extract_xp(&vi_merged), "2/48");
+
+    let en_merged = vec![line("Lv. 6 8/24", 0.14, 0.82)];
+    assert_eq!(extract_level(&en_merged), Some(6));
+    assert_eq!(extract_xp(&en_merged), "8/24");
+
+    let max_lv = vec![line("Level 10", 0.14, 0.82)];
+    assert_eq!(extract_level(&max_lv), Some(10));
+}

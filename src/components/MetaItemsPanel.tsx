@@ -4,6 +4,7 @@ import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
+import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 
 export interface MetaItem {
   item_name: string;
@@ -17,23 +18,6 @@ export interface MetaItem {
   frequency: number;
   popular_units: string[];
 }
-
-const TIER_BADGE_COLORS: Record<string, string> = {
-  S: "#f06565",
-  A: "#f2a65a",
-  B: "#60a5fa",
-  C: "#4ade80",
-  D: "#94a3b8",
-};
-
-const COST_COLORS: Record<number, string> = {
-  1: "#6b7280",
-  2: "#22c55e",
-  3: "#3b82f6",
-  4: "#a855f7",
-  5: "#eab308",
-  6: "#f97316",
-};
 
 const ITEM_TYPES = ["All", "Craftable", "Emblem", "Radiant", "Artifact"] as const;
 
@@ -82,22 +66,33 @@ export function MetaItemsPanel({
   };
 
   useEffect(() => {
-    loadItems();
-    loadDDragonAssets().then(setAssets).catch(() => {});
+    let alive = true;
+    const safeLoadItems = async () => {
+      try {
+        const data = await invokeCmd<MetaItem[]>("get_meta_items", { limit: 200 });
+        if (alive) setItems(data ?? []);
+      } catch {
+        // Not in Tauri or empty
+      }
+    };
+    void safeLoadItems();
+    loadDDragonAssets().then((a) => { if (alive) setAssets(a); }).catch(() => {});
 
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen("meta-data-synced", () => {
-          loadItems();
+          if (alive) void safeLoadItems();
         })
       )
       .then((fn) => {
-        unlisten = fn;
+        if (alive) unlisten = fn;
+        else fn();
       })
       .catch(() => {});
 
     return () => {
+      alive = false;
       unlisten?.();
     };
   }, []);
@@ -114,30 +109,35 @@ export function MetaItemsPanel({
     }
   };
 
+  const indexedItems = useMemo(() => {
+    const hasAssetItems = Boolean(assets && Object.keys(assets.items).length > 0);
+    return items
+      .filter((it) => !hasAssetItems || Boolean(assets!.items[it.item_name]))
+      .map((it) => {
+        const parts = [
+          normalizeViSearch(assets?.items[it.item_name]?.name ?? it.name_vi ?? ""),
+          normalizeViSearch(it.name_en ?? ""),
+          normalizeViSearch(it.item_name),
+        ];
+        for (const u of it.popular_units) {
+          parts.push(normalizeViSearch(u));
+          const uName = assets?.champions[u]?.name;
+          if (uName) parts.push(normalizeViSearch(uName));
+        }
+        return { item: it, searchText: parts.join(" ") };
+      });
+  }, [items, assets]);
+
   const filtered = useMemo(() => {
     const q = normalizeViSearch(search);
-    return items.filter((it) => {
-      // Hide stale previous-set items that do not exist in the current patch's Data Dragon
-      if (assets && Object.keys(assets.items).length > 0 && !assets.items[it.item_name]) {
-        return false;
-      }
-      if (selectedType !== "All" && it.item_type !== selectedType) return false;
-      if (!q) return true;
-      const viName = normalizeViSearch(assets?.items[it.item_name]?.name ?? it.name_vi ?? "");
-      const enName = normalizeViSearch(it.name_en ?? "");
-      if (
-        viName.includes(q) ||
-        enName.includes(q) ||
-        normalizeViSearch(it.item_name).includes(q)
-      ) {
-        return true;
-      }
-      return it.popular_units.some((u) => {
-        const uName = normalizeViSearch(assets?.champions[u]?.name ?? "");
-        return uName.includes(q) || normalizeViSearch(u).includes(q);
-      });
-    });
-  }, [items, selectedType, search, assets]);
+    const out: MetaItem[] = [];
+    for (const row of indexedItems) {
+      if (selectedType !== "All" && row.item.item_type !== selectedType) continue;
+      if (q && !row.searchText.includes(q)) continue;
+      out.push(row.item);
+    }
+    return out;
+  }, [indexedItems, selectedType, search]);
 
   return (
     <section
@@ -225,7 +225,7 @@ export function MetaItemsPanel({
                   assets && iAsset?.image?.full
                     ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
                     : null;
-                const tierColor = TIER_BADGE_COLORS[it.tier] ?? "#94a3b8";
+                const tierColor = META_TIER_COLORS[it.tier] ?? "var(--meta-d)";
 
                 return (
                   <tr key={it.item_name}>
@@ -272,10 +272,10 @@ export function MetaItemsPanel({
                       style={{
                         color:
                           it.avg_placement <= 4.15
-                            ? "#4ade80"
+                            ? "var(--status-ok)"
                             : it.avg_placement <= 4.45
-                            ? "#fbbf24"
-                            : "#f87171",
+                            ? "var(--status-warn)"
+                            : "var(--status-danger)",
                       }}
                     >
                       {it.avg_placement.toFixed(2)}
@@ -296,7 +296,7 @@ export function MetaItemsPanel({
                           it.popular_units.map((uId, idx) => {
                             const cAsset = assets?.champions[uId];
                             const cost = cAsset?.tier ?? 1;
-                            const borderColor = COST_COLORS[cost] ?? COST_COLORS[1];
+                            const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
                             const cName = cAsset?.name ?? cleanItemToken(uId);
                             const portraitUrl =
                               assets && cAsset?.image?.full

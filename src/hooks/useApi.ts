@@ -1,15 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
+import { isTauri } from "../utils/tauri";
 
-/** Check if running inside Tauri v2 WebView */
-function isTauri(): boolean {
-  try {
-    return !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
-  } catch {
-    return false;
-  }
-}
-
-const PROXY_URL = "http://raspberrypi.local:1421";
+const PROXY_URL = window.location.origin;
 
 type UseApiResult<T> = {
   data: T | null;
@@ -40,6 +32,13 @@ export function useApi<T = unknown>(
   const hasDataRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const argsKey = JSON.stringify(args ?? {});
+  const queryKey = `${cmd}:${argsKey}`;
+  const lastQueryKeyRef = useRef(queryKey);
+
+  if (lastQueryKeyRef.current !== queryKey) {
+    lastQueryKeyRef.current = queryKey;
+    hasDataRef.current = false;
+  }
 
   const fetchData = useCallback(async () => {
     const fetchId = ++fetchIdRef.current;
@@ -128,7 +127,11 @@ export function usePollingApi<T = unknown>(
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
-    intervalRef.current = setInterval(refetch, intervalMs);
+    intervalRef.current = setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        void refetch();
+      }
+    }, intervalMs);
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };

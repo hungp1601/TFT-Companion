@@ -1,7 +1,9 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useI18n } from "../i18n";
 import { useDraggable } from "../hooks/useDraggable";
 import { hexAssetUrl } from "./MetaCompsPanel";
+import { IconClose, IconRecord, IconRefresh } from "./icons";
+import { rankTierColor } from "../styles/colorTokens";
 
 export interface LobbyPlayerProfile {
   riot_id: string;
@@ -33,22 +35,6 @@ export interface LobbyScoutResult {
   platform: string;
   players: LobbyPlayerProfile[];
   error?: string | null;
-}
-
-function tierColor(tier?: string): string {
-  switch (tier?.toUpperCase()) {
-    case "CHALLENGER": return "#f5c542";
-    case "GRANDMASTER": return "#ef4444";
-    case "MASTER": return "#c084fc";
-    case "DIAMOND": return "#60a5fa";
-    case "EMERALD": return "#34d399";
-    case "PLATINUM": return "#2dd4bf";
-    case "GOLD": return "#facc15";
-    case "SILVER": return "#cbd5e1";
-    case "BRONZE": return "#d97757";
-    case "IRON": return "#94a3b8";
-    default: return "#64748b";
-  }
 }
 
 function extractTierFromText(text: string): string | null {
@@ -118,6 +104,7 @@ export function LobbyOverlayPanel({
   const [error, setError] = useState<string | null>(null);
   const [capturingRound, setCapturingRound] = useState(false);
   const [recordedRounds, setRecordedRounds] = useState<number>(0);
+  const lobbyReqIdRef = useRef(0);
 
   const handleCaptureRoundNow = async () => {
     if (capturingRound) return;
@@ -136,44 +123,64 @@ export function LobbyOverlayPanel({
   };
 
   useEffect(() => {
+    let alive = true;
     let unlisten: (() => void) | undefined;
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
     const syncActive = async () => {
       try {
         if (!(window as any).__TAURI_INTERNALS__) return;
         const { invoke } = await import("@tauri-apps/api/core");
         const sess = await invoke<{ rounds?: unknown[] } | null>("get_active_round_session");
-        setRecordedRounds(sess?.rounds?.length ?? 0);
+        if (alive) setRecordedRounds(sess?.rounds?.length ?? 0);
       } catch {
         // ignore
       }
     };
+    const scheduleSync = () => {
+      if (document.visibilityState === "hidden" || syncTimer) return;
+      syncTimer = setTimeout(() => {
+        syncTimer = null;
+        if (alive) void syncActive();
+      }, 350);
+    };
     syncActive();
     import("@tauri-apps/api/event")
-      .then(({ listen }) => listen("round-tracker-updated", () => void syncActive()))
+      .then(({ listen }) => listen("round-tracker-updated", scheduleSync))
       .then((fn) => {
-        unlisten = fn;
+        if (alive) unlisten = fn;
+        else fn();
       })
       .catch(() => {});
     return () => {
+      alive = false;
+      if (syncTimer) clearTimeout(syncTimer);
       unlisten?.();
     };
   }, []);
 
   const loadLobby = useCallback(
     async (force = false) => {
+      const reqId = ++lobbyReqIdRef.current;
       if (force || !cachedLobbyResult) setLoading(true);
       setError(null);
       try {
         const res = await invokeLobby(platform, force);
+        if (reqId !== lobbyReqIdRef.current) return;
         if (res.in_game && res.players.length > 0) {
           cachedLobbyResult = res;
+        } else if (!res.in_game) {
+          cachedLobbyResult = null;
         }
         setData(res);
         if (res.error) setError(res.error);
       } catch (err) {
-        setError(String(err));
+        if (reqId === lobbyReqIdRef.current) {
+          setError(String(err));
+        }
       } finally {
-        setLoading(false);
+        if (reqId === lobbyReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [platform]
@@ -215,10 +222,7 @@ export function LobbyOverlayPanel({
             aria-label="Ghi snapshot Round hiện tại"
             style={{ width: "auto", padding: "0 7px", gap: 4, fontSize: 11, fontWeight: 700 }}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <circle cx="12" cy="12" r="3" fill="currentColor" />
-            </svg>
+            <IconRecord size={13} />
             {recordedRounds > 0 && <span>{recordedRounds}R</span>}
           </button>
           <button
@@ -229,29 +233,16 @@ export function LobbyOverlayPanel({
             title={t("action.refresh")}
             aria-label={t("action.refresh")}
           >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={loading ? "hex-spin-icon" : undefined}
-              aria-hidden="true"
-            >
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
+            <IconRefresh size={14} strokeWidth={2.2} className={loading ? "hex-spin-icon" : undefined} />
           </button>
           <button
             type="button"
             className="hex-augment-close"
             onClick={onClose}
             aria-label="Close Lobby Overlay"
+            title="Close"
           >
-            ✕
+            <IconClose size={13} />
           </button>
         </div>
       </div>
@@ -265,8 +256,8 @@ export function LobbyOverlayPanel({
         </div>
       ) : !data?.in_game || data.players.length === 0 ? (
         <div className="hex-lobby-empty">
-          <div style={{ fontWeight: 600, color: "#e2e8f0" }}>{t("lobby.notInGame")}</div>
-          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 4 }}>
+          <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>{t("lobby.notInGame")}</div>
+          <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
             {t("lobby.notInGameHint")}
           </div>
         </div>
@@ -339,7 +330,7 @@ export function LobbyOverlayPanel({
                         <div>
                           <div
                             className="hex-lobby-rank-main"
-                            style={{ color: tierColor(p.tier) }}
+                            style={{ color: rankTierColor(p.tier) }}
                           >
                             {p.tier === "UNRANKED"
                               ? "—"
@@ -359,10 +350,10 @@ export function LobbyOverlayPanel({
                             style={{
                               color:
                                 p.top4_rate >= 55
-                                  ? "#4ade80"
+                                  ? "var(--status-ok)"
                                   : p.top4_rate >= 48
-                                  ? "#e2e8f0"
-                                  : "#f87171",
+                                  ? "var(--text-primary)"
+                                  : "var(--status-danger)",
                             }}
                           >
                             {p.top4_rate.toFixed(0)}%
@@ -382,10 +373,10 @@ export function LobbyOverlayPanel({
                           style={{
                             color:
                               p.avg_placement <= 4.0
-                                ? "#4ade80"
+                                ? "var(--status-ok)"
                                 : p.avg_placement <= 4.5
-                                ? "#facc15"
-                                : "#f87171",
+                                ? "var(--status-warn)"
+                                : "var(--status-danger)",
                           }}
                         >
                           {p.avg_placement.toFixed(2)}
@@ -413,7 +404,7 @@ export function LobbyOverlayPanel({
                           <div>
                             <div
                               className="hex-lobby-prev-rank"
-                              style={{ color: tierColor(prevTier || undefined) }}
+                              style={{ color: rankTierColor(prevTier || undefined) }}
                             >
                               {compactDivLp(prevText, prevTier || undefined)}
                             </div>

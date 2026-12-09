@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
 import { useI18n } from "../i18n";
+import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 
 export interface DetectedAugmentSlot {
   index: number;
@@ -36,21 +37,12 @@ export interface AugmentScanPayload {
 }
 
 const TIER_COLORS: Record<string, { bg: string; text: string }> = {
-  S: { bg: "#f06565", text: "#0c101c" },
-  A: { bg: "#f2a65a", text: "#0c101c" },
-  B: { bg: "#e8d68a", text: "#0c101c" },
-  C: { bg: "#74c97e", text: "#0c101c" },
-  D: { bg: "#94a3b8", text: "#0c101c" },
-  "?": { bg: "#475569", text: "#f1f5f9" },
-};
-
-const COST_COLORS: Record<number, string> = {
-  1: "#6b7280",
-  2: "#22c55e",
-  3: "#3b82f6",
-  4: "#a855f7",
-  5: "#eab308",
-  6: "#f97316",
+  S: { bg: META_TIER_COLORS.S, text: "var(--ink-on-badge)" },
+  A: { bg: META_TIER_COLORS.A, text: "var(--ink-on-badge)" },
+  B: { bg: META_TIER_COLORS.B, text: "var(--ink-on-badge)" },
+  C: { bg: META_TIER_COLORS.C, text: "var(--ink-on-badge)" },
+  D: { bg: META_TIER_COLORS.D, text: "var(--ink-on-badge)" },
+  "?": { bg: META_TIER_COLORS["?"], text: "var(--text-primary)" },
 };
 
 function cardLabel(
@@ -91,18 +83,29 @@ export function AugmentTierOverlay() {
   useEffect(() => {
     loadDDragonAssets().then(setAssets).catch(() => {});
 
+    let alive = true;
     let unlistenDetect: (() => void) | undefined;
     let unlistenClear: (() => void) | undefined;
 
     async function setup() {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        unlistenDetect = await listen<AugmentScanPayload>("augments-detected", (e) => {
-          setScan(e.payload);
+        const fnDetect = await listen<AugmentScanPayload>("augments-detected", (e) => {
+          if (alive) setScan(e.payload);
         });
-        unlistenClear = await listen("augments-cleared", () => {
-          setScan(null);
+        if (!alive) {
+          fnDetect();
+          return;
+        }
+        unlistenDetect = fnDetect;
+        const fnClear = await listen("augments-cleared", () => {
+          if (alive) setScan(null);
         });
+        if (!alive) {
+          fnClear();
+          return;
+        }
+        unlistenClear = fnClear;
       } catch {
         // Browser preview mode
       }
@@ -115,6 +118,7 @@ export function AugmentTierOverlay() {
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
+      alive = false;
       unlistenDetect?.();
       unlistenClear?.();
       window.removeEventListener("keydown", onKeyDown);
@@ -160,7 +164,7 @@ export function AugmentTierOverlay() {
               {units.slice(0, 5).map((uId, idx) => {
                 const cAsset = assets?.champions[uId];
                 const cost = cAsset?.tier ?? 1;
-                const borderColor = COST_COLORS[cost] ?? COST_COLORS[1];
+                const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
                 const portraitUrl =
                   assets && cAsset?.image?.full
                     ? hexAssetUrl(assets.version, "tft-champion", cAsset.image.full)

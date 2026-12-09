@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-function isTauri(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
+import { isTauri } from "../utils/tauri";
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -80,7 +77,7 @@ async function openExternal(url: string) {
  *
  * Never auto-restarts mid-game; lets the user trigger install or download.
  */
-export function useAppUpdater(): UpdateInfo {
+export function useAppUpdater(autoCheck = true): UpdateInfo {
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [currentVersion, setCurrentVersion] = useState<string>("");
   const [version, setVersion] = useState<string>("");
@@ -93,6 +90,7 @@ export function useAppUpdater(): UpdateInfo {
 
   const pendingUpdateRef = useRef<PendingTauriUpdate | null>(null);
   const checkingRef = useRef<boolean>(false);
+  const installingRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -177,8 +175,10 @@ export function useAppUpdater(): UpdateInfo {
   }, []);
 
   const installUpdate = useCallback(async () => {
+    if (installingRef.current) return;
     const pending = pendingUpdateRef.current;
     if (pending && isTauri()) {
+      installingRef.current = true;
       try {
         setStatus("downloading");
         setProgress(0);
@@ -204,6 +204,8 @@ export function useAppUpdater(): UpdateInfo {
       } catch (e) {
         setError(String(e));
         setStatus("error");
+      } finally {
+        installingRef.current = false;
       }
       return;
     }
@@ -220,11 +222,12 @@ export function useAppUpdater(): UpdateInfo {
   }, []);
 
   useEffect(() => {
+    if (!autoCheck) return;
     const timer = setTimeout(() => {
       void checkForUpdates(false);
     }, 5000);
     return () => clearTimeout(timer);
-  }, [checkForUpdates]);
+  }, [autoCheck, checkForUpdates]);
 
   return {
     status,
