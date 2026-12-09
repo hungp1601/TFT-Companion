@@ -22,11 +22,11 @@ interface LeagueListResponse {
 
 function tierColor(tier?: string): string {
   switch (tier?.toUpperCase()) {
-    case "CHALLENGER": return "#c8a84e";
-    case "GRANDMASTER": return "#cd4c3e";
-    case "MASTER": return "#9b59b6";
-    case "HYPERROLL": return "#38bdf8";
-    default: return "#aaa";
+    case "CHALLENGER": return "var(--tier-challenger)";
+    case "GRANDMASTER": return "var(--tier-grandmaster)";
+    case "MASTER": return "var(--tier-master)";
+    case "HYPERROLL": return "var(--tier-hyperroll)";
+    default: return "var(--text-muted)";
   }
 }
 
@@ -59,7 +59,7 @@ export function LeaderboardDisplay() {
               className={`hex-lb-tab ${active === tab ? "hex-lb-tab-active" : ""}`}
               onClick={() => setActive(tab)}
               style={{
-                color: active === tab ? tierColor(tab) : "#888",
+                color: active === tab ? tierColor(tab) : "var(--text-muted)",
               }}
             >
               {tab === "challenger" ? "Challenger" : tab === "grandmaster" ? "GM" : tab === "master" ? "Master" : "Hyper Roll"}

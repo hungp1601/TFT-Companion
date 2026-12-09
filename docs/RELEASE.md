@@ -14,7 +14,27 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.12 (Latest)
+## What's New in v1.0.13 (Latest)
+
+- **Round Tracker OCR Accuracy & State Hardening (`AugmentScannerLib.swift`, `round_tracker.rs`, `MatchRoundDetail.tsx`, `round-history.css`)**:
+  - Split HUD OCR into 5 targeted strips with dedicated `.accurate` hash-cached strips for bottom-center Gold and bottom Shop champion names (excluding trait rows) plus 2× upscaling on short strips, fixing missed Gold/Stage/Shop reads across `16:10` MacBook, `16:9`, `15:9`, and `5:4` displays.
+  - Added `>= 1300ms` independent-OCR confirmation for early-stage HP drops and pre-combat heals so Swift's `1.2s` HP strip cache cannot double-confirm a single-frame OCR glitch; stopped marking planning-phase PvP rounds as `WIN` prematurely, trimmed trailing punctuation on HP (`100,`), and stopped fabricating `100 HP` for unobserved lobby players.
+  - Upgraded `MatchRoundDetail` with dynamic `maxHpAxis` scaling (supports `101–135 HP` healing augments), keyboard-accessible SVG chart controls, theme-safe CSS tokens, and explicit peak gold / roll labels.
+- **Fix Grandmaster & Challenger LP Cutoff Calculation (`commands.rs`, `RankDisplay.tsx`)**:
+  - Added `tier_rank_to_numeric` conversion (`Master 0 LP = 2800`) on both backend and frontend so players below Master (e.g. Emerald/Diamond) always see exact `+ĐNG` required instead of falsely showing `"Đã đạt mốc"` during parallel load or Riot API fallback.
+
+### Ghi chú phát hành v1.0.13 (VI)
+
+- **Nâng cấp độ chính xác OCR & logic Round Tracker (`AugmentScannerLib.swift`, `round_tracker.rs`, `MatchRoundDetail.tsx`, `round-history.css`)**:
+  - Tách OCR nền thành 5 vùng chuyên biệt với strip riêng cho Vàng và hàng tên tướng Shop (loại bỏ dòng Tộc/Hệ, hash-cache tức thì cho roll-down) kèm upscale 2× cho strip thấp, khắc phục bỏ sót Vàng/Stage/Shop trên màn hình MacBook `16:10`, `16:9`, `15:9` và `5:4`.
+  - Yêu cầu xác nhận tụt/hồi máu cách nhau `>= 1300ms` (vượt qua cache `1.2s` của Swift) để chặn nhiễu 1-frame OCR, không đánh dấu sớm `"WIN"` trong pha chuẩn bị, xử lý dấu câu bám vào số HP (`100,`) và bỏ bịa `100 HP` cho đối thủ chưa đọc được.
+  - Nâng cấp UI `MatchRoundDetail`: trục máu động hỗ trợ lõi hồi máu `>100 HP`, hỗ trợ bàn phím cho điểm biểu đồ SVG, dùng token màu đồng bộ Sáng/Tối và ghi nhãn rõ vàng đỉnh / số lần roll.
+- **Sửa lỗi hiển thị sai mốc Đại Cao Thủ & Thách Đấu (`commands.rs`, `RankDisplay.tsx`)**:
+  - Bổ sung quy đổi điểm chuẩn (`Cao Thủ 0 ĐNG = 2800`) ở cả Rust và Frontend để luôn tính chính xác `+ĐNG` cần thiết cho mọi bậc rank dưới Cao Thủ thay vì báo nhầm `"Đã đạt mốc"`.
+
+---
+
+## What's New in v1.0.12
 
 - **Fix Round Tracker Lobby Count, Roll Counting, Self HP Spikes & Stage Ordering (`lobby.rs`, `round_tracker.rs`, `MatchRoundDetail.tsx`)**:
   - Kept polling `TFT.log` until all 8 players are populated, removed dashboard profile injection into lobby players, and used `localPlayerCellId` strictly when available so previously logged-in accounts never hijack `Bạn` or inflate the lobby.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "../styles/round-history.css";
 
 export interface LobbyHpSnapshot {
@@ -134,6 +134,10 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
   const [chartMode, setChartMode] = useState<"combined" | "hp" | "gold" | "rolls">("combined");
 
+  useEffect(() => {
+    setSelectedIdx(Math.max(0, rounds.length - 1));
+  }, [session.session_id]);
+
   const safeIdx = Math.min(selectedIdx, Math.max(0, rounds.length - 1));
   const current = rounds[safeIdx];
 
@@ -171,6 +175,14 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     const n = rounds.length;
     if (n === 0) return null;
 
+    const maxObservedHp = rounds.reduce((acc, r) => {
+      let m = typeof r.self_hp === "number" ? Math.max(acc, r.self_hp) : acc;
+      for (const p of r.lobby_hp) {
+        if (p.hp > m) m = p.hp;
+      }
+      return m;
+    }, 100);
+    const maxHpAxis = Math.max(100, Math.ceil(maxObservedHp / 10) * 10);
     const maxGoldAxis = Math.max(
       60,
       Math.ceil(Math.max(...rounds.map((r) => r.self_gold ?? 0), 50) / 10) * 10
@@ -181,7 +193,8 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
     );
 
     const xAt = (i: number) => (n === 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW);
-    const yHp = (hp: number) => padT + plotH - (Math.max(0, Math.min(100, hp)) / 100) * plotH;
+    const yHp = (hp: number) =>
+      padT + plotH - (Math.max(0, Math.min(maxHpAxis, hp)) / maxHpAxis) * plotH;
     const yGold = (g: number) =>
       padT + plotH - (Math.max(0, Math.min(maxGoldAxis, g)) / maxGoldAxis) * plotH;
     const yRoll = (rc: number) =>
@@ -257,6 +270,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
       padT,
       padB,
       plotH,
+      maxHpAxis,
       maxGoldAxis,
       maxRollAxis,
       selfHpPts: selfHpPts.join(" "),
@@ -266,14 +280,15 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
       rollBars,
       points,
       xTicks,
-      activeX: xAt(safeIdx),
     };
-  }, [rounds, safeIdx]);
+  }, [rounds]);
+
+  const activeX = chart?.points[safeIdx]?.x ?? 0;
 
   if (rounds.length === 0) {
     return (
       <div className="rh-root">
-        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+        <span className="rh-empty-msg">
           Chưa có dữ liệu từng round cho trận này.
         </span>
       </div>
@@ -296,15 +311,15 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
           {stats.pve > 0 && <span className="rh-pill">{stats.pve} PvE</span>}
           <span className="rh-pill">{rounds.length} round</span>
           {stats.maxGold > 0 && (
-            <span className="rh-pill rh-pill-gold">
+            <span className="rh-pill rh-pill-gold" title={`Vàng cao nhất trong trận: ${stats.maxGold}g`} aria-label={`Vàng cao nhất: ${stats.maxGold} vàng`}>
               <IconCoin />
-              <span>{stats.maxGold}g</span>
+              <span>Đỉnh {stats.maxGold}g</span>
             </span>
           )}
           {stats.totalRolls > 0 && (
-            <span className="rh-pill" title="Tổng số lần Roll đã ghi">
+            <span className="rh-pill" title={`Tổng số lần Roll đã ghi: ${stats.totalRolls}`} aria-label={`Tổng số lần Roll: ${stats.totalRolls}`}>
               <IconRoll />
-              <span>{stats.totalRolls}</span>
+              <span>{stats.totalRolls} roll</span>
             </span>
           )}
           {stats.levelUpEvents.length > 0 && (
@@ -315,14 +330,14 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
           )}
         </div>
         {session.lobby_players.length > 0 && (
-          <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+          <span className="rh-lobby-count">
             Lobby {session.lobby_players.length} người chơi
           </span>
         )}
       </div>
 
       {/* Round-by-Round Clickable Strip */}
-      <div className="rh-strip" role="tablist" aria-label="Danh sách các round trong trận">
+      <div className="rh-strip" role="group" aria-label="Danh sách các round trong trận">
         {rounds.map((r, i) => {
           const res = normalizedResult(r);
           const opp = effectiveOpponent(r);
@@ -330,8 +345,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
           <button
             key={`${r.stage}-${r.id}`}
             type="button"
-            role="tab"
-            aria-selected={i === safeIdx}
+            aria-pressed={i === safeIdx}
             className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
             onClick={() => setSelectedIdx(i)}
             title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
@@ -346,7 +360,18 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               {resultShort(res)}
               {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
             </span>
-            <span className="rh-round-opp">{opp || (r.self_hp != null ? `${r.self_hp}♥` : "—")}</span>
+            <span className="rh-round-opp">
+              {opp ? (
+                opp
+              ) : r.self_hp != null ? (
+                <span className="rh-round-hp-inline">
+                  {r.self_hp}
+                  <IconHeart />
+                </span>
+              ) : (
+                "—"
+              )}
+            </span>
           </button>
           );
         })}
@@ -355,42 +380,38 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
       {/* Pure SVG Interactive Graph (HP, Lobby Avg, Gold, Rolls) */}
       {chart && (
         <div className="rh-chart-wrap">
-          <div
-            className="rh-chart-legend"
-            style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div className="rh-chart-legend rh-chart-legend-row">
+            <div className="rh-chart-legend-items">
               {(chartMode === "combined" || chartMode === "hp") && (
                 <>
                   <span className="rh-legend-item">
-                    <span className="rh-legend-swatch" style={{ background: "var(--accent, #c8a84e)" }} />
+                    <span className="rh-legend-swatch rh-swatch-hp" />
                     Máu (HP)
                   </span>
                   <span className="rh-legend-item">
-                    <span className="rh-legend-swatch" style={{ background: "#64748b" }} />
+                    <span className="rh-legend-swatch rh-swatch-avg" />
                     TB Lobby
                   </span>
                 </>
               )}
               {(chartMode === "combined" || chartMode === "gold") && (
                 <span className="rh-legend-item">
-                  <span className="rh-legend-swatch" style={{ background: "#0ea5e9" }} />
+                  <span className="rh-legend-swatch rh-swatch-gold" />
                   Vàng (g)
                 </span>
               )}
               {chartMode === "rolls" && (
                 <span className="rh-legend-item">
-                  <span className="rh-legend-swatch" style={{ background: "#f59e0b" }} />
+                  <span className="rh-legend-swatch rh-swatch-roll" />
                   Số lần Roll
                 </span>
               )}
             </div>
 
-            <div className="hex-tier-filters" style={{ margin: 0 }} role="tablist" aria-label="Chế độ biểu đồ">
+            <div className="hex-tier-filters rh-chart-filters" role="group" aria-label="Chế độ biểu đồ">
               <button
                 type="button"
-                role="tab"
-                aria-selected={chartMode === "combined"}
+                aria-pressed={chartMode === "combined"}
                 className={`hex-tier-filter-btn ${chartMode === "combined" ? "hex-tier-filter-active" : ""}`}
                 onClick={() => setChartMode("combined")}
                 title="Biểu đồ tổng hợp Máu & Vàng"
@@ -404,8 +425,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={chartMode === "hp"}
+                aria-pressed={chartMode === "hp"}
                 className={`hex-tier-filter-btn ${chartMode === "hp" ? "hex-tier-filter-active" : ""}`}
                 onClick={() => setChartMode("hp")}
                 title="Chỉ xem đường Máu (HP) so với TB Lobby"
@@ -417,8 +437,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={chartMode === "gold"}
+                aria-pressed={chartMode === "gold"}
                 className={`hex-tier-filter-btn ${chartMode === "gold" ? "hex-tier-filter-active" : ""}`}
                 onClick={() => setChartMode("gold")}
                 title="Chỉ xem biểu đồ Vàng (g) mỗi round"
@@ -431,8 +450,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={chartMode === "rolls"}
+                aria-pressed={chartMode === "rolls"}
                 className={`hex-tier-filter-btn ${chartMode === "rolls" ? "hex-tier-filter-active" : ""}`}
                 onClick={() => setChartMode("rolls")}
                 title="Chỉ xem biểu đồ số lần Roll mỗi round"
@@ -449,14 +467,13 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
           <svg
             viewBox={`0 0 ${chart.w} ${chart.h}`}
             className="rh-chart-svg"
-            style={{ width: "100%", maxWidth: "100%", height: "auto", display: "block" }}
             role="img"
             aria-label="Biểu đồ Máu, Vàng và Roll theo từng round"
           >
             {/* Horizontal 100%, 50%, 0% guide lines + left/right axis labels */}
             {[0, 0.5, 1].map((frac, idx) => {
               const y = chart.padT + frac * chart.plotH;
-              const hpVal = Math.round((1 - frac) * 100);
+              const hpVal = Math.round((1 - frac) * chart.maxHpAxis);
               const leftVal =
                 chartMode === "gold"
                   ? `${Math.round((1 - frac) * chart.maxGoldAxis)}g`
@@ -474,7 +491,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                     y1={y}
                     x2={chart.w - chart.padR}
                     y2={y}
-                    stroke="rgba(148, 163, 184, 0.24)"
+                    stroke="var(--rh-grid-line)"
                     strokeDasharray={frac === 0.5 ? "3 3" : undefined}
                     strokeWidth="1"
                   />
@@ -482,15 +499,14 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                     x={chart.padL - 6}
                     y={y + 3.5}
                     textAnchor="end"
-                    fontSize="9.5"
+                    className="rh-svg-axis-label"
                     fill={
                       chartMode === "gold"
-                        ? "#0284c7"
+                        ? "var(--rh-gold-line)"
                         : chartMode === "rolls"
-                        ? "#d97706"
-                        : "var(--text-muted, #64748b)"
+                        ? "var(--rh-roll-label)"
+                        : "var(--text-muted)"
                     }
-                    fontFamily="monospace"
                   >
                     {leftVal}
                   </text>
@@ -499,9 +515,8 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                       x={chart.w - chart.padR + 6}
                       y={y + 3.5}
                       textAnchor="start"
-                      fontSize="9.5"
-                      fill="#0284c7"
-                      fontFamily="monospace"
+                      className="rh-svg-axis-label"
+                      fill="var(--rh-gold-line)"
                     >
                       {rightVal}
                     </text>
@@ -520,7 +535,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                   width={8}
                   height={b.h}
                   rx={2}
-                  fill={chartMode === "gold" ? "rgba(14, 165, 233, 0.16)" : "rgba(14, 165, 233, 0.26)"}
+                  fill={chartMode === "gold" ? "var(--rh-gold-bar-soft)" : "var(--rh-gold-bar)"}
                 />
               ))}
 
@@ -531,8 +546,17 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 return (
                   <g
                     key={b.idx}
-                    style={{ cursor: "pointer" }}
+                    className="rh-svg-interactive"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Chọn round ${b.stage}: ${b.count} lần Roll`}
                     onClick={() => setSelectedIdx(b.idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedIdx(b.idx);
+                      }
+                    }}
                   >
                     <title>{`${b.stage}: ${b.count} Roll`}</title>
                     <rect
@@ -541,17 +565,16 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                       width={12}
                       height={b.h}
                       rx={3}
-                      fill={isSelected ? "#f59e0b" : "rgba(245, 158, 11, 0.62)"}
+                      fill={isSelected ? "var(--rh-roll-bar)" : "var(--rh-roll-bar-soft)"}
                     />
                     {(isSelected || chart.points.length <= 24) && (
                       <text
                         x={b.x + 6}
                         y={Math.max(11, b.y - 4)}
                         textAnchor="middle"
-                        fontSize="9"
+                        className="rh-svg-point-label"
                         fontWeight={isSelected ? "700" : "600"}
-                        fill={isSelected ? "#fbbf24" : "#d97706"}
-                        fontFamily="monospace"
+                        fill={isSelected ? "var(--text-primary)" : "var(--rh-roll-label)"}
                       >
                         {b.count}
                       </text>
@@ -564,7 +587,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             {chartMode === "gold" && chart.goldLinePts && (
               <polyline
                 fill="none"
-                stroke="#0ea5e9"
+                stroke="var(--rh-gold-line)"
                 strokeWidth="2.4"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -576,7 +599,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             {(chartMode === "combined" || chartMode === "hp") && chart.avgHpPts && (
               <polyline
                 fill="none"
-                stroke="#64748b"
+                stroke="var(--rh-avg-hp)"
                 strokeWidth="1.6"
                 strokeDasharray="4 3"
                 points={chart.avgHpPts}
@@ -587,7 +610,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             {(chartMode === "combined" || chartMode === "hp") && chart.selfHpPts && (
               <polyline
                 fill="none"
-                stroke="var(--accent, #c8a84e)"
+                stroke="var(--accent)"
                 strokeWidth="2.5"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -597,11 +620,11 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
 
             {/* Selected round vertical cursor */}
             <line
-              x1={chart.activeX}
+              x1={activeX}
               y1={chart.padT - 4}
-              x2={chart.activeX}
+              x2={activeX}
               y2={chart.padT + chart.plotH}
-              stroke="var(--accent, #c8a84e)"
+              stroke="var(--accent)"
               strokeDasharray="3 2"
               strokeWidth="1.2"
             />
@@ -613,32 +636,40 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               const isSelected = pt.idx === safeIdx;
               const dotColor =
                 chartMode === "gold"
-                  ? "#0ea5e9"
+                  ? "var(--rh-gold-line)"
                   : pt.result === "LOSS"
-                  ? "#ef4444"
+                  ? "var(--status-danger)"
                   : pt.result === "WIN"
-                  ? "#22c55e"
-                  : "var(--accent, #c8a84e)";
+                  ? "var(--status-ok)"
+                  : "var(--accent)";
+              const summary = `${pt.stage}: ${pt.hp ?? "—"} HP · ${pt.gold ?? "—"}g${
+                pt.rolls > 0 ? ` · ${pt.rolls} Roll` : ""
+              }${pt.level ? ` · Lv.${pt.level}` : ""}`;
               return (
                 <g
                   key={pt.idx}
-                  style={{ cursor: "pointer" }}
+                  className="rh-svg-interactive"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Chọn round ${summary}`}
                   onClick={() => setSelectedIdx(pt.idx)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedIdx(pt.idx);
+                    }
+                  }}
                 >
-                  <title>
-                    {`${pt.stage}: ${pt.hp ?? "—"} HP · ${pt.gold ?? "—"}g${
-                      pt.rolls > 0 ? ` · ${pt.rolls} Roll` : ""
-                    }${pt.level ? ` · Lv.${pt.level}` : ""}`}
-                  </title>
+                  <title>{summary}</title>
                   <circle cx={pt.x} cy={py} r={10} fill="transparent" />
                   {pt.leveledUp && (
                     <text
                       x={pt.x}
                       y={Math.max(11, py - 8)}
                       textAnchor="middle"
-                      fontSize="9"
+                      className="rh-svg-point-label"
                       fontWeight="700"
-                      fill="var(--accent, #8f6510)"
+                      fill="var(--accent)"
                     >
                       ↑Lv{pt.level}
                     </text>
@@ -648,7 +679,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                     cy={py}
                     r={isSelected ? 5 : 3.2}
                     fill={dotColor}
-                    stroke="var(--bg-surface, #fff)"
+                    stroke="var(--bg-surface)"
                     strokeWidth="1.5"
                   />
                 </g>
@@ -662,10 +693,9 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 x={tk.x}
                 y={chart.h - 6}
                 textAnchor="middle"
-                fontSize="9.5"
+                className="rh-svg-axis-label"
                 fontWeight={tk.idx === safeIdx ? "700" : "500"}
-                fill={tk.idx === safeIdx ? "var(--accent, #8f6510)" : "var(--text-muted, #64748b)"}
-                fontFamily="monospace"
+                fill={tk.idx === safeIdx ? "var(--accent)" : "var(--text-muted)"}
               >
                 {tk.stage}
               </text>
@@ -679,31 +709,29 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         <div className="rh-detail-grid">
           <div className="rh-round-head">
             <div className="rh-summary-pills">
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <div className="rh-nav-cluster">
                 <button
                   type="button"
-                  className="hex-theme-btn"
+                  className={`hex-theme-btn ${safeIdx <= 0 ? "rh-nav-btn-disabled" : ""}`}
                   disabled={safeIdx <= 0}
                   onClick={() => setSelectedIdx((i) => Math.max(0, i - 1))}
                   aria-label="Round trước"
                   title="Round trước"
-                  style={{ opacity: safeIdx <= 0 ? 0.35 : 1 }}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="15 18 9 12 15 6" />
                   </svg>
                 </button>
-                <strong style={{ color: "var(--text-primary)", minWidth: 74, textAlign: "center" }}>
+                <strong className="rh-nav-stage-label">
                   Round {current.stage}
                 </strong>
                 <button
                   type="button"
-                  className="hex-theme-btn"
+                  className={`hex-theme-btn ${safeIdx >= rounds.length - 1 ? "rh-nav-btn-disabled" : ""}`}
                   disabled={safeIdx >= rounds.length - 1}
                   onClick={() => setSelectedIdx((i) => Math.min(rounds.length - 1, i + 1))}
                   aria-label="Round sau"
                   title="Round sau"
-                  style={{ opacity: safeIdx >= rounds.length - 1 ? 0.35 : 1 }}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <polyline points="9 18 15 12 9 6" />
@@ -787,7 +815,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                       <div className="rh-hp-bar-track">
                         <div
                           className={`rh-hp-bar-fill ${barCls}`}
-                          style={{ width: `${Math.max(0, Math.min(100, p.hp))}%` }}
+                          style={{ width: `${Math.max(0, Math.min(100, (p.hp / (chart?.maxHpAxis ?? 100)) * 100))}%` }}
                         />
                       </div>
                     </div>

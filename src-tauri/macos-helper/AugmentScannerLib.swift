@@ -901,12 +901,11 @@ private func downscaleForOcr(_ image: CGImage, maxWidth: Int) -> CGImage {
 private final class BoardOcrFastCache: @unchecked Sendable {
     static let shared = BoardOcrFastCache()
     private let lock = NSLock()
-    // Per-strip cache (0: top stage/opponent, 1: bottom stats, 2: bottom shop, 3: right lobby HP)
-    // Combines pixel-fingerprint caching with minimum re-OCR intervals so 1s timer animations or
-    // 350ms reroll burst ticks never re-run `.accurate` Vision on static/slow-changing HUD strips.
-    private var stripHashes: [UInt64] = [0, 0, 0, 0]
-    private var stripLines: [[BoardOcrLine]] = [[], [], [], []]
-    private var stripLastRunAt: [Date] = [.distantPast, .distantPast, .distantPast, .distantPast]
+    // Per-strip cache (0: top stage/opponent, 1: bottom-left lv/xp, 2: bottom-center gold,
+    // 3: bottom shop champion names, 4: right lobby HP)
+    private var stripHashes: [UInt64] = [0, 0, 0, 0, 0]
+    private var stripLines: [[BoardOcrLine]] = [[], [], [], [], []]
+    private var stripLastRunAt: [Date] = [.distantPast, .distantPast, .distantPast, .distantPast, .distantPast]
 
     func lookupStrip(_ idx: Int, hash: UInt64, minInterval: TimeInterval, now: Date) -> [BoardOcrLine]? {
         lock.lock()
@@ -963,8 +962,34 @@ private func runVisionOnCroppedStrip(
     request.recognitionLevel = fast ? .fast : .accurate
     request.usesLanguageCorrection = usesLanguageCorrection
     request.recognitionLanguages = languages
-    request.minimumTextHeight = 0.011
-    let handler = VNImageRequestHandler(cgImage: cropped, options: [:])
+    request.minimumTextHeight = 0.006
+
+    let ocrImg: CGImage
+    // Upscale narrow OR short HUD strips (e.g. 1280x720 top stage bar or thin shop name band)
+    // so Apple Vision reliably detects small 1-2 digit gold/stage/HP badges.
+    if !fast && cropped.width > 0 && cropped.height > 0 && (cropped.width < 650 || cropped.height < 160) {
+        let upW = cropped.width * 2
+        let upH = cropped.height * 2
+        if let ctx = CGContext(
+            data: nil,
+            width: upW,
+            height: upH,
+            bitsPerComponent: 8,
+            bytesPerRow: upW * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) {
+            ctx.interpolationQuality = .high
+            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: upW, height: upH))
+            ocrImg = ctx.makeImage() ?? cropped
+        } else {
+            ocrImg = cropped
+        }
+    } else {
+        ocrImg = cropped
+    }
+
+    let handler = VNImageRequestHandler(cgImage: ocrImg, options: [:])
     try handler.perform([request])
     out.append(contentsOf: localLines)
 }
@@ -974,20 +999,20 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
         var lines: [BoardOcrLine] = []
 
         if fast {
-            // Background round-tracker mode: 4 targeted HUD strips with per-strip recognition level,
-            // pixel-fingerprint caching, and time throttling.
-            // Note: Apple Vision `.fast` drops isolated 2-3 char tokens like stage numbers ("2-1", "3-2")
-            // and 2-digit HP badges, so top/stats/right use `.accurate` (throttled + hash-cached)
-            // while the bottom shop bar stays on `.fast` (~6ms) for snappy reroll burst detection.
+            // Background round-tracker mode: 5 targeted HUD strips with pixel-fingerprint caching.
+            // Splitting Gold and Shop Champion Name strip into tight boxes ensures 2x upscaling on
+            // 720p-1080p/16:10 screens and zero trait-row noise, while keeping hash-hit cost at 0ms.
             let hudStrips: [(box: CropBox, useFast: Bool, langs: [String], minInterval: TimeInterval)] = [
                 // 0: Top stage badge & opponent banner
-                (CropBox(x: 0.24, y: 0.00, w: 0.52, h: 0.16), false, ["en-US"], 1.8),
-                // 1: Bottom-left/center level, XP, gold
-                (CropBox(x: 0.06, y: 0.75, w: 0.54, h: 0.15), false, languages, 1.2),
-                // 2: Bottom shop champion names (reroll detection)
-                (CropBox(x: 0.24, y: 0.89, w: 0.64, h: 0.11), true, ["en-US"], 0.0),
-                // 3: Right lobby HP sidebar
-                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, ["en-US"], 2.0),
+                (CropBox(x: 0.24, y: 0.00, w: 0.52, h: 0.14), false, ["en-US"], 1.5),
+                // 1: Bottom-left level & XP
+                (CropBox(x: 0.06, y: 0.78, w: 0.30, h: 0.12), false, languages, 1.2),
+                // 2: Bottom-center gold badge (hash-cached, 0ms when unchanged, instant during roll-downs)
+                (CropBox(x: 0.38, y: 0.76, w: 0.22, h: 0.14), false, ["en-US"], 0.0),
+                // 3: Bottom shop champion names (generous top/bottom margin so Vision detects text cleanly; Rust filters y >= 0.950)
+                (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), false, ["en-US"], 0.0),
+                // 4: Right lobby HP sidebar
+                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, ["en-US"], 1.2),
             ]
             let now = Date()
             do {

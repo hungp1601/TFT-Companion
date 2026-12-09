@@ -63,25 +63,25 @@ const EST_LP_BY_PLACE: Record<number, number> = {
 
 function tierColor(t?: string): string {
   switch (t?.toUpperCase()) {
-    case "CHALLENGER": return "#c8a84e";
-    case "GRANDMASTER": return "#cd4c3e";
-    case "MASTER": return "#9b59b6";
-    case "DIAMOND": return "#5dade2";
-    case "EMERALD": return "#2ecc71";
-    case "PLATINUM": return "#58d68d";
-    case "GOLD": return "#f4d03f";
-    case "SILVER": return "#aab7b8";
-    case "BRONZE": return "#cd6155";
-    case "IRON": return "#566573";
-    default: return "#c8a84e";
+    case "CHALLENGER": return "var(--tier-challenger)";
+    case "GRANDMASTER": return "var(--tier-grandmaster)";
+    case "MASTER": return "var(--tier-master)";
+    case "DIAMOND": return "var(--tier-diamond)";
+    case "EMERALD": return "var(--tier-emerald)";
+    case "PLATINUM": return "var(--tier-platinum)";
+    case "GOLD": return "var(--tier-gold)";
+    case "SILVER": return "var(--tier-silver)";
+    case "BRONZE": return "var(--tier-bronze)";
+    case "IRON": return "var(--tier-iron)";
+    default: return "var(--accent)";
   }
 }
 
 function placementColor(p: number): string {
-  if (p === 1) return "#c8a84e";
-  if (p <= 4) return "#4ade80";
-  if (p <= 6) return "#fbbf24";
-  return "#f87171";
+  if (p === 1) return "var(--accent)";
+  if (p <= 4) return "var(--status-ok)";
+  if (p <= 6) return "var(--status-warn)";
+  return "var(--status-danger)";
 }
 
 function rankToScore(tier?: string, div?: string, lp = 0): number {
@@ -277,8 +277,8 @@ export function RankGraph() {
                 fontWeight: 700,
                 padding: "1px 6px",
                 borderRadius: 4,
-                background: netDelta >= 0 ? "rgba(74, 222, 128, 0.14)" : "rgba(248, 113, 113, 0.14)",
-                color: netDelta >= 0 ? "#4ade80" : "#f87171",
+                background: netDelta >= 0 ? "var(--status-ok-soft)" : "var(--status-danger-soft)",
+                color: netDelta >= 0 ? "var(--status-ok)" : "var(--status-danger)",
               }}
             >
               {netDelta >= 0 ? `+${netDelta}` : netDelta} {t("profile.lpUnit")}
@@ -334,7 +334,7 @@ export function RankGraph() {
               y1={tk.y}
               x2={W - PAD_R}
               y2={tk.y}
-              stroke="rgba(148, 163, 184, 0.14)"
+              stroke="var(--border-subtle)"
               strokeDasharray="3 3"
             />
             <text
@@ -342,7 +342,7 @@ export function RankGraph() {
               y={tk.y + 4}
               textAnchor="end"
               fontSize="10"
-              fill={tk.color ?? "#94a3b8"}
+              fill={tk.color ?? "var(--text-muted)"}
               fontFamily="monospace"
             >
               {tk.label}
@@ -356,7 +356,7 @@ export function RankGraph() {
             y1={top4Y}
             x2={W - PAD_R}
             y2={top4Y}
-            stroke="rgba(74, 222, 128, 0.35)"
+            stroke="var(--status-ok-border)"
             strokeDasharray="4 4"
           />
         )}

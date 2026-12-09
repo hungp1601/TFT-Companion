@@ -365,6 +365,30 @@ pub fn upsert_match_round(
     Ok(())
 }
 
+/// Retroactively update a recently completed PvP round's outcome & HP when late-arriving
+/// combat damage or OCR strip cache refresh lands right after the stage counter rolls over.
+pub fn patch_round_outcome(
+    conn: &Connection,
+    session_id: &str,
+    stage: &str,
+    result: &str,
+    self_hp: Option<i64>,
+    hp_delta: Option<i64>,
+    lobby_hp: &[LobbyHpSnapshot],
+) -> Result<(), rusqlite::Error> {
+    let lobby_hp_json = serde_json::to_string(lobby_hp).unwrap_or_else(|_| "[]".to_string());
+    conn.execute(
+        "UPDATE match_rounds
+         SET result = CASE WHEN ?3 != 'UNKNOWN' THEN ?3 ELSE result END,
+             self_hp = COALESCE(?4, self_hp),
+             hp_delta = COALESCE(?5, hp_delta),
+             lobby_hp_json = CASE WHEN ?6 != '[]' THEN ?6 ELSE lobby_hp_json END
+         WHERE session_id = ?1 AND stage = ?2",
+        params![session_id, stage, result, self_hp, hp_delta, lobby_hp_json],
+    )?;
+    Ok(())
+}
+
 /// Load a single round-tracking session and its rounds by `session_id`.
 pub fn get_round_session_by_id(
     conn: &Connection,
