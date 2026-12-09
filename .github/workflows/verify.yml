@@ -44,6 +44,11 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # tauri::generate_context! requires `frontendDist` (../dist) to exist at compile time.
+      # Rust checks/tests don't need the real bundle, so a placeholder dir is enough.
+      - name: Create placeholder frontendDist
+        run: mkdir -p dist && echo '<!doctype html><title>ci</title>' > dist/index.html
+
       - name: Cargo check (all targets + Swift FFI)
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
 
