@@ -14,7 +14,29 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.13 (Latest)
+## What's New in v1.0.14 (Latest)
+
+- **Augment Roll & Pick Tracking in Round Tracker (`db.rs`, `augment_scanner.rs`, `round_tracker.rs`, `commands.rs`, `MatchRoundDetail.tsx`)**:
+  - Automatically records all initial and per-slot rerolled augments offered during augment selection rounds (`2-1`, `3-2`, `4-2`, and encounter rounds) into SQLite (`augment_choice_json`), infers the chosen augment from cursor position when selection closes, reconciles against confirmed Riot API match augments, and lets you toggle/correct the picked augment in 1 click.
+- **Harden HP, Gold & 8-Player Lobby Detection (`round_tracker.rs`, `lobby.rs`)**:
+  - Required `>= 1300ms` independent-frame confirmation for all self HP changes, added Stage 1 truncation guards (`100 → 7/10`), recovered OCR digit confusions (`10O`/`I00` → `100`), tightened the HP (`x >= 0.88`) and Gold (`y: 0.79..0.87`) OCR bands, and added `>= 600ms` gold-spike sanitization (`2g → 92g` coin-glue glitches).
+  - Fixed `TFT.log` lobby parsing to inspect both `alliedTeam` and `enemyTeam`, fall back to `riotId`/`summonerName` when `gameName` is empty, preserve full 8-player caches against partial late payloads, and added Vietnamese diacritic folding + fuzzy sidebar name matching.
+- **UI Unslop & Accessibility Polish (`MatchRoundDetail.tsx`, `round-history.css`, `ChampionTile.tsx`, `App.tsx`)**:
+  - Flattened Round Tracker summary pills and 8-player lobby cards into clean typographic rows with semantic Dark/Light tokens, added a 3-slot augment progression panel (`Ô 1 / Ô 2 / Ô 3`), and replaced clickable `div`s in `App.tsx` and `ChampionTile.tsx` with native `<dialog>` and `<button>`.
+
+### Ghi chú phát hành v1.0.14 (VI)
+
+- **Ghi nhận lõi roll ra & lõi đã chọn theo từng round chọn lõi (`db.rs`, `augment_scanner.rs`, `round_tracker.rs`, `commands.rs`, `MatchRoundDetail.tsx`)**:
+  - Tự động lưu 3 lõi ban đầu và mọi lần reroll theo từng ô (`Ô 1`, `Ô 2`, `Ô 3`) vào SQLite, suy luận lõi đã chọn theo vị trí con trỏ chuột khi đóng bảng chọn lõi, tự đối chiếu chuẩn xác với lõi từ Riot API sau trận và cho phép bấm trực tiếp để đánh dấu/chỉnh lõi chọn.
+- **Gia cố nhận diện Máu, Vàng & đủ 8 người chơi trong Lobby (`round_tracker.rs`, `lobby.rs`)**:
+  - Bắt buộc xác nhận 2 frame OCR độc lập cách nhau `>= 1300ms` cho mọi thay đổi máu, chặn lỗi cắt số Stage 1 (`100 → 7/10`), phục hồi lỗi OCR `10O`/`I00` → `100`, siết vùng đọc Máu (`x >= 0.88`) & Vàng (`y: 0.79..0.87`) và lọc spike vàng 1-frame (`2g → 92g`).
+  - Sửa parser `TFT.log` đọc đủ 8 người chơi (fallback `riotId`/`summonerName`, không ghi đè cache 8 người bằng payload thiếu) và bỏ dấu tiếng Việt + khớp mờ tên người chơi trên thanh máu bên phải.
+- **Tinh gọn giao diện Round Tracker & Accessibility (`MatchRoundDetail.tsx`, `round-history.css`, `ChampionTile.tsx`, `App.tsx`)**:
+  - Giảm lớp thẻ/pill lồng nhau ở bảng Round Tracker, đồng bộ hoàn toàn màu Sáng/Tối theo `tokens.css`, thêm khung 3 cột lõi roll/chọn và chuyển các `div` bắt click sang thẻ `<dialog>` và `<button>` chuẩn.
+
+---
+
+## What's New in v1.0.13
 
 - **Round Tracker OCR Accuracy & State Hardening (`AugmentScannerLib.swift`, `round_tracker.rs`, `MatchRoundDetail.tsx`, `round-history.css`)**:
   - Split HUD OCR into 5 targeted strips with dedicated `.accurate` hash-cached strips for bottom-center Gold and bottom Shop champion names (excluding trait rows) plus 2× upscaling on short strips, fixing missed Gold/Stage/Shop reads across `16:10` MacBook, `16:9`, `15:9`, and `5:4` displays.

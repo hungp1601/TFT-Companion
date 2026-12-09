@@ -1595,6 +1595,17 @@ body {
   justify-content: center;
 }
 
+.hex-champ-frame-btn {
+  appearance: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.hex-champ-frame-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .hex-champ-frame-active {
   box-shadow: 0 0 0 2px var(--accent);
 }
@@ -3469,6 +3480,12 @@ body {
   position: fixed;
   inset: 0;
   z-index: 9999;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
   background: rgba(5, 8, 16, 0.72);
   backdrop-filter: blur(4px);
   display: flex;

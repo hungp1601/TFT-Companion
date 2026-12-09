@@ -7,9 +7,11 @@ use std::sync::{
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::augment_scanner::{self, BoardOcrLine};
-use crate::db::{self, LobbyHpSnapshot, MatchRoundSession};
-use crate::{hlog, process_watcher, AppState};
+use crate::augment_scanner::{self, AugmentScanPayload, BoardOcrLine, DetectedAugmentSlot};
+use crate::db::{
+    self, LobbyHpSnapshot, MatchRoundSession, RoundAugmentChoice, RoundAugmentOption,
+};
+use crate::{hlog, overlay, process_watcher, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LastCombatBoardSnapshot {
@@ -25,6 +27,22 @@ static LAST_COMBAT_BOARD: Mutex<Option<LastCombatBoardSnapshot>> = Mutex::new(No
 
 pub fn get_last_combat_board() -> Option<LastCombatBoardSnapshot> {
     LAST_COMBAT_BOARD.lock().ok().and_then(|g| g.clone())
+}
+
+#[derive(Debug, Clone)]
+struct AugmentSlotAnchor {
+    anchor_x: f64,
+    anchor_y: f64,
+    api_name: String,
+    name_vi: String,
+    name_en: String,
+}
+
+#[derive(Debug, Default, Clone)]
+struct PendingAugmentRound {
+    stage: String,
+    choice: RoundAugmentChoice,
+    last_anchors: Vec<AugmentSlotAnchor>,
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +65,9 @@ struct ActiveTrackerState {
     last_self_hp: Option<i64>,
     pending_hp_drop: Option<(i64, i64)>,
     pending_hp_heal: Option<(i64, i64)>,
+    pending_hp_jump: Option<(i64, i64)>,
     last_self_gold: Option<i64>,
+    pending_gold_spike: Option<(i64, i64)>,
     last_self_level: Option<i64>,
     stage_roll_count: i64,
     last_roll_at_ms: i64,
@@ -61,6 +81,7 @@ struct ActiveTrackerState {
     last_tft_log_poll_ms: i64,
     consecutive_stage_misses: u32,
     last_ocr_err_logged_ms: i64,
+    active_augment_round: Option<PendingAugmentRound>,
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
@@ -86,10 +107,26 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn fold_latin_char(c: char) -> char {
+    match c {
+        'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+        'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+        'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        'đ' => 'd',
+        'ñ' => 'n',
+        'ç' => 'c',
+        _ => c,
+    }
+}
+
 fn norm_name(s: &str) -> String {
     s.chars()
-        .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
+        .map(fold_latin_char)
+        .filter(|c| c.is_alphanumeric())
         .collect()
 }
 
@@ -305,16 +342,18 @@ fn detect_real_roll(
 }
 
 fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
-    // Gold counter sits right above the Shop bar near bottom-center (x: 0.39..0.58, y: 0.76..0.90)
+    // Gold counter sits right above the Shop bar near bottom-center (x: 0.39..0.56, y: 0.79..0.87)
     // across 16:9 (x~0.44..0.51), 16:10 MacBook (x~0.436), and 5:4/4:3 (x~0.422).
+    // Tightening y to 0.79..0.87 excludes floating combat numbers above the bench (y~0.76..0.78)
+    // and shop cost/trait rows below (y>=0.88).
     // Vision OCR often prefixes the gold coin icon as "• 39", "0 39", "9 7" or suffixes punctuation.
     let mut best: Option<(f64, i64)> = None;
     for line in lines {
-        if line.y < 0.76 || line.y > 0.90 || line.x < 0.39 || line.x > 0.58 {
+        if line.y < 0.79 || line.y > 0.87 || line.x < 0.39 || line.x > 0.56 {
             continue;
         }
         let trimmed = line.text.trim();
-        if trimmed.contains('%') || trimmed.contains('/') {
+        if trimmed.contains('%') || trimmed.contains('/') || trimmed.chars().any(|c| c.is_alphabetic()) {
             continue;
         }
         let num_tok = trimmed
@@ -325,7 +364,7 @@ fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
         if let Some(tok) = num_tok {
             if let Ok(val) = tok.parse::<i64>() {
                 if (0..=250).contains(&val) {
-                    let dist = (line.x - 0.48).abs();
+                    let dist = (line.x - 0.47).abs();
                     if best.map(|(d, _)| dist < d).unwrap_or(true) {
                         best = Some((dist, val));
                     }
@@ -334,6 +373,120 @@ fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
         }
     }
     best.map(|(_, v)| v)
+}
+
+/// Guard against 1-frame gold OCR spikes (e.g. coin icon glued onto "2" -> "92" or stray bench numbers).
+/// Any sudden upward jump > 20g (Stage 1) or > 35g (Stage 2+) requires a 2nd reading >= 600ms later.
+fn sanitize_self_gold(
+    st: &mut ActiveTrackerState,
+    stage: &str,
+    now_ms_val: i64,
+    raw_gold: Option<i64>,
+) -> Option<i64> {
+    let raw = match raw_gold {
+        Some(v) => v,
+        None => {
+            st.pending_gold_spike = None;
+            return None;
+        }
+    };
+    let is_stage1 = parse_stage_parts(stage).map(|(s, _)| s == 1).unwrap_or(false);
+    let max_instant_gain = if is_stage1 { 20 } else { 35 };
+
+    if let Some(prev) = st.last_self_gold {
+        if raw - prev > max_instant_gain {
+            match st.pending_gold_spike {
+                Some((pending_val, first_ms))
+                    if (raw - pending_val).abs() <= 3
+                        && now_ms_val.saturating_sub(first_ms) >= 600 =>
+                {
+                    st.pending_gold_spike = None;
+                    return Some(raw);
+                }
+                Some((pending_val, _)) if (raw - pending_val).abs() <= 3 => {
+                    return Some(prev);
+                }
+                _ => {
+                    st.pending_gold_spike = Some((raw, now_ms_val));
+                    return Some(prev);
+                }
+            }
+        }
+    } else if is_stage1 && raw > 55 {
+        // First gold reading on Stage 1 cannot plausibly be > 55g on a single unconfirmed tick
+        match st.pending_gold_spike {
+            Some((pending_val, first_ms))
+                if (raw - pending_val).abs() <= 3
+                    && now_ms_val.saturating_sub(first_ms) >= 600 =>
+            {
+                st.pending_gold_spike = None;
+                return Some(raw);
+            }
+            Some((pending_val, _)) if (raw - pending_val).abs() <= 3 => {
+                return None;
+            }
+            _ => {
+                st.pending_gold_spike = Some((raw, now_ms_val));
+                return None;
+            }
+        }
+    }
+
+    st.pending_gold_spike = None;
+    Some(raw)
+}
+
+/// Guard against 1-frame HP OCR glitches (e.g. "100" truncated to "10", stray "7" on Stage 1,
+/// or "39" truncated to "9" on Stage 5) before updating `st.last_self_hp`, `st.last_lobby_hp`, or SQLite.
+fn sanitize_self_hp(
+    st: &mut ActiveTrackerState,
+    stage: &str,
+    now_ms_val: i64,
+    raw_hp: Option<i64>,
+) -> Option<i64> {
+    let raw = match raw_hp {
+        Some(v) => v,
+        None => return None,
+    };
+    let is_stage1 = parse_stage_parts(stage).map(|(s, _)| s == 1).unwrap_or(false);
+    let Some(prev) = st.last_self_hp else {
+        // First reading on Stage 1: ignore obvious tiny noise (< 50) unless confirmed
+        if is_stage1 && raw < 50 {
+            return None;
+        }
+        return Some(raw);
+    };
+
+    // Physically impossible in Stage 1 PvE to drop from >= 75 HP down to < 55 HP
+    if is_stage1 && prev >= 75 && raw < 55 {
+        st.pending_hp_jump = None;
+        return Some(prev);
+    }
+
+    // Require independent confirmation >= 1300ms apart (strictly past Swift's 1.2s Strip 4 cache)
+    // for ANY HP change (drop or heal) so a 1-frame OCR glitch of any size can NEVER poison state or SQLite.
+    if raw != prev {
+        const HP_JUMP_CONFIRM_MS: i64 = 1_300;
+        match st.pending_hp_jump {
+            Some((pending_val, first_ms))
+                if (raw - pending_val).abs() <= 2
+                    && now_ms_val.saturating_sub(first_ms) >= HP_JUMP_CONFIRM_MS =>
+            {
+                st.pending_hp_jump = None;
+                return Some(raw);
+            }
+            Some((pending_val, _)) if (raw - pending_val).abs() <= 2 => {
+                return Some(prev);
+            }
+            _ => {
+                st.pending_hp_jump = Some((raw, now_ms_val));
+                return Some(prev);
+            }
+        }
+    }
+
+    st.pending_hp_jump = None;
+    Some(raw)
 }
 
 fn extract_opponent(
@@ -369,6 +522,32 @@ fn extract_opponent(
     None
 }
 
+fn parse_ocr_hp_token(raw: &str) -> Option<i64> {
+    let t = raw.trim().trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'));
+    if t.is_empty() || t.len() > 3 {
+        return None;
+    }
+    if t.chars().all(|c| c.is_ascii_digit()) {
+        return t.parse::<i64>().ok().filter(|&hp| (0..=135).contains(&hp));
+    }
+    // Recover common Vision OCR digit confusions on HP badges (e.g. "10O", "I00", "l00" -> 100)
+    // ONLY when at least one character is already an ASCII digit (so real words like "OIL" are never parsed).
+    if t.chars().any(|c| c.is_ascii_digit()) {
+        let fixed: String = t
+            .chars()
+            .map(|c| match c {
+                'O' | 'o' => '0',
+                'I' | 'l' | '|' => '1',
+                _ => c,
+            })
+            .collect();
+        if fixed.chars().all(|c| c.is_ascii_digit()) {
+            return fixed.parse::<i64>().ok().filter(|&hp| (0..=135).contains(&hp));
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone)]
 struct HpCandidate {
     x: f64,
@@ -377,12 +556,28 @@ struct HpCandidate {
     hp: i64,
 }
 
+#[cfg(test)]
 fn extract_lobby_hp(
     lines: &[BoardOcrLine],
     lobby_players: &[String],
     self_short: &str,
     prev_lobby_hp: &HashMap<String, i64>,
 ) -> Vec<LobbyHpSnapshot> {
+    extract_lobby_hp_for_stage(lines, lobby_players, self_short, prev_lobby_hp, None)
+}
+
+fn extract_lobby_hp_for_stage(
+    lines: &[BoardOcrLine],
+    lobby_players: &[String],
+    self_short: &str,
+    prev_lobby_hp: &HashMap<String, i64>,
+    stage: Option<&str>,
+) -> Vec<LobbyHpSnapshot> {
+    let is_stage1 = stage
+        .and_then(parse_stage_parts)
+        .map(|(s, _)| s == 1)
+        .unwrap_or(false);
+    let max_self_drop: i64 = if is_stage1 { 20 } else { 45 };
     // Right sidebar holds the 8 tactician portraits + names + HP (x >= 0.74, y: 0.13..0.90).
     // Raising y floor to 0.13 excludes the top-right 18+ warning / HUD buttons.
     let sidebar: Vec<&BoardOcrLine> = lines
@@ -400,47 +595,37 @@ fn extract_lobby_hp(
 
     for l in &sidebar {
         let t = l.text.trim();
-        let t_num = t.trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'));
-        if !t_num.is_empty() && t_num.chars().all(|c| c.is_ascii_digit()) {
-            if let Ok(hp) = t_num.parse::<i64>() {
-                if (0..=135).contains(&hp) {
-                    // Standalone HP numbers sit on the far right (x >= 0.85), excluding the
-                    // Damage Meter (x ~ 0.75..0.84) and tiny portrait level badges (x >= 0.975, <= 10).
-                    if l.x < 0.85 {
-                        continue;
-                    }
-                    if l.x >= 0.975 && hp <= 10 && l.h < 0.022 {
-                        continue;
-                    }
-                    hp_lines.push(HpCandidate {
-                        x: l.x,
-                        y: l.y,
-                        h: l.h,
-                        hp,
-                    });
-                    continue;
-                }
+        if let Some(hp) = parse_ocr_hp_token(t) {
+            // Standalone HP numbers sit on the far right (x >= 0.88), excluding the
+            // Damage Meter (x ~ 0.75..0.85), player name column, and tiny portrait level badges (x >= 0.975, <= 10).
+            if l.x < 0.88 {
+                continue;
             }
+            if l.x >= 0.975 && hp <= 10 && l.h < 0.022 {
+                continue;
+            }
+            hp_lines.push(HpCandidate {
+                x: l.x,
+                y: l.y,
+                h: l.h,
+                hp,
+            });
+            continue;
         }
         // Handle merged "PlayerName 73" on a single OCR line
         let parts: Vec<&str> = t.split_whitespace().collect();
         if parts.len() >= 2 {
             if let Some(last) = parts.last() {
-                let last_num = last.trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'));
-                if !last_num.is_empty() && last_num.chars().all(|c| c.is_ascii_digit()) {
-                    if let Ok(hp) = last_num.parse::<i64>() {
-                        if (0..=135).contains(&hp) {
-                            let name_part = parts[..parts.len() - 1].join(" ");
-                            name_lines.push((l.x, l.y, name_part));
-                            hp_lines.push(HpCandidate {
-                                x: (l.x + l.w * 0.8).min(0.97),
-                                y: l.y,
-                                h: l.h,
-                                hp,
-                            });
-                            continue;
-                        }
-                    }
+                if let Some(hp) = parse_ocr_hp_token(last) {
+                    let name_part = parts[..parts.len() - 1].join(" ");
+                    name_lines.push((l.x, l.y, name_part));
+                    hp_lines.push(HpCandidate {
+                        x: (l.x + l.w * 0.8).min(0.97),
+                        y: l.y,
+                        h: l.h,
+                        hp,
+                    });
+                    continue;
                 }
             }
         }
@@ -487,14 +672,25 @@ fn extract_lobby_hp(
                         return false;
                     }
                     if let Some(prev) = prev_self {
-                        // Allow any downward drop (including returning from alt-tab) and heals up to +35
-                        c.hp <= prev + 35
+                        // Enforce both upper bound (heals up to +35) and plausible lower bound
+                        // (rejects 100 -> 10 truncation and Stage 1 stray digit glitches like 7)
+                        c.hp <= prev + 35 && prev - c.hp <= max_self_drop
+                    } else if is_stage1 {
+                        c.hp >= 50
                     } else {
                         true
                     }
                 })
                 .max_by(|(_, a), (_, b)| {
-                    a.h.partial_cmp(&b.h).unwrap_or(std::cmp::Ordering::Equal)
+                    if let Some(prev) = prev_self {
+                        // Prefer candidate closest to previous HP when multiple enlarged numbers exist
+                        (prev - b.hp)
+                            .abs()
+                            .cmp(&(prev - a.hp).abs())
+                            .then_with(|| a.h.partial_cmp(&b.h).unwrap_or(std::cmp::Ordering::Equal))
+                    } else {
+                        a.h.partial_cmp(&b.h).unwrap_or(std::cmp::Ordering::Equal)
+                    }
                 });
 
             if let Some((idx, cand)) = enlarged_self {
@@ -512,7 +708,13 @@ fn extract_lobby_hp(
         }
         let player_match = lobby_players.iter().find(|p| {
             let pn = norm_name(&short_name(p));
-            !pn.is_empty() && (nn.contains(&pn) || (nn.len() >= 3 && pn.contains(&nn)))
+            if pn.is_empty() {
+                return false;
+            }
+            if nn.contains(&pn) || (nn.len() >= 3 && pn.contains(&nn)) {
+                return true;
+            }
+            nn.len() >= 5 && pn.len() >= 5 && tokens_similar(&nn, &pn)
         });
         let display = match player_match {
             Some(p) => short_name(p),
@@ -555,14 +757,14 @@ fn extract_lobby_hp(
         if let Some(prev_self) = prev_lobby_hp.get(self_short).copied() {
             if unmatched_hps.len() == 1 {
                 let hp = unmatched_hps[0];
-                if hp <= prev_self + 35 && prev_self - hp <= 45 {
+                if hp <= prev_self + 35 && prev_self - hp <= max_self_drop {
                     matched.insert(self_short.to_string(), hp);
                 }
             } else {
                 let best_sane = unmatched_hps
                     .iter()
                     .copied()
-                    .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= 35)
+                    .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= max_self_drop.min(35))
                     .min_by_key(|&hp| {
                         let up_penalty = if hp > prev_self { 100 } else { 0 };
                         up_penalty + (prev_self - hp).abs()
@@ -574,9 +776,9 @@ fn extract_lobby_hp(
             }
         } else if let Some(&hp) = unmatched_hps
             .iter()
-            .filter(|&&hp| hp >= 10)
+            .filter(|&&hp| if is_stage1 { hp >= 50 } else { hp >= 10 })
             .max()
-            .or_else(|| unmatched_hps.first())
+            .or_else(|| if is_stage1 { None } else { unmatched_hps.first() })
         {
             matched.insert(self_short.to_string(), hp);
         }
@@ -591,10 +793,21 @@ fn extract_lobby_hp(
         .filter_map(|p| {
             let name = short_name(p);
             let is_self = !self_norm.is_empty() && norm_name(&name) == self_norm;
-            let hp = match matched.get(&name).copied().or_else(|| prev_lobby_hp.get(&name).copied()) {
-                Some(v) => v,
+            let raw_hp = matched.get(&name).copied();
+            let prev_hp = prev_lobby_hp.get(&name).copied();
+            let hp = match (raw_hp, prev_hp) {
+                (Some(cur), Some(prev)) => {
+                    // Reject single-tick OCR truncation like 100 -> 10 or Stage 1 impossible drops
+                    if (is_stage1 && prev >= 80 && cur < 50) || (prev >= 70 && prev - cur > 50) {
+                        prev
+                    } else {
+                        cur
+                    }
+                }
+                (Some(cur), None) => cur,
+                (None, Some(prev)) => prev,
                 // Never fabricate 100 HP for unobserved players (avoids skewing lobby avg / mid-game join)
-                None => return None,
+                (None, None) => return None,
             };
             let hp_delta = prev_lobby_hp.get(&name).map(|prev| hp - *prev);
             Some(LobbyHpSnapshot {
@@ -948,7 +1161,7 @@ async fn capture_round_tick_internal(
             let lv = extract_level(&p.lines);
             let xp = extract_xp(&p.lines);
             let shop = extract_shop_tokens(&p.lines);
-            let lhp = extract_lobby_hp(&p.lines, &lobby_players, &self_short, &prev_lobby);
+            let lhp = extract_lobby_hp_for_stage(&p.lines, &lobby_players, &self_short, &prev_lobby, st.as_deref());
             (st, opp, g, lv, xp, shop, lhp, p.portrait_patches, p.lines)
         }
         Some(p) => {
@@ -1050,23 +1263,18 @@ async fn capture_round_tick_internal(
     }
 
     let mut lobby_hp = lobby_hp;
-    let self_hp = live_snap
+    let raw_self_hp = live_snap
         .self_hp
         .or_else(|| lobby_hp.iter().find(|x| x.is_self).map(|x| x.hp));
-    if let Some(hp) = self_hp {
-        if let Some(self_entry) = lobby_hp.iter_mut().find(|x| x.is_self) {
-            self_entry.hp = hp;
-            self_entry.eliminated = hp <= 0;
-        }
-    }
-
-    let gold = live_snap.gold.or(ocr_gold);
+    let raw_gold = live_snap.gold.or(ocr_gold);
     let level = live_snap.level.or(ocr_level);
     let tick_now = now_ms();
 
-    // Update in-memory state: track stage transitions, per-stage HP baseline, level-ups, and rerolls
-    let (hp_delta, result, retro_patch, roll_count, leveled_up, changed, is_new_stage) = {
+    // Update in-memory state: sanitize HP/gold glitches, track stage transitions, level-ups, and rerolls
+    let (self_hp, gold, hp_delta, result, retro_patch, roll_count, leveled_up, changed, is_new_stage) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut eff_self_hp = raw_self_hp;
+        let mut eff_gold = raw_gold;
         let mut cur_hp_delta: Option<i64> = None;
         let mut cur_result = if is_pve {
             "PVE".to_string()
@@ -1084,12 +1292,31 @@ async fn capture_round_tick_internal(
             let stage_changed = st.last_stage.as_deref() != Some(&stage);
             new_stage = stage_changed;
 
+            // Only sanitize OCR-sourced values (Live Client API is already exact)
+            eff_self_hp = if live_snap.self_hp.is_some() {
+                raw_self_hp
+            } else {
+                sanitize_self_hp(st, &stage, tick_now, raw_self_hp)
+            };
+            eff_gold = if live_snap.gold.is_some() {
+                raw_gold
+            } else {
+                sanitize_self_gold(st, &stage, tick_now, raw_gold)
+            };
+
+            if let Some(hp) = eff_self_hp {
+                if let Some(self_entry) = lobby_hp.iter_mut().find(|x| x.is_self) {
+                    self_entry.hp = hp;
+                    self_entry.eliminated = hp <= 0;
+                }
+            }
+
             let (delta, res, retro) = resolve_round_hp_and_result(
                 st,
                 &stage,
                 stage_changed,
                 tick_now,
-                self_hp,
+                eff_self_hp,
                 &mut lobby_hp,
             );
             cur_hp_delta = delta;
@@ -1106,7 +1333,7 @@ async fn capture_round_tick_internal(
                 &shop_tokens,
                 &st.last_shop_tokens,
                 &st.prev_shop_tokens,
-                gold,
+                eff_gold,
                 st.last_self_gold,
                 tick_now,
                 st.last_roll_at_ms,
@@ -1119,7 +1346,7 @@ async fn capture_round_tick_internal(
                 st.last_shop_tokens = shop_tokens.clone();
             }
 
-            if let Some(g) = gold {
+            if let Some(g) = eff_gold {
                 st.last_self_gold = Some(g);
             }
 
@@ -1132,10 +1359,18 @@ async fn capture_round_tick_internal(
                 st.last_self_level = Some(lv);
             }
 
-            if let Some(hp) = self_hp {
-                st.last_self_hp = Some(hp);
+            // Do not overwrite `last_self_hp` if an early-stage drop is still being held for confirmation
+            if let Some(hp) = eff_self_hp {
+                let held_drop = st.pending_hp_drop.is_some()
+                    && st.stage_start_hp.map(|s| hp < s).unwrap_or(false);
+                if !held_drop {
+                    st.last_self_hp = Some(hp);
+                }
             }
             for entry in &lobby_hp {
+                if entry.is_self && st.pending_hp_drop.is_some() {
+                    continue;
+                }
                 st.last_lobby_hp.insert(entry.name.clone(), entry.hp);
             }
             cur_rolls = st.stage_roll_count;
@@ -1149,14 +1384,14 @@ async fn capture_round_tick_internal(
                 .join(",");
             let sig = format!(
                 "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
-                stage, cur_result, opponent, self_hp, cur_hp_delta, gold, level, xp_text, cur_rolls, cur_lv_up, lobby_sig
+                stage, cur_result, opponent, eff_self_hp, cur_hp_delta, eff_gold, level, xp_text, cur_rolls, cur_lv_up, lobby_sig
             );
             is_dirty = st.last_persisted_sig != sig;
             if is_dirty {
                 st.last_persisted_sig = sig;
             }
         }
-        (cur_hp_delta, cur_result, cur_retro, cur_rolls, cur_lv_up, is_dirty, new_stage)
+        (eff_self_hp, eff_gold, cur_hp_delta, cur_result, cur_retro, cur_rolls, cur_lv_up, is_dirty, new_stage)
     };
 
     // Retroactively settle previous PvP round if late combat damage landed right after stage rollover
@@ -1425,6 +1660,247 @@ pub fn get_active_session_id() -> Option<String> {
         .lock()
         .ok()
         .and_then(|g| g.as_ref().and_then(|s| s.session_id.clone()))
+}
+
+fn default_slot_anchor_x(slot_index: usize) -> f64 {
+    match slot_index {
+        0 => 0.27,
+        1 => 0.50,
+        _ => 0.73,
+    }
+}
+
+/// Merge a newly scanned augment offering into `choice`, tracking initial offers vs per-slot rerolls.
+/// Returns `true` if `choice` changed.
+fn merge_augment_offer_slots(
+    choice: &mut RoundAugmentChoice,
+    slots: &[DetectedAugmentSlot],
+) -> bool {
+    let mut changed = false;
+    let mut current_final_slots = Vec::with_capacity(slots.len());
+
+    for slot in slots {
+        let api_name = slot
+            .matched_api_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| slot.raw_text.trim())
+            .to_string();
+        if api_name.is_empty() {
+            continue;
+        }
+        current_final_slots.push(api_name.clone());
+
+        let already_recorded = choice
+            .offered
+            .iter()
+            .any(|o| o.api_name.eq_ignore_ascii_case(&api_name));
+        if !already_recorded {
+            let prev_in_slot = choice
+                .offered
+                .iter()
+                .filter(|o| o.slot_index == slot.index)
+                .count();
+            choice.offered.push(RoundAugmentOption {
+                api_name,
+                name_vi: if slot.name_vi.is_empty() {
+                    slot.name_en.clone()
+                } else {
+                    slot.name_vi.clone()
+                },
+                name_en: if slot.name_en.is_empty() {
+                    slot.name_vi.clone()
+                } else {
+                    slot.name_en.clone()
+                },
+                icon: slot.icon.clone(),
+                rarity: slot.rarity.clone(),
+                tier: slot.tier.clone(),
+                slot_index: slot.index,
+                rerolled: prev_in_slot > 0,
+                roll_step: prev_in_slot,
+            });
+            changed = true;
+        }
+    }
+
+    if !current_final_slots.is_empty() && choice.final_slots != current_final_slots {
+        choice.final_slots = current_final_slots;
+        changed = true;
+    }
+
+    changed
+}
+
+/// Infer which augment card the player clicked based on cursor position right as the selection closes.
+fn infer_picked_augment_from_cursor<'a>(
+    anchors: &'a [AugmentSlotAnchor],
+    cursor_xy: (i32, i32),
+    win_rect: (i32, i32, i32, i32),
+) -> Option<&'a AugmentSlotAnchor> {
+    let (wx, wy, ww, wh) = win_rect;
+    if ww <= 100 || wh <= 100 || anchors.is_empty() {
+        return None;
+    }
+    let nx = (cursor_xy.0 - wx) as f64 / ww as f64;
+    let ny = (cursor_xy.1 - wy) as f64 / wh as f64;
+    // Only infer a pick if the cursor is inside the augment cards band on screen
+    if !(0.08..=0.92).contains(&nx) || !(0.18..=0.84).contains(&ny) {
+        return None;
+    }
+    anchors
+        .iter()
+        .filter(|a| (nx - a.anchor_x).abs() <= 0.16 && (ny - a.anchor_y).abs() <= 0.34)
+        .min_by(|a, b| {
+            let da = (nx - a.anchor_x).abs();
+            let db = (nx - b.anchor_x).abs();
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+}
+
+/// Record offered/rerolled augments detected by `augment_scanner` onto the current round.
+pub fn record_augment_offer(app: &AppHandle, payload: &AugmentScanPayload) {
+    if payload.kind != "augment" || payload.slots.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    let (session_id, started_at, need_session_upsert, stage, choice_snapshot) = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let st = guard.get_or_insert_with(|| ActiveTrackerState {
+            session_id: Some(format!("sess_{}", now)),
+            started_at: now,
+            ..Default::default()
+        });
+        let sid = st
+            .session_id
+            .get_or_insert_with(|| format!("sess_{}", now))
+            .clone();
+        let need_upsert = !st.session_persisted;
+        if need_upsert {
+            st.session_persisted = true;
+        }
+        let stage = st.last_stage.clone().unwrap_or_else(|| "2-1".to_string());
+        let pending = match st.active_augment_round.as_mut() {
+            Some(p) if p.stage == stage => p,
+            _ => {
+                st.active_augment_round = Some(PendingAugmentRound {
+                    stage: stage.clone(),
+                    choice: RoundAugmentChoice::default(),
+                    last_anchors: Vec::new(),
+                });
+                st.active_augment_round.as_mut().unwrap()
+            }
+        };
+
+        let changed = merge_augment_offer_slots(&mut pending.choice, &payload.slots);
+        pending.last_anchors = payload
+            .slots
+            .iter()
+            .filter_map(|s| {
+                let api = s
+                    .matched_api_name
+                    .as_deref()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(|| s.raw_text.trim())
+                    .to_string();
+                if api.is_empty() {
+                    return None;
+                }
+                Some(AugmentSlotAnchor {
+                    anchor_x: s.anchor_x.unwrap_or_else(|| default_slot_anchor_x(s.index)),
+                    anchor_y: s.anchor_y.unwrap_or(0.50),
+                    api_name: api,
+                    name_vi: if s.name_vi.is_empty() {
+                        s.name_en.clone()
+                    } else {
+                        s.name_vi.clone()
+                    },
+                    name_en: if s.name_en.is_empty() {
+                        s.name_vi.clone()
+                    } else {
+                        s.name_en.clone()
+                    },
+                })
+            })
+            .collect();
+
+        let snap = if changed {
+            Some(pending.choice.clone())
+        } else {
+            None
+        };
+        (sid, st.started_at, need_upsert, stage, snap)
+    };
+
+    let state = app.state::<AppState>();
+    if need_session_upsert {
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::upsert_round_session(&conn, &session_id, "", started_at, &[]);
+        }
+    }
+
+    if let Some(choice) = choice_snapshot {
+        hlog!(
+            "RoundTracker: augment offer on {} ({} total seen, final={:?})",
+            stage,
+            choice.offered.len(),
+            choice.final_slots
+        );
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::upsert_round_augment_choice(&conn, &session_id, &stage, &choice, now);
+        }
+        let _ = app.emit("round-tracker-updated", &session_id);
+    }
+}
+
+/// Finalize the active augment selection when the augment cards disappear, inferring the picked
+/// augment from cursor position inside the TFT window when possible.
+pub fn finalize_augment_selection(app: &AppHandle) {
+    let cursor = overlay::get_cursor_screen_pos();
+    let win_rect = process_watcher::get_tft_window_rect()
+        .map(|r| (r.x, r.y, r.width, r.height));
+
+    let finalized: Option<(String, String, RoundAugmentChoice)> = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let st = match guard.as_mut() {
+            Some(s) => s,
+            None => return,
+        };
+        let Some(mut pending) = st.active_augment_round.take() else {
+            return;
+        };
+        let Some(sid) = st.session_id.clone() else {
+            return;
+        };
+        if pending.choice.picked_api_name.is_none() {
+            if let (Some(cxy), Some(rect)) = (cursor, win_rect) {
+                if let Some(picked) =
+                    infer_picked_augment_from_cursor(&pending.last_anchors, cxy, rect)
+                {
+                    pending.choice.picked_api_name = Some(picked.api_name.clone());
+                    pending.choice.picked_name_vi = Some(picked.name_vi.clone());
+                    pending.choice.picked_name_en = Some(picked.name_en.clone());
+                    pending.choice.picked_source = Some("cursor".to_string());
+                }
+            }
+        }
+        Some((sid, pending.stage, pending.choice))
+    };
+
+    if let Some((session_id, stage, choice)) = finalized {
+        hlog!(
+            "RoundTracker: finalized augment selection on {} (offered={}, picked={:?}, source={:?})",
+            stage,
+            choice.offered.len(),
+            choice.picked_api_name,
+            choice.picked_source
+        );
+        let state = app.state::<AppState>();
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::upsert_round_augment_choice(&conn, &session_id, &stage, &choice, now_ms());
+        }
+        let _ = app.emit("round-tracker-updated", &session_id);
+    }
 }
 
 /// Spawn background round tracker that automatically records round telemetry while TFT is running.
@@ -1922,5 +2398,265 @@ mod tests {
         let snaps = extract_lobby_hp(&payload.lines, &lobby, "bear1", &HashMap::new());
         let self_snap = snaps.iter().find(|s| s.is_self).expect("self_snap missing");
         assert_eq!(self_snap.hp, 98, "expected enlarged self HP 98 from overlay-augments.jpg");
+    }
+
+    fn mock_slot(index: usize, api: &str, name_vi: &str, rarity: &str, tier: &str, ax: f64) -> DetectedAugmentSlot {
+        DetectedAugmentSlot {
+            index,
+            raw_text: name_vi.to_string(),
+            confidence: 0.96,
+            matched_api_name: Some(api.to_string()),
+            name_vi: name_vi.to_string(),
+            name_en: api.to_string(),
+            icon: String::new(),
+            rarity: rarity.to_string(),
+            tier: tier.to_string(),
+            stage_2_1: None,
+            stage_3_2: None,
+            stage_4_2: None,
+            category: "Econ".to_string(),
+            notes: String::new(),
+            related_comps: vec![],
+            popular_units: vec![],
+            avg_placement: None,
+            match_score: 0.98,
+            anchor_x: Some(ax),
+            anchor_y: Some(0.50),
+        }
+    }
+
+    #[test]
+    fn merge_augment_offer_tracks_initial_and_per_slot_rerolls_without_duplicates() {
+        let mut choice = RoundAugmentChoice::default();
+        let wave1 = vec![
+            mock_slot(0, "TFT_Augment_RichGetRicher", "Giàu Càng Thêm Giàu", "Gold", "A", 0.27),
+            mock_slot(1, "TFT_Augment_TradeSector", "Khu Giao Dịch", "Gold", "S", 0.50),
+            mock_slot(2, "TFT_Augment_PandorasItems", "Hộp Pandora", "Gold", "B", 0.73),
+        ];
+        assert!(merge_augment_offer_slots(&mut choice, &wave1));
+        assert_eq!(choice.offered.len(), 3);
+        assert!(choice.offered.iter().all(|o| !o.rerolled && o.roll_step == 0));
+
+        // Duplicate scan tick with identical slots must be idempotent
+        assert!(!merge_augment_offer_slots(&mut choice, &wave1));
+        assert_eq!(choice.offered.len(), 3);
+
+        // Player rerolls slot 0 and slot 2
+        let wave2 = vec![
+            mock_slot(0, "TFT_Augment_MetabolicAccelerator", "Trao Đổi Chất", "Gold", "A", 0.27),
+            mock_slot(1, "TFT_Augment_TradeSector", "Khu Giao Dịch", "Gold", "S", 0.50),
+            mock_slot(2, "TFT_Augment_CelestialBlessing2", "Phước Lành Vũ Trụ II", "Gold", "A", 0.73),
+        ];
+        assert!(merge_augment_offer_slots(&mut choice, &wave2));
+        assert_eq!(choice.offered.len(), 5);
+        assert_eq!(choice.final_slots, vec![
+            "TFT_Augment_MetabolicAccelerator",
+            "TFT_Augment_TradeSector",
+            "TFT_Augment_CelestialBlessing2",
+        ]);
+        let rerolled_slot0 = choice.offered.iter().find(|o| o.api_name == "TFT_Augment_MetabolicAccelerator").unwrap();
+        assert_eq!(rerolled_slot0.slot_index, 0);
+        assert!(rerolled_slot0.rerolled);
+        assert_eq!(rerolled_slot0.roll_step, 1);
+    }
+
+    #[test]
+    fn infer_picked_augment_from_cursor_maps_card_band_and_ignores_outside() {
+        let anchors = vec![
+            AugmentSlotAnchor {
+                anchor_x: 0.27,
+                anchor_y: 0.50,
+                api_name: "AugA".into(),
+                name_vi: "Lõi A".into(),
+                name_en: "Aug A".into(),
+            },
+            AugmentSlotAnchor {
+                anchor_x: 0.50,
+                anchor_y: 0.50,
+                api_name: "AugB".into(),
+                name_vi: "Lõi B".into(),
+                name_en: "Aug B".into(),
+            },
+            AugmentSlotAnchor {
+                anchor_x: 0.73,
+                anchor_y: 0.50,
+                api_name: "AugC".into(),
+                name_vi: "Lõi C".into(),
+                name_en: "Aug C".into(),
+            },
+        ];
+        let rect = (0, 0, 1920, 1080);
+        // Middle card click
+        let mid = infer_picked_augment_from_cursor(&anchors, (960, 540), rect).unwrap();
+        assert_eq!(mid.api_name, "AugB");
+        // Right card click
+        let right = infer_picked_augment_from_cursor(&anchors, (1410, 560), rect).unwrap();
+        assert_eq!(right.api_name, "AugC");
+        // Cursor at bottom shop bar (outside card band) -> None
+        assert!(infer_picked_augment_from_cursor(&anchors, (960, 1020), rect).is_none());
+    }
+
+    #[test]
+    fn db_round_augment_choice_persists_and_survives_round_updates() {
+        let conn = db::init_database(":memory:").expect("init in-memory db");
+        db::upsert_round_session(&conn, "sess_aug_test", "Bear#VN2", 1_700_000_000_000, &[]).unwrap();
+
+        let mut choice = RoundAugmentChoice::default();
+        let wave = vec![
+            mock_slot(0, "AugA", "Lõi A", "Gold", "S", 0.27),
+            mock_slot(1, "AugB", "Lõi B", "Gold", "A", 0.50),
+        ];
+        merge_augment_offer_slots(&mut choice, &wave);
+        db::upsert_round_augment_choice(&conn, "sess_aug_test", "2-1", &choice, 1_700_000_010_000).unwrap();
+
+        // Subsequent normal round tick on 2-1 must preserve augment_choice_json
+        db::upsert_match_round(
+            &conn,
+            "sess_aug_test",
+            "2-1",
+            "WIN",
+            "Enemy1",
+            Some(100),
+            Some(0),
+            Some(12),
+            Some(4),
+            "2/6",
+            0,
+            true,
+            &[],
+            1_700_000_020_000,
+        )
+        .unwrap();
+
+        // Manually pick AugB
+        assert!(db::set_round_picked_augment(
+            &conn,
+            "sess_aug_test",
+            "2-1",
+            Some("AugB"),
+            Some("Lõi B"),
+            Some("AugB"),
+            Some("manual"),
+        )
+        .unwrap());
+
+        let sess = db::get_round_session_by_id(&conn, "sess_aug_test").unwrap().unwrap();
+        assert_eq!(sess.rounds.len(), 1);
+        let aug = sess.rounds[0].augment_choice.as_ref().expect("augment_choice preserved");
+        assert_eq!(aug.offered.len(), 2);
+        assert_eq!(aug.picked_api_name.as_deref(), Some("AugB"));
+        assert_eq!(aug.picked_source.as_deref(), Some("manual"));
+    }
+
+    #[test]
+    fn vietnamese_names_match_without_diacritics_in_sidebar() {
+        let lobby = vec![
+            "Phú Búa#VN2".to_string(),
+            "Chú Luffy#VN2".to_string(),
+            "Hi Im Thuận#VN2".to_string(),
+            "bear1#6969".to_string(),
+        ];
+        // Vision OCR strips Vietnamese accents ("Phu Bua", "Chu Luffy", "Hi Im Thuan")
+        let lines = vec![
+            line_h("Phu Bua", 0.87, 0.20, 0.014),
+            line_h("100", 0.95, 0.20, 0.014),
+            line_h("Chu Luffy", 0.87, 0.30, 0.014),
+            line_h("96", 0.95, 0.30, 0.014),
+            line_h("Hi Im Thuan", 0.87, 0.40, 0.014),
+            line_h("92", 0.95, 0.40, 0.014),
+            line_h("100", 0.935, 0.50, 0.028),
+        ];
+        let snaps = extract_lobby_hp_for_stage(&lines, &lobby, "bear1", &HashMap::new(), Some("1-4"));
+        assert_eq!(snaps.len(), 4);
+        assert!(snaps.iter().any(|s| s.name == "Phú Búa" && s.hp == 100));
+        assert!(snaps.iter().any(|s| s.name == "Chú Luffy" && s.hp == 96));
+        assert!(snaps.iter().any(|s| s.name == "Hi Im Thuận" && s.hp == 92));
+        assert!(snaps.iter().any(|s| s.is_self && s.hp == 100));
+    }
+
+    #[test]
+    fn stage1_hp_rejects_100_to_7_and_100_to_10_ocr_truncation() {
+        let lobby = vec!["AIM Studio#VN2".to_string(), "bear1#6969".to_string()];
+        let mut prev = HashMap::new();
+        prev.insert("AIM Studio".to_string(), 100);
+        prev.insert("bear1".to_string(), 100);
+
+        // Stage 1-2: OCR misreads enlarged self HP "100" as "7" (or "10")
+        let lines_glitch7 = vec![
+            line_h("AIM Studio", 0.87, 0.20, 0.014),
+            line_h("100", 0.95, 0.20, 0.014),
+            line_h("7", 0.935, 0.50, 0.028),
+        ];
+        let snaps = extract_lobby_hp_for_stage(&lines_glitch7, &lobby, "bear1", &prev, Some("1-2"));
+        let self_snap = snaps.iter().find(|s| s.is_self).unwrap();
+        assert_eq!(self_snap.hp, 100, "Stage 1-2 must reject 100 -> 7 glitch and preserve 100");
+
+        let lines_glitch10 = vec![
+            line_h("AIM Studio", 0.87, 0.20, 0.014),
+            line_h("10", 0.95, 0.20, 0.014), // opponent also truncated 100 -> 10
+            line_h("10", 0.935, 0.50, 0.028),
+        ];
+        let snaps2 = extract_lobby_hp_for_stage(&lines_glitch10, &lobby, "bear1", &prev, Some("1-4"));
+        assert_eq!(snaps2.iter().find(|s| s.is_self).unwrap().hp, 100);
+        assert_eq!(snaps2.iter().find(|s| s.name == "AIM Studio").unwrap().hp, 100);
+    }
+
+    #[test]
+    fn sanitize_self_hp_blocks_single_frame_39_to_9_glitch_and_confirms_real_heal() {
+        let mut st = ActiveTrackerState::default();
+        st.last_self_hp = Some(39);
+
+        // Single-frame OCR truncation 39 -> 9 on Stage 5-1 must be held at 39
+        assert_eq!(sanitize_self_hp(&mut st, "5-1", 10_000, Some(9)), Some(39));
+        // Even 1000ms later (inside Swift 1.2s cache), still held
+        assert_eq!(sanitize_self_hp(&mut st, "5-1", 11_000, Some(9)), Some(39));
+        // Next fresh frame recovers to 39
+        assert_eq!(sanitize_self_hp(&mut st, "5-1", 12_500, Some(39)), Some(39));
+
+        // Real heal (+30 Tiny Titans) confirmed after >= 1300ms
+        assert_eq!(sanitize_self_hp(&mut st, "3-2", 20_000, Some(69)), Some(39));
+        assert_eq!(sanitize_self_hp(&mut st, "3-2", 21_500, Some(69)), Some(69));
+        st.last_self_hp = Some(69);
+
+        // Even a small 1-frame drop (-12 HP) must wait >= 1300ms before being accepted
+        assert_eq!(sanitize_self_hp(&mut st, "3-3", 30_000, Some(57)), Some(69));
+        assert_eq!(sanitize_self_hp(&mut st, "3-3", 31_000, Some(57)), Some(69));
+        assert_eq!(sanitize_self_hp(&mut st, "3-3", 31_500, Some(57)), Some(57));
+    }
+
+    #[test]
+    fn parse_ocr_hp_token_recovers_digit_confusions_without_matching_words() {
+        assert_eq!(parse_ocr_hp_token("100"), Some(100));
+        assert_eq!(parse_ocr_hp_token("10O"), Some(100));
+        assert_eq!(parse_ocr_hp_token("I00"), Some(100));
+        assert_eq!(parse_ocr_hp_token("l00,"), Some(100));
+        assert_eq!(parse_ocr_hp_token("OIL"), None);
+        assert_eq!(parse_ocr_hp_token("1000"), None);
+    }
+
+    #[test]
+    fn sanitize_self_gold_blocks_single_frame_92g_coin_glue_spike() {
+        let mut st = ActiveTrackerState::default();
+        st.last_self_gold = Some(2);
+
+        // Single-frame coin icon glued onto "2" -> "92" on Stage 1-4 must NOT spike to 92g
+        assert_eq!(sanitize_self_gold(&mut st, "1-4", 10_000, Some(92)), Some(2));
+        // Next frame reads normal 4g -> accepted immediately
+        assert_eq!(sanitize_self_gold(&mut st, "1-4", 11_000, Some(4)), Some(4));
+
+        // Real big cashout (+50g) sustained >= 600ms IS accepted
+        st.last_self_gold = Some(15);
+        assert_eq!(sanitize_self_gold(&mut st, "4-2", 30_000, Some(65)), Some(15));
+        assert_eq!(sanitize_self_gold(&mut st, "4-2", 30_800, Some(65)), Some(65));
+    }
+
+    #[test]
+    fn extract_gold_ignores_floating_combat_numbers_above_bench() {
+        // Floating combat damage "92" at y=0.77 must be ignored; real gold "4" at y=0.825 wins
+        let lines = vec![
+            line("92", 0.47, 0.77),
+            line("• 4", 0.436, 0.825),
+        ];
+        assert_eq!(extract_gold(&lines), Some(4));
     }
 }

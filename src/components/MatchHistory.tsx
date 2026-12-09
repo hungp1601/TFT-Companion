@@ -76,6 +76,7 @@ interface DetailedMatch {
   game_duration: number;
   traits?: MatchTrait[];
   units: MatchUnit[];
+  augments?: string[];
 }
 
 type QueueFilter = "TODAY" | "ALL" | "RANKED" | "NORMAL" | "DOUBLE_UP";
@@ -636,6 +637,10 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
             m.traits && m.traits.length > 0
               ? m.traits
               : scoreboard?.participants.find((p) => p.is_self)?.traits;
+          const selfAugments =
+            m.augments && m.augments.length > 0
+              ? m.augments
+              : scoreboard?.participants.find((p) => p.is_self)?.augments;
 
           return (
             <div key={m.match_id} className="rh-match-card-wrap">
@@ -797,7 +802,7 @@ export function MatchHistory({ onInspectPlayer }: MatchHistoryProps = {}) {
 
                 {activeDetailTab === "rounds" ? (
                   matchedSession ? (
-                    <MatchRoundDetail session={matchedSession} />
+                    <MatchRoundDetail session={matchedSession} confirmedAugments={selfAugments} />
                   ) : (
                     <div className="hex-empty-state" style={{ padding: "14px 10px", fontSize: 12 }}>
                       Chưa có dữ liệu Round Tracker cho trận này. Mở HexForge kèm quyền Screen Recording khi đang đánh TFT để tự động ghi vàng, số lần roll, máu và diễn biến từng round.

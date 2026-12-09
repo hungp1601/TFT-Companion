@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "../styles/round-history.css";
 
 export interface LobbyHpSnapshot {
@@ -7,6 +7,27 @@ export interface LobbyHpSnapshot {
   hp_delta: number | null;
   is_self: boolean;
   eliminated: boolean;
+}
+
+export interface RoundAugmentOption {
+  api_name: string;
+  name_vi: string;
+  name_en: string;
+  icon?: string;
+  rarity?: string; // "Silver" | "Gold" | "Prismatic" | "Unknown"
+  tier?: string;   // "S" | "A" | "B" | "C" | "D" | "?"
+  slot_index: number;
+  rerolled?: boolean;
+  roll_step?: number;
+}
+
+export interface RoundAugmentChoice {
+  offered: RoundAugmentOption[];
+  final_slots?: string[];
+  picked_api_name?: string | null;
+  picked_name_vi?: string | null;
+  picked_name_en?: string | null;
+  picked_source?: string | null; // "cursor" | "riot_api" | "manual"
 }
 
 export interface MatchRoundRecord {
@@ -23,6 +44,7 @@ export interface MatchRoundRecord {
   roll_count?: number;
   leveled_up?: boolean;
   lobby_hp: LobbyHpSnapshot[];
+  augment_choice?: RoundAugmentChoice | null;
   recorded_at: number;
 }
 
@@ -36,6 +58,8 @@ export interface MatchRoundSession {
   lobby_players: string[];
   rounds: MatchRoundRecord[];
 }
+
+const STANDARD_AUGMENT_STAGES = ["2-1", "3-2", "4-2"];
 
 const IconHeart = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -76,6 +100,25 @@ const IconLoss = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M18 6 6 18" />
     <path d="m6 6 12 12" />
+  </svg>
+);
+
+const IconAugment = ({ size = 12 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polygon points="12 2 20 12 12 22 4 12 12 2" />
+  </svg>
+);
+
+const IconCheck = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polyline points="20 6 9 17 4 12" />
+  </svg>
+);
+
+const IconArrowDown = () => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 5v14" />
+    <path d="m19 12-7 7-7-7" />
   </svg>
 );
 
@@ -123,7 +166,49 @@ function stageToSeq(stage: string): number {
   return s === 1 ? r - 1 : 4 + (s - 2) * 7 + (r - 1);
 }
 
-export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
+function cleanAugmentToken(tok: string): string {
+  return tok
+    .replace(/^TFT\d*_Augment_/i, "")
+    .replace(/^TFT_Augment_/i, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .trim();
+}
+
+function normAugKey(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function rarityClass(rarity?: string): string {
+  const r = (rarity || "").toLowerCase();
+  if (r.includes("prism")) return "rh-rarity-prismatic";
+  if (r.includes("gold")) return "rh-rarity-gold";
+  if (r.includes("silver")) return "rh-rarity-silver";
+  return "rh-rarity-unknown";
+}
+
+function sourceLabelVi(source?: string | null): string {
+  if (source === "riot_api") return "xác nhận từ Riot API";
+  if (source === "manual") return "đánh dấu thủ công";
+  if (source === "cursor") return "nhận diện theo vị trí chuột";
+  return "";
+}
+
+interface ResolvedAugmentView {
+  offered: RoundAugmentOption[];
+  pickedApiName: string | null;
+  pickedDisplayName: string | null;
+  pickedSource: string | null;
+  rerollCount: number;
+  rarity: string;
+}
+
+export function MatchRoundDetail({
+  session,
+  confirmedAugments,
+}: {
+  session: MatchRoundSession;
+  confirmedAugments?: string[];
+}) {
   const rounds = useMemo(
     () =>
       [...session.rounds].sort(
@@ -133,13 +218,169 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
   );
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
   const [chartMode, setChartMode] = useState<"combined" | "hp" | "gold" | "rolls">("combined");
+  const [manualPickOverride, setManualPickOverride] = useState<
+    Record<string, { api_name: string | null; name_vi: string | null; name_en: string | null; source: string | null }>
+  >({});
+  const reconciledKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setSelectedIdx(Math.max(0, rounds.length - 1));
+    setManualPickOverride({});
   }, [session.session_id]);
+
+  // Resolve augment view per stage, reconciling Riot API confirmed augments when available
+  const augmentByStage = useMemo(() => {
+    const map: Record<string, ResolvedAugmentView> = {};
+    const confirmedList = (confirmedAugments ?? []).filter(Boolean);
+    const confirmedNorms = confirmedList.map((a) => ({
+      raw: a,
+      norm: normAugKey(a),
+      cleanNorm: normAugKey(cleanAugmentToken(a)),
+    }));
+
+    for (const r of rounds) {
+      const override = manualPickOverride[r.stage];
+      const base = r.augment_choice;
+      const offered = base?.offered ?? [];
+
+      let pickedApiName = override !== undefined ? override.api_name : (base?.picked_api_name ?? null);
+      let pickedNameVi = override !== undefined ? override.name_vi : (base?.picked_name_vi ?? null);
+      let pickedNameEn = override !== undefined ? override.name_en : (base?.picked_name_en ?? null);
+      let pickedSource = override !== undefined ? override.source : (base?.picked_source ?? null);
+
+      // Reconcile against confirmed Riot API augments unless user explicitly overrode manually
+      if (confirmedNorms.length > 0 && pickedSource !== "manual") {
+        if (offered.length > 0) {
+          const matchedOpt = offered.find((opt) => {
+            const optApiNorm = normAugKey(opt.api_name);
+            const optEnNorm = normAugKey(opt.name_en);
+            return confirmedNorms.some(
+              (c) =>
+                c.norm === optApiNorm ||
+                c.cleanNorm === optEnNorm ||
+                (optApiNorm.length >= 6 && c.norm.includes(optApiNorm))
+            );
+          });
+          if (matchedOpt) {
+            pickedApiName = matchedOpt.api_name;
+            pickedNameVi = matchedOpt.name_vi || matchedOpt.name_en;
+            pickedNameEn = matchedOpt.name_en || matchedOpt.name_vi;
+            pickedSource = "riot_api";
+          }
+        } else {
+          const stdIdx = STANDARD_AUGMENT_STAGES.indexOf(r.stage);
+          if (stdIdx >= 0 && confirmedList[stdIdx]) {
+            pickedApiName = confirmedList[stdIdx];
+            pickedNameVi = cleanAugmentToken(confirmedList[stdIdx]);
+            pickedNameEn = cleanAugmentToken(confirmedList[stdIdx]);
+            pickedSource = "riot_api";
+          }
+        }
+      }
+
+      if (offered.length === 0 && !pickedApiName) continue;
+
+      const rerollCount = offered.filter((o) => o.rerolled).length;
+      const rarity =
+        offered.find((o) => o.api_name === pickedApiName)?.rarity ||
+        offered[0]?.rarity ||
+        "Unknown";
+      const pickedDisplayName =
+        pickedNameVi ||
+        pickedNameEn ||
+        (pickedApiName ? cleanAugmentToken(pickedApiName) : null);
+
+      map[r.stage] = {
+        offered,
+        pickedApiName,
+        pickedDisplayName,
+        pickedSource,
+        rerollCount,
+        rarity,
+      };
+    }
+
+    return map;
+  }, [rounds, confirmedAugments, manualPickOverride]);
+
+  // Persist Riot API reconciled picks once per (session, stage) into SQLite
+  useEffect(() => {
+    if (!(window as any).__TAURI_INTERNALS__) return;
+    for (const r of rounds) {
+      const resolved = augmentByStage[r.stage];
+      if (!resolved || resolved.pickedSource !== "riot_api" || !resolved.pickedApiName) continue;
+      if (
+        r.augment_choice?.picked_api_name === resolved.pickedApiName &&
+        r.augment_choice?.picked_source === "riot_api"
+      ) {
+        continue;
+      }
+      if (!r.augment_choice || r.augment_choice.offered.length === 0) continue;
+      const key = `${session.session_id}:${r.stage}:${resolved.pickedApiName}`;
+      if (reconciledKeysRef.current.has(key)) continue;
+      reconciledKeysRef.current.add(key);
+
+      import("@tauri-apps/api/core")
+        .then(({ invoke }) =>
+          invoke("set_round_picked_augment", {
+            sessionId: session.session_id,
+            stage: r.stage,
+            pickedApiName: resolved.pickedApiName,
+            pickedNameVi: resolved.pickedDisplayName,
+            pickedNameEn: resolved.pickedDisplayName,
+            pickedSource: "riot_api",
+          })
+        )
+        .catch(() => {});
+    }
+  }, [augmentByStage, rounds, session.session_id]);
+
+  const handleTogglePickedAugment = async (stage: string, opt: RoundAugmentOption) => {
+    const existing = augmentByStage[stage];
+    const isAlreadyPicked =
+      existing?.pickedApiName &&
+      existing.pickedApiName.toLowerCase() === opt.api_name.toLowerCase();
+
+    const nextPick = isAlreadyPicked
+      ? { api_name: null, name_vi: null, name_en: null, source: "manual" }
+      : {
+          api_name: opt.api_name,
+          name_vi: opt.name_vi || opt.name_en,
+          name_en: opt.name_en || opt.name_vi,
+          source: "manual",
+        };
+
+    setManualPickOverride((prev) => ({ ...prev, [stage]: nextPick }));
+
+    try {
+      if (!(window as any).__TAURI_INTERNALS__) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("set_round_picked_augment", {
+        sessionId: session.session_id,
+        stage,
+        pickedApiName: nextPick.api_name,
+        pickedNameVi: nextPick.name_vi,
+        pickedNameEn: nextPick.name_en,
+        pickedSource: nextPick.source,
+      });
+    } catch {
+      // Ignore outside Tauri
+    }
+  };
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, rounds.length - 1));
   const current = rounds[safeIdx];
+  const currentAugment = current ? augmentByStage[current.stage] : undefined;
+
+  const augmentRoundsList = useMemo(
+    () =>
+      rounds
+        .map((r, idx) => ({ stage: r.stage, idx, aug: augmentByStage[r.stage] }))
+        .filter((item): item is { stage: string; idx: number; aug: ResolvedAugmentView } =>
+          Boolean(item.aug)
+        ),
+    [rounds, augmentByStage]
+  );
 
   const stats = useMemo(() => {
     let wins = 0;
@@ -165,7 +406,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
   // Build SVG coordinates for Self HP, Lobby Avg HP, Self Gold, Roll counts & Level-ups
   const chart = useMemo(() => {
     const w = 680;
-    const h = 164;
+    const h = 160;
     const padL = 36;
     const padR = 36;
     const padT = 18;
@@ -285,6 +526,20 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
 
   const activeX = chart?.points[safeIdx]?.x ?? 0;
 
+  // Group current round's offered augments into 3 slot columns (0, 1, 2)
+  const slotColumns = useMemo(() => {
+    if (!currentAugment || currentAugment.offered.length === 0) return [];
+    const cols: RoundAugmentOption[][] = [[], [], []];
+    for (const opt of currentAugment.offered) {
+      const idx = Math.max(0, Math.min(2, opt.slot_index ?? 0));
+      cols[idx].push(opt);
+    }
+    for (const col of cols) {
+      col.sort((a, b) => (a.roll_step ?? 0) - (b.roll_step ?? 0));
+    }
+    return cols;
+  }, [currentAugment]);
+
   if (rounds.length === 0) {
     return (
       <div className="rh-root">
@@ -297,82 +552,140 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
 
   return (
     <div className="rh-root">
-      {/* Summary Strip */}
+      {/* Compact Flat Telemetry Summary */}
       <div className="rh-summary-bar">
-        <div className="rh-summary-pills">
-          <span className="rh-pill rh-pill-win">
+        <div className="rh-summary-metrics">
+          <span className="rh-metric rh-metric-win" title="Số round Thắng">
             <IconWin />
             <span>{stats.wins} Thắng</span>
           </span>
-          <span className="rh-pill rh-pill-loss">
+          <span className="rh-metric rh-metric-loss" title="Số round Thua">
             <IconLoss />
             <span>{stats.losses} Thua</span>
           </span>
-          {stats.pve > 0 && <span className="rh-pill">{stats.pve} PvE</span>}
-          <span className="rh-pill">{rounds.length} round</span>
+          <span className="rh-metric-sep" aria-hidden="true">·</span>
+          <span className="rh-metric rh-metric-muted">
+            {rounds.length} round{stats.pve > 0 ? ` (${stats.pve} PvE)` : ""}
+          </span>
           {stats.maxGold > 0 && (
-            <span className="rh-pill rh-pill-gold" title={`Vàng cao nhất trong trận: ${stats.maxGold}g`} aria-label={`Vàng cao nhất: ${stats.maxGold} vàng`}>
-              <IconCoin />
-              <span>Đỉnh {stats.maxGold}g</span>
-            </span>
+            <>
+              <span className="rh-metric-sep" aria-hidden="true">·</span>
+              <span className="rh-metric rh-metric-gold" title={`Vàng cao nhất trong trận: ${stats.maxGold}g`}>
+                <IconCoin />
+                <span>Đỉnh {stats.maxGold}g</span>
+              </span>
+            </>
           )}
           {stats.totalRolls > 0 && (
-            <span className="rh-pill" title={`Tổng số lần Roll đã ghi: ${stats.totalRolls}`} aria-label={`Tổng số lần Roll: ${stats.totalRolls}`}>
-              <IconRoll />
-              <span>{stats.totalRolls} roll</span>
-            </span>
+            <>
+              <span className="rh-metric-sep" aria-hidden="true">·</span>
+              <span className="rh-metric" title={`Tổng số lần Roll shop đã ghi: ${stats.totalRolls}`}>
+                <IconRoll />
+                <span>{stats.totalRolls} roll</span>
+              </span>
+            </>
           )}
           {stats.levelUpEvents.length > 0 && (
-            <span className="rh-pill" title={`Các round lên cấp: ${stats.levelUpEvents.join(", ")}`}>
-              <IconLevelUp />
-              <span>{stats.levelUpEvents.slice(-3).join(" · ")}</span>
-            </span>
+            <>
+              <span className="rh-metric-sep" aria-hidden="true">·</span>
+              <span className="rh-metric rh-metric-muted" title={`Các round lên cấp: ${stats.levelUpEvents.join(", ")}`}>
+                <IconLevelUp />
+                <span>{stats.levelUpEvents.slice(-3).join(" · ")}</span>
+              </span>
+            </>
           )}
         </div>
         {session.lobby_players.length > 0 && (
           <span className="rh-lobby-count">
-            Lobby {session.lobby_players.length} người chơi
+            Lobby {session.lobby_players.length} người
           </span>
         )}
       </div>
+
+      {/* Augment Selection Overview Strip (jump directly to 2-1 / 3-2 / 4-2) */}
+      {augmentRoundsList.length > 0 && (
+        <div className="rh-aug-overview" role="group" aria-label="Các vòng chọn lõi công nghệ">
+          <span className="rh-aug-overview-label">
+            <IconAugment size={12} />
+            <span>Lõi đã chọn:</span>
+          </span>
+          {augmentRoundsList.map(({ stage, idx, aug }) => {
+            const isSelected = idx === safeIdx;
+            const totalSeen = aug.offered.length;
+            return (
+              <button
+                key={stage}
+                type="button"
+                aria-pressed={isSelected}
+                className={`rh-aug-jump-btn ${isSelected ? "rh-aug-jump-active" : ""}`}
+                onClick={() => setSelectedIdx(idx)}
+                title={`Round ${stage}: ${
+                  aug.pickedDisplayName ? `Chọn ${aug.pickedDisplayName}` : "Chưa đánh dấu lõi chọn"
+                }${totalSeen > 0 ? ` · Đã thấy ${totalSeen} lõi` : ""}${
+                  aug.rerollCount > 0 ? ` (${aug.rerollCount} lần roll lõi)` : ""
+                }`}
+              >
+                <span className="rh-aug-jump-stage">{stage}</span>
+                <span className={rarityClass(aug.rarity)}>
+                  <IconAugment size={11} />
+                </span>
+                <span className={aug.pickedDisplayName ? "rh-aug-jump-name" : "rh-aug-jump-unpicked"}>
+                  {aug.pickedDisplayName ?? `${totalSeen} lõi (chưa chọn)`}
+                </span>
+                {aug.rerollCount > 0 && (
+                  <span className="rh-aug-jump-rolls">+{aug.rerollCount}R</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Round-by-Round Clickable Strip */}
       <div className="rh-strip" role="group" aria-label="Danh sách các round trong trận">
         {rounds.map((r, i) => {
           const res = normalizedResult(r);
           const opp = effectiveOpponent(r);
+          const hasAug = Boolean(augmentByStage[r.stage]);
           return (
-          <button
-            key={`${r.stage}-${r.id}`}
-            type="button"
-            aria-pressed={i === safeIdx}
-            className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
-            onClick={() => setSelectedIdx(i)}
-            title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
-              r.self_hp != null ? ` · ${r.self_hp} HP` : ""
-            }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}`}
-          >
-            <span className="rh-round-stage">
-              {r.stage}
-              {r.leveled_up ? " ↑" : ""}
-            </span>
-            <span className={`rh-round-res-${res}`}>
-              {resultShort(res)}
-              {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
-            </span>
-            <span className="rh-round-opp">
-              {opp ? (
-                opp
-              ) : r.self_hp != null ? (
-                <span className="rh-round-hp-inline">
-                  {r.self_hp}
-                  <IconHeart />
-                </span>
-              ) : (
-                "—"
-              )}
-            </span>
-          </button>
+            <button
+              key={`${r.stage}-${r.id}`}
+              type="button"
+              aria-pressed={i === safeIdx}
+              className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
+              onClick={() => setSelectedIdx(i)}
+              title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
+                r.self_hp != null ? ` · ${r.self_hp} HP` : ""
+              }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}${
+                hasAug ? " · Vòng chọn lõi" : ""
+              }`}
+            >
+              <span className="rh-round-stage">
+                <span>{r.stage}</span>
+                {hasAug && (
+                  <span className="rh-round-aug-mark" title="Vòng chọn lõi">
+                    <IconAugment size={10} />
+                  </span>
+                )}
+                {r.leveled_up ? "↑" : ""}
+              </span>
+              <span className={`rh-round-res-${res}`}>
+                {resultShort(res)}
+                {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
+              </span>
+              <span className="rh-round-opp">
+                {opp ? (
+                  opp
+                ) : r.self_hp != null ? (
+                  <span className="rh-round-hp-inline">
+                    {r.self_hp}
+                    <IconHeart />
+                  </span>
+                ) : (
+                  "—"
+                )}
+              </span>
+            </button>
           );
         })}
       </div>
@@ -380,7 +693,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
       {/* Pure SVG Interactive Graph (HP, Lobby Avg, Gold, Rolls) */}
       {chart && (
         <div className="rh-chart-wrap">
-          <div className="rh-chart-legend rh-chart-legend-row">
+          <div className="rh-chart-legend">
             <div className="rh-chart-legend-items">
               {(chartMode === "combined" || chartMode === "hp") && (
                 <>
@@ -430,9 +743,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 onClick={() => setChartMode("hp")}
                 title="Chỉ xem đường Máu (HP) so với TB Lobby"
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                </svg>
+                <IconHeart />
                 <span>Máu</span>
               </button>
               <button
@@ -442,10 +753,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 onClick={() => setChartMode("gold")}
                 title="Chỉ xem biểu đồ Vàng (g) mỗi round"
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 7v10M9 10h6" />
-                </svg>
+                <IconCoin />
                 <span>Vàng</span>
               </button>
               <button
@@ -455,10 +763,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 onClick={() => setChartMode("rolls")}
                 title="Chỉ xem biểu đồ số lần Roll mỗi round"
               >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                  <path d="M21 3v6h-6" />
-                </svg>
+                <IconRoll />
                 <span>Roll</span>
               </button>
             </div>
@@ -470,7 +775,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
             role="img"
             aria-label="Biểu đồ Máu, Vàng và Roll theo từng round"
           >
-            {/* Horizontal 100%, 50%, 0% guide lines + left/right axis labels */}
             {[0, 0.5, 1].map((frac, idx) => {
               const y = chart.padT + frac * chart.plotH;
               const hpVal = Math.round((1 - frac) * chart.maxHpAxis);
@@ -525,7 +829,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               );
             })}
 
-            {/* Gold bars (Combined & Gold modes) */}
             {(chartMode === "combined" || chartMode === "gold") &&
               chart.goldBars.map((b, idx) => (
                 <rect
@@ -539,7 +842,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 />
               ))}
 
-            {/* Roll bars (Dedicated Roll mode) */}
             {chartMode === "rolls" &&
               chart.rollBars.map((b) => {
                 const isSelected = b.idx === safeIdx;
@@ -583,7 +885,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 );
               })}
 
-            {/* Gold line (Dedicated Gold mode) */}
             {chartMode === "gold" && chart.goldLinePts && (
               <polyline
                 fill="none"
@@ -595,7 +896,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               />
             )}
 
-            {/* Lobby avg HP dashed polyline */}
             {(chartMode === "combined" || chartMode === "hp") && chart.avgHpPts && (
               <polyline
                 fill="none"
@@ -606,7 +906,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               />
             )}
 
-            {/* Self HP polyline */}
             {(chartMode === "combined" || chartMode === "hp") && chart.selfHpPts && (
               <polyline
                 fill="none"
@@ -618,7 +917,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               />
             )}
 
-            {/* Selected round vertical cursor */}
             <line
               x1={activeX}
               y1={chart.padT - 4}
@@ -629,7 +927,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               strokeWidth="1.2"
             />
 
-            {/* Interactive round points + level-up markers */}
             {chartMode !== "rolls" && chart.points.map((pt) => {
               const py = chartMode === "gold" ? pt.goldY : pt.hpY;
               if (py === null) return null;
@@ -686,7 +983,6 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
               );
             })}
 
-            {/* X-axis stage labels */}
             {chart.xTicks.map((tk) => (
               <text
                 key={tk.idx}
@@ -704,11 +1000,11 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
         </div>
       )}
 
-      {/* Selected Round Matchup + Full 8-Player Lobby HP */}
+      {/* Selected Round Header, Augment Roll/Pick Breakdown & 8-Player Lobby HP */}
       {current && (
         <div className="rh-detail-grid">
           <div className="rh-round-head">
-            <div className="rh-summary-pills">
+            <div className="rh-round-head-left">
               <div className="rh-nav-cluster">
                 <button
                   type="button"
@@ -722,9 +1018,7 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                     <polyline points="15 18 9 12 15 6" />
                   </svg>
                 </button>
-                <strong className="rh-nav-stage-label">
-                  Round {current.stage}
-                </strong>
+                <strong className="rh-nav-stage-label">Round {current.stage}</strong>
                 <button
                   type="button"
                   className={`hex-theme-btn ${safeIdx >= rounds.length - 1 ? "rh-nav-btn-disabled" : ""}`}
@@ -742,23 +1036,15 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                 const curRes = normalizedResult(current);
                 const curOpp = effectiveOpponent(current);
                 return (
-                  <span
-                    className={`rh-pill ${
-                      curRes === "WIN"
-                        ? "rh-pill-win"
-                        : curRes === "LOSS"
-                        ? "rh-pill-loss"
-                        : ""
-                    }`}
-                  >
+                  <span className={`rh-round-outcome rh-round-outcome-${curRes}`}>
                     {resultFullVi(curRes)}
                     {curOpp ? ` vs ${curOpp}` : ""}
                   </span>
                 );
               })()}
             </div>
-            <div className="rh-summary-pills">
-              <span className="rh-pill" title="Máu bản thân">
+            <div className="rh-round-head-stats">
+              <span className="rh-stat-inline" title="Máu bản thân">
                 <IconHeart />
                 <strong>{current.self_hp != null ? current.self_hp : "—"}</strong>
                 {typeof current.hp_delta === "number" && current.hp_delta !== 0 && (
@@ -767,25 +1053,125 @@ export function MatchRoundDetail({ session }: { session: MatchRoundSession }) {
                   </span>
                 )}
               </span>
-              <span className="rh-pill rh-pill-gold" title="Vàng hiện tại">
+              <span className="rh-stat-inline rh-stat-gold" title="Vàng hiện tại">
                 <IconCoin />
                 <strong>{current.self_gold != null ? `${current.self_gold}g` : "—"}</strong>
               </span>
               {current.self_level != null && (
-                <span className="rh-pill" title="Cấp độ & XP">
+                <span className="rh-stat-inline" title="Cấp độ & XP">
                   <IconLevelUp />
                   <strong>Lv.{current.self_level}</strong>
                   {current.xp_text ? ` (${current.xp_text})` : ""}
                 </span>
               )}
               {typeof current.roll_count === "number" && current.roll_count > 0 && (
-                <span className="rh-pill" title="Số lần Roll trong round này">
+                <span className="rh-stat-inline" title="Số lần Roll shop trong round này">
                   <IconRoll />
                   <strong>×{current.roll_count}</strong>
                 </span>
               )}
             </div>
           </div>
+
+          {/* Augment Rolls & Chosen Augment Panel */}
+          {currentAugment && (
+            <div className="rh-aug-panel">
+              <div className="rh-aug-panel-head">
+                <span className="rh-aug-panel-title">
+                  <span className={rarityClass(currentAugment.rarity)}>
+                    <IconAugment size={13} />
+                  </span>
+                  <span>Lõi công nghệ — Round {current.stage}</span>
+                </span>
+                <span className="rh-aug-panel-meta">
+                  {currentAugment.offered.length > 0 ? (
+                    <>
+                      {currentAugment.offered.length} lõi xuất hiện
+                      {currentAugment.rerollCount > 0 ? ` · ${currentAugment.rerollCount} lần roll` : ""}
+                      {" · Bấm lõi để đánh dấu đã chọn"}
+                    </>
+                  ) : (
+                    "Xác nhận từ lịch sử trận"
+                  )}
+                </span>
+              </div>
+
+              {slotColumns.length > 0 ? (
+                <div className="rh-aug-slots">
+                  {slotColumns.map((col, colIdx) => (
+                    <div key={colIdx} className="rh-aug-slot-col">
+                      <span className="rh-aug-slot-label">Ô {colIdx + 1}</span>
+                      {col.length === 0 ? (
+                        <span className="rh-empty-msg">—</span>
+                      ) : (
+                        col.map((opt, optIdx) => {
+                          const isPicked =
+                            Boolean(currentAugment.pickedApiName) &&
+                            currentAugment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
+                          const displayName = opt.name_vi || opt.name_en || cleanAugmentToken(opt.api_name);
+                          const srcNote = isPicked ? sourceLabelVi(currentAugment.pickedSource) : "";
+                          return (
+                            <div key={`${opt.api_name}-${optIdx}`}>
+                              {opt.rerolled && (
+                                <span className="rh-aug-roll-arrow">
+                                  <IconArrowDown />
+                                  <span>Roll {opt.roll_step ?? optIdx}</span>
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                aria-pressed={isPicked}
+                                className={`rh-aug-option-btn ${isPicked ? "rh-aug-option-picked" : ""}`}
+                                onClick={() => void handleTogglePickedAugment(current.stage, opt)}
+                                title={
+                                  isPicked
+                                    ? `Đã chọn: ${displayName}${srcNote ? ` (${srcNote})` : ""} — bấm lại để bỏ chọn`
+                                    : `${displayName}${opt.tier && opt.tier !== "?" ? ` · Tier ${opt.tier}` : ""} — bấm để đánh dấu là lõi đã chọn`
+                                }
+                              >
+                                <span className="rh-aug-option-main">
+                                  <span className={rarityClass(opt.rarity)}>
+                                    <IconAugment size={11} />
+                                  </span>
+                                  <span className="rh-aug-option-name">{displayName}</span>
+                                </span>
+                                <span className="rh-aug-option-right">
+                                  {opt.tier && opt.tier !== "?" && (
+                                    <span className={`rh-aug-tier-tag rh-aug-tier-${opt.tier}`}>
+                                      {opt.tier}
+                                    </span>
+                                  )}
+                                  {isPicked && (
+                                    <span className="rh-aug-picked-check" aria-label="Đã chọn">
+                                      <IconCheck />
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                currentAugment.pickedDisplayName && (
+                  <div className="rh-aug-confirmed-only">
+                    <span className="rh-aug-option-main">
+                      <span className="rh-aug-picked-check">
+                        <IconCheck />
+                      </span>
+                      <strong>{currentAugment.pickedDisplayName}</strong>
+                    </span>
+                    <span className="rh-aug-panel-meta">
+                      Chưa ghi được các lõi roll (bật Tự quét lõi khi đang chơi để ghi đủ 3 ô &amp; các lần roll)
+                    </span>
+                  </div>
+                )
+              )}
+            </div>
+          )}
 
           {current.lobby_hp.length > 0 && (
             <div className="rh-lobby-table">
