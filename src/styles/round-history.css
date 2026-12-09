@@ -8,12 +8,30 @@
 }
 
 .rh-root {
+  --rh-gold-line: #0284c7;
+  --rh-gold-bar: rgba(14, 165, 233, 0.26);
+  --rh-gold-bar-soft: rgba(14, 165, 233, 0.16);
+  --rh-roll-bar: var(--status-warn, #f59e0b);
+  --rh-roll-bar-soft: rgba(245, 158, 11, 0.52);
+  --rh-roll-label: var(--status-warn, #d97706);
+  --rh-avg-hp: var(--text-muted, #64748b);
+  --rh-grid-line: rgba(148, 163, 184, 0.22);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding: 2px 0;
   background: transparent;
   border: none;
+}
+
+.rh-empty-msg {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rh-lobby-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .rh-local-box .rh-root,
@@ -156,6 +174,17 @@
   color: var(--text-muted);
 }
 
+.rh-round-hp-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rh-round-hp-inline svg {
+  width: 10px;
+  height: 10px;
+}
+
 /* SVG Curve Chart */
 .rh-chart-wrap {
   padding: 10px 12px;
@@ -174,6 +203,22 @@
   color: var(--text-muted);
 }
 
+.rh-chart-legend-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rh-chart-legend-items {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rh-chart-filters {
+  margin: 0;
+}
+
 .rh-legend-item {
   display: inline-flex;
   align-items: center;
@@ -186,10 +231,54 @@
   border-radius: 2px;
 }
 
+.rh-swatch-hp { background: var(--accent); }
+.rh-swatch-avg { background: var(--rh-avg-hp); }
+.rh-swatch-gold { background: var(--rh-gold-line); }
+.rh-swatch-roll { background: var(--rh-roll-bar); }
+
 .rh-chart-svg {
   width: 100%;
+  max-width: 100%;
   height: auto;
   display: block;
+}
+
+.rh-svg-axis-label {
+  font-size: 10.5px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rh-svg-point-label {
+  font-size: 10px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rh-svg-interactive {
+  cursor: pointer;
+}
+
+.rh-svg-interactive:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rh-nav-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rh-nav-stage-label {
+  color: var(--text-primary);
+  min-width: 74px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.rh-nav-btn-disabled {
+  opacity: 0.35;
 }
 
 /* Selected Round Detail + Lobby HP Grid */

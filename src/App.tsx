@@ -380,9 +380,26 @@ function App() {
 
     return (
       <header className="hex-shell-header">
-        <div className="hex-shell-brand">
-          <img src="/icon.png" alt="" className="hex-shell-logo" />
-          <span className="hex-shell-title">HexForge</span>
+        <div className="hex-shell-left">
+          <div className="hex-shell-brand">
+            <img src="/icon.png" alt="" className="hex-shell-logo" />
+            <span className="hex-shell-title">HexForge</span>
+          </div>
+          <span
+            className={`hex-tft-pill ${
+              tftState === "attached"
+                ? "hex-tft-pill-ok"
+                : tftLoading
+                ? "hex-tft-pill-wait"
+                : "hex-tft-pill-idle"
+            }`}
+          >
+            {tftState === "attached"
+              ? t("status.tftReady")
+              : tftLoading
+              ? t("status.tftChecking")
+              : t("status.tftWaiting")}
+          </span>
         </div>
 
         <nav className="hex-shell-tabs" role="tablist" aria-label="Main sections">
@@ -471,21 +488,6 @@ function App() {
             <option value="vi">Tiếng Việt</option>
             <option value="en">English</option>
           </select>
-          <span
-            className={`hex-tft-pill ${
-              tftState === "attached"
-                ? "hex-tft-pill-ok"
-                : tftLoading
-                ? "hex-tft-pill-wait"
-                : "hex-tft-pill-idle"
-            }`}
-          >
-            {tftState === "attached"
-              ? t("status.tftReady")
-              : tftLoading
-              ? t("status.tftChecking")
-              : t("status.tftWaiting")}
-          </span>
           {inTauri && (
             <button
               type="button"
@@ -1098,7 +1100,7 @@ function App() {
         >
           <div className="hex-coffee-modal" onClick={(e) => e.stopPropagation()}>
             <div className="hex-coffee-head">
-              <strong>{locale === "vi" ? "Mời mình ly cà phê ☕" : "Buy Me a Coffee ☕"}</strong>
+              <strong>{locale === "vi" ? "Mời mình ly cà phê" : "Buy Me a Coffee"}</strong>
               <button
                 type="button"
                 className="hex-coffee-close"

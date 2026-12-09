@@ -31,7 +31,7 @@ export function InGameIndicator() {
         <span
           className={`hex-pulse-dot ${inGame ? "hex-pulse-green" : "hex-pulse-off"}`}
         />
-        <span style={{ color: inGame ? "#88cc88" : "#888" }}>
+        <span style={{ color: inGame ? "var(--status-ok)" : "var(--text-muted)" }}>
           {loading && !status ? "Checking..." : inGame ? "In Game" : "Lobby"}
         </span>
       </div>

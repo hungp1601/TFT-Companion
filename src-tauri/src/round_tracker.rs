@@ -38,7 +38,15 @@ struct ActiveTrackerState {
     last_stage: Option<String>,
     pending_stage: Option<String>,
     pending_stage_hits: u8,
+    stage_start_hp: Option<i64>,
+    stage_start_lobby_hp: HashMap<String, i64>,
+    stage_entered_at_ms: i64,
+    prev_stage: Option<String>,
+    prev_stage_start_hp: Option<i64>,
+    prev_stage_start_lobby_hp: HashMap<String, i64>,
     last_self_hp: Option<i64>,
+    pending_hp_drop: Option<(i64, i64)>,
+    pending_hp_heal: Option<(i64, i64)>,
     last_self_gold: Option<i64>,
     last_self_level: Option<i64>,
     stage_roll_count: i64,
@@ -176,9 +184,9 @@ fn extract_level(lines: &[BoardOcrLine]) -> Option<i64> {
 }
 
 fn extract_xp(lines: &[BoardOcrLine]) -> String {
-    // XP indicator sits next to "Cấp X" near bottom-left (x: 0.16..0.34, y: 0.76..0.88), e.g. "8/10"
+    // XP indicator sits next to "Cấp X" near bottom-left (x: 0.08..0.36, y: 0.75..0.89), e.g. "8/10"
     for line in lines {
-        if line.y < 0.75 || line.y > 0.89 || line.x < 0.16 || line.x > 0.34 {
+        if line.y < 0.75 || line.y > 0.89 || line.x < 0.08 || line.x > 0.36 {
             continue;
         }
         let cleaned = line.text.trim();
@@ -196,11 +204,21 @@ fn extract_xp(lines: &[BoardOcrLine]) -> String {
 }
 
 fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
-    // Shop champion names sit along the bottom strip (y >= 0.89, x: 0.24..0.88)
+    // Shop champion names sit along the very bottom strip (y >= 0.950, x: 0.20..0.88),
+    // below the trait rows (y ~ 0.91..0.94). Strip leading single cost-digit prefixes (e.g. "1 Udyr").
     let mut tokens: Vec<String> = lines
         .iter()
-        .filter(|l| l.y >= 0.89 && l.x >= 0.24 && l.x <= 0.88 && l.confidence >= 0.45)
-        .map(|l| norm_name(&l.text))
+        .filter(|l| l.y >= 0.950 && l.x >= 0.20 && l.x <= 0.88 && l.confidence >= 0.45)
+        .map(|l| {
+            let mut n = norm_name(&l.text);
+            if n.len() >= 4
+                && n.as_bytes()[0].is_ascii_digit()
+                && n.as_bytes()[1].is_ascii_alphabetic()
+            {
+                n = n[1..].to_string();
+            }
+            n
+        })
         .filter(|s| s.len() >= 3 && !s.chars().all(|c| c.is_ascii_digit()))
         .collect();
     tokens.sort();
@@ -287,11 +305,12 @@ fn detect_real_roll(
 }
 
 fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
-    // Gold counter sits right above the Shop bar near bottom-center (x: 0.44..0.58, y: 0.78..0.88)
-    // Note: Vision OCR often prefixes the gold coin icon as "• 39" or "0 39".
+    // Gold counter sits right above the Shop bar near bottom-center (x: 0.39..0.58, y: 0.76..0.90)
+    // across 16:9 (x~0.44..0.51), 16:10 MacBook (x~0.436), and 5:4/4:3 (x~0.422).
+    // Vision OCR often prefixes the gold coin icon as "• 39", "0 39", "9 7" or suffixes punctuation.
     let mut best: Option<(f64, i64)> = None;
     for line in lines {
-        if line.y < 0.76 || line.y > 0.90 || line.x < 0.44 || line.x > 0.57 {
+        if line.y < 0.76 || line.y > 0.90 || line.x < 0.39 || line.x > 0.58 {
             continue;
         }
         let trimmed = line.text.trim();
@@ -301,11 +320,12 @@ fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
         let num_tok = trimmed
             .split_whitespace()
             .rev()
+            .map(|tok| tok.trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';' | '•' | '*')))
             .find(|tok| !tok.is_empty() && tok.chars().all(|c| c.is_ascii_digit()));
         if let Some(tok) = num_tok {
             if let Ok(val) = tok.parse::<i64>() {
                 if (0..=250).contains(&val) {
-                    let dist = (line.x - 0.51).abs();
+                    let dist = (line.x - 0.48).abs();
                     if best.map(|(d, _)| dist < d).unwrap_or(true) {
                         best = Some((dist, val));
                     }
@@ -349,32 +369,55 @@ fn extract_opponent(
     None
 }
 
+#[derive(Debug, Clone)]
+struct HpCandidate {
+    x: f64,
+    y: f64,
+    h: f64,
+    hp: i64,
+}
+
 fn extract_lobby_hp(
     lines: &[BoardOcrLine],
     lobby_players: &[String],
     self_short: &str,
     prev_lobby_hp: &HashMap<String, i64>,
 ) -> Vec<LobbyHpSnapshot> {
-    // Right sidebar holds the 8 tactician portraits + names + HP (x >= 0.74, y: 0.10..0.90)
+    // Right sidebar holds the 8 tactician portraits + names + HP (x >= 0.74, y: 0.13..0.90).
+    // Raising y floor to 0.13 excludes the top-right 18+ warning / HUD buttons.
     let sidebar: Vec<&BoardOcrLine> = lines
         .iter()
-        .filter(|l| l.x >= 0.74 && l.y >= 0.10 && l.y <= 0.90)
+        .filter(|l| l.x >= 0.74 && l.y >= 0.13 && l.y <= 0.90)
         .collect();
 
     if sidebar.is_empty() {
         return Vec::new();
     }
 
-    let mut hp_lines: Vec<(f64, i64)> = Vec::new();
-    let mut name_lines: Vec<(f64, String)> = Vec::new();
+    let mut hp_lines: Vec<HpCandidate> = Vec::new();
+    let mut name_lines: Vec<(f64, f64, String)> = Vec::new();
     let mut matched: HashMap<String, i64> = HashMap::new();
 
     for l in &sidebar {
         let t = l.text.trim();
-        if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
-            if let Ok(hp) = t.parse::<i64>() {
+        let t_num = t.trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'));
+        if !t_num.is_empty() && t_num.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(hp) = t_num.parse::<i64>() {
                 if (0..=135).contains(&hp) {
-                    hp_lines.push((l.y, hp));
+                    // Standalone HP numbers sit on the far right (x >= 0.85), excluding the
+                    // Damage Meter (x ~ 0.75..0.84) and tiny portrait level badges (x >= 0.975, <= 10).
+                    if l.x < 0.85 {
+                        continue;
+                    }
+                    if l.x >= 0.975 && hp <= 10 && l.h < 0.022 {
+                        continue;
+                    }
+                    hp_lines.push(HpCandidate {
+                        x: l.x,
+                        y: l.y,
+                        h: l.h,
+                        hp,
+                    });
                     continue;
                 }
             }
@@ -383,12 +426,18 @@ fn extract_lobby_hp(
         let parts: Vec<&str> = t.split_whitespace().collect();
         if parts.len() >= 2 {
             if let Some(last) = parts.last() {
-                if last.chars().all(|c| c.is_ascii_digit()) {
-                    if let Ok(hp) = last.parse::<i64>() {
+                let last_num = last.trim_matches(|c: char| matches!(c, '.' | ',' | ':' | ';'));
+                if !last_num.is_empty() && last_num.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(hp) = last_num.parse::<i64>() {
                         if (0..=135).contains(&hp) {
                             let name_part = parts[..parts.len() - 1].join(" ");
-                            name_lines.push((l.y, name_part));
-                            hp_lines.push((l.y, hp));
+                            name_lines.push((l.x, l.y, name_part));
+                            hp_lines.push(HpCandidate {
+                                x: (l.x + l.w * 0.8).min(0.97),
+                                y: l.y,
+                                h: l.h,
+                                hp,
+                            });
                             continue;
                         }
                     }
@@ -396,7 +445,7 @@ fn extract_lobby_hp(
             }
         }
         if t.len() >= 2 {
-            name_lines.push((l.y, t.to_string()));
+            name_lines.push((l.x, l.y, t.to_string()));
         }
     }
 
@@ -407,12 +456,60 @@ fn extract_lobby_hp(
     let self_norm = norm_name(self_short);
     let mut used_hp_indices = std::collections::HashSet::new();
 
-    for (ny, raw_name) in &name_lines {
+    // 1. Identify YOUR OWN row FIRST using TFT's visual layout:
+    // TFT renders your own row in the right sidebar with an enlarged bold HP font (~1.6x-2.2x taller
+    // than every other player's HP) and NO name text next to it. Reserving it before matching
+    // neighbor names prevents adjacent players from stealing your HP and stops other unmatched
+    // players from hijacking your HP when you lose a round.
+    if !self_short.is_empty() && hp_lines.len() >= 2 {
+        let mut heights: Vec<f64> = hp_lines.iter().map(|c| c.h).collect();
+        heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let ref_h = if heights.len() == 2 {
+            heights[0]
+        } else {
+            heights[heights.len() / 2]
+        };
+        if ref_h > 0.001 {
+            let prev_self = prev_lobby_hp.get(self_short).copied();
+            let enlarged_self = hp_lines
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    if c.h < ref_h * 1.32 {
+                        return false;
+                    }
+                    // Self row has no real sidebar player name directly to its left (x >= 0.82);
+                    // ignore unrelated text further left (e.g. Damage Meter or Augment cards at x < 0.82).
+                    let has_adjacent_name = name_lines.iter().any(|(nx, ny, _)| {
+                        *nx >= 0.82 && (c.x - *nx) <= 0.14 && (*ny - c.y).abs() <= 0.025
+                    });
+                    if has_adjacent_name {
+                        return false;
+                    }
+                    if let Some(prev) = prev_self {
+                        // Allow any downward drop (including returning from alt-tab) and heals up to +35
+                        c.hp <= prev + 35
+                    } else {
+                        true
+                    }
+                })
+                .max_by(|(_, a), (_, b)| {
+                    a.h.partial_cmp(&b.h).unwrap_or(std::cmp::Ordering::Equal)
+                });
+
+            if let Some((idx, cand)) = enlarged_self {
+                used_hp_indices.insert(idx);
+                matched.insert(self_short.to_string(), cand.hp);
+            }
+        }
+    }
+
+    // 2. Match named lobby players to their closest unused HP line vertically
+    for (nx, ny, raw_name) in &name_lines {
         let nn = norm_name(raw_name);
         if nn.len() < 2 {
             continue;
         }
-        // Find matching lobby player
         let player_match = lobby_players.iter().find(|p| {
             let pn = norm_name(&short_name(p));
             !pn.is_empty() && (nn.contains(&pn) || (nn.len() >= 3 && pn.contains(&nn)))
@@ -421,57 +518,59 @@ fn extract_lobby_hp(
             Some(p) => short_name(p),
             None => continue,
         };
+        if matched.contains_key(&display) {
+            continue;
+        }
 
-        // Pair with closest HP line vertically (within 0.055 normalized height)
         let closest_hp = hp_lines
             .iter()
             .enumerate()
-            .filter(|(idx, (hy, _))| !used_hp_indices.contains(idx) && (*hy - *ny).abs() <= 0.055)
-            .min_by(|(_, (hy1, _)), (_, (hy2, _))| {
-                (*hy1 - *ny)
+            .filter(|(idx, c)| {
+                !used_hp_indices.contains(idx)
+                    && (c.y - *ny).abs() <= 0.045
+                    && c.x >= *nx - 0.02
+            })
+            .min_by(|(_, c1), (_, c2)| {
+                (c1.y - *ny)
                     .abs()
-                    .partial_cmp(&(*hy2 - *ny).abs())
+                    .partial_cmp(&(c2.y - *ny).abs())
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
 
-        if let Some((idx, (_, hp))) = closest_hp {
+        if let Some((idx, cand)) = closest_hp {
             used_hp_indices.insert(idx);
-            matched.insert(display, *hp);
+            matched.insert(display, cand.hp);
         }
     }
 
-    // TFT renders your own row in the right sidebar with an enlarged portrait + bold HP
-    // and NO name text next to it. Pick the best unmatched HP for `self_short` instead of
-    // blindly grabbing the first (highest-HP) unmatched line when another player's name fails OCR.
+    // 3. Fallback for `self_short` if enlarged font was not detected (e.g. 1 player visible or uniform font).
     if !self_short.is_empty() && !matched.contains_key(self_short) {
         let unmatched_hps: Vec<i64> = hp_lines
             .iter()
             .enumerate()
             .filter(|(idx, _)| !used_hp_indices.contains(idx))
-            .map(|(_, (_, hp))| *hp)
+            .map(|(_, c)| c.hp)
             .collect();
 
         if let Some(prev_self) = prev_lobby_hp.get(self_short).copied() {
-            // Prefer an unmatched HP that is <= prev_self (or at most +6 for healing augments)
-            // and within a realistic single-round loss (<= 35 HP).
-            let best_sane = unmatched_hps
-                .iter()
-                .copied()
-                .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= 35)
-                .min_by_key(|&hp| {
-                    let up_penalty = if hp > prev_self { 100 } else { 0 };
-                    up_penalty + (prev_self - hp).abs()
-                });
+            if unmatched_hps.len() == 1 {
+                let hp = unmatched_hps[0];
+                if hp <= prev_self + 35 && prev_self - hp <= 45 {
+                    matched.insert(self_short.to_string(), hp);
+                }
+            } else {
+                let best_sane = unmatched_hps
+                    .iter()
+                    .copied()
+                    .filter(|&hp| hp <= prev_self + 6 && prev_self - hp <= 35)
+                    .min_by_key(|&hp| {
+                        let up_penalty = if hp > prev_self { 100 } else { 0 };
+                        up_penalty + (prev_self - hp).abs()
+                    });
 
-            if let Some(hp) = best_sane {
-                matched.insert(self_short.to_string(), hp);
-            } else if unmatched_hps.len() == 1
-                && matched.len() >= 6
-                && unmatched_hps[0] > prev_self
-                && unmatched_hps[0] <= prev_self + 35
-            {
-                // Allow rare big-heal augments (e.g. Tiny Titans +30) only when almost all other players matched
-                matched.insert(self_short.to_string(), unmatched_hps[0]);
+                if let Some(hp) = best_sane {
+                    matched.insert(self_short.to_string(), hp);
+                }
             }
         } else if let Some(&hp) = unmatched_hps
             .iter()
@@ -489,22 +588,22 @@ fn extract_lobby_hp(
 
     let mut snapshots: Vec<LobbyHpSnapshot> = lobby_players
         .iter()
-        .map(|p| {
+        .filter_map(|p| {
             let name = short_name(p);
             let is_self = !self_norm.is_empty() && norm_name(&name) == self_norm;
-            let hp = matched
-                .get(&name)
-                .copied()
-                .or_else(|| prev_lobby_hp.get(&name).copied())
-                .unwrap_or(100);
+            let hp = match matched.get(&name).copied().or_else(|| prev_lobby_hp.get(&name).copied()) {
+                Some(v) => v,
+                // Never fabricate 100 HP for unobserved players (avoids skewing lobby avg / mid-game join)
+                None => return None,
+            };
             let hp_delta = prev_lobby_hp.get(&name).map(|prev| hp - *prev);
-            LobbyHpSnapshot {
+            Some(LobbyHpSnapshot {
                 name,
                 hp,
                 hp_delta,
                 is_self,
                 eliminated: hp <= 0,
-            }
+            })
         })
         .collect();
 
@@ -529,6 +628,7 @@ fn extract_lobby_hp(
 struct LiveClientSnapshot {
     self_riot_id: String,
     lobby_players: Vec<String>,
+    self_hp: Option<i64>,
     gold: Option<i64>,
     level: Option<i64>,
 }
@@ -581,22 +681,29 @@ async fn poll_live_client_api() -> Option<LiveClientSnapshot> {
         _ => String::new(),
     };
 
-    let (gold, level) = match active_res {
+    let (self_hp, gold, level) = match active_res {
         Ok(r) if r.status().is_success() => {
             if let Ok(v) = r.json::<serde_json::Value>().await {
+                let hp = v
+                    .get("championStats")
+                    .and_then(|cs| cs.get("currentHealth"))
+                    .and_then(|x| x.as_f64())
+                    .map(|x| x.round() as i64)
+                    .filter(|&x| (0..=135).contains(&x));
                 let g = v.get("currentGold").and_then(|x| x.as_f64()).map(|x| x.round() as i64);
                 let l = v.get("level").and_then(|x| x.as_i64());
-                (g, l)
+                (hp, g, l)
             } else {
-                (None, None)
+                (None, None, None)
             }
         }
-        _ => (None, None),
+        _ => (None, None, None),
     };
 
     Some(LiveClientSnapshot {
         self_riot_id: active_name,
         lobby_players,
+        self_hp,
         gold,
         level,
     })
@@ -749,6 +856,7 @@ async fn capture_round_tick_internal(
             LiveClientSnapshot {
                 self_riot_id: resolved_self,
                 lobby_players: fallback_lobby,
+                self_hp: None,
                 gold: None,
                 level: None,
             }
@@ -756,7 +864,7 @@ async fn capture_round_tick_internal(
     };
 
     // Ensure session exists & detect if session metadata needs persisting
-    let (session_id, session_started_at, need_session_upsert, self_short, lobby_players, prev_hp, prev_lobby) = {
+    let (session_id, session_started_at, need_session_upsert, self_short, lobby_players, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let st = guard.get_or_insert_with(|| ActiveTrackerState {
             session_id: Some(format!("sess_{}", now)),
@@ -796,7 +904,6 @@ async fn capture_round_tick_internal(
             dirty,
             st.self_short_name.clone(),
             st.lobby_players.clone(),
-            st.last_self_hp,
             st.last_lobby_hp.clone(),
         )
     };
@@ -942,39 +1049,33 @@ async fn capture_round_tick_internal(
         }
     }
 
-    let self_hp = lobby_hp.iter().find(|x| x.is_self).map(|x| x.hp);
-    let hp_delta = match (self_hp, prev_hp) {
-        (Some(cur), Some(prev)) => Some(cur - prev),
-        _ => None,
-    };
-
-    let result = if is_pve {
-        "PVE".to_string()
-    } else if is_carousel {
-        "CAROUSEL".to_string()
-    } else if let Some(delta) = hp_delta {
-        if delta < 0 {
-            "LOSS".to_string()
-        } else {
-            "WIN".to_string()
+    let mut lobby_hp = lobby_hp;
+    let self_hp = live_snap
+        .self_hp
+        .or_else(|| lobby_hp.iter().find(|x| x.is_self).map(|x| x.hp));
+    if let Some(hp) = self_hp {
+        if let Some(self_entry) = lobby_hp.iter_mut().find(|x| x.is_self) {
+            self_entry.hp = hp;
+            self_entry.eliminated = hp <= 0;
         }
-    } else {
-        "UNKNOWN".to_string()
-    };
+    }
 
     let gold = live_snap.gold.or(ocr_gold);
     let level = live_snap.level.or(ocr_level);
+    let tick_now = now_ms();
 
-    // Build compact change signature so unchanged ticks skip SQLite writes & frontend IPC events
-    let lobby_sig: String = lobby_hp
-        .iter()
-        .map(|p| format!("{}:{}", p.name, p.hp))
-        .collect::<Vec<_>>()
-        .join(",");
-
-    // Update in-memory state: track stage transitions, level-ups, and rerolls within the same stage
-    let (roll_count, leveled_up, changed, is_new_stage) = {
+    // Update in-memory state: track stage transitions, per-stage HP baseline, level-ups, and rerolls
+    let (hp_delta, result, retro_patch, roll_count, leveled_up, changed, is_new_stage) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cur_hp_delta: Option<i64> = None;
+        let mut cur_result = if is_pve {
+            "PVE".to_string()
+        } else if is_carousel {
+            "CAROUSEL".to_string()
+        } else {
+            "UNKNOWN".to_string()
+        };
+        let mut cur_retro: Option<RetroactiveRoundPatch> = None;
         let mut cur_rolls = 0;
         let mut cur_lv_up = false;
         let mut is_dirty = true;
@@ -982,6 +1083,19 @@ async fn capture_round_tick_internal(
         if let Some(st) = guard.as_mut() {
             let stage_changed = st.last_stage.as_deref() != Some(&stage);
             new_stage = stage_changed;
+
+            let (delta, res, retro) = resolve_round_hp_and_result(
+                st,
+                &stage,
+                stage_changed,
+                tick_now,
+                self_hp,
+                &mut lobby_hp,
+            );
+            cur_hp_delta = delta;
+            cur_result = res;
+            cur_retro = retro;
+
             if stage_changed {
                 st.last_stage = Some(stage.clone());
                 st.stage_roll_count = 0;
@@ -994,12 +1108,12 @@ async fn capture_round_tick_internal(
                 &st.prev_shop_tokens,
                 gold,
                 st.last_self_gold,
-                now_ms(),
+                tick_now,
                 st.last_roll_at_ms,
                 is_carousel,
             ) {
                 st.stage_roll_count += 1;
-                st.last_roll_at_ms = now_ms();
+                st.last_roll_at_ms = tick_now;
                 st.prev_shop_tokens = std::mem::replace(&mut st.last_shop_tokens, shop_tokens.clone());
             } else if st.last_shop_tokens.is_empty() && shop_tokens.len() >= 3 {
                 st.last_shop_tokens = shop_tokens.clone();
@@ -1027,26 +1141,56 @@ async fn capture_round_tick_internal(
             cur_rolls = st.stage_roll_count;
             cur_lv_up = st.stage_leveled_up;
 
+            // Build compact change signature so unchanged ticks skip SQLite writes & frontend IPC events
+            let lobby_sig: String = lobby_hp
+                .iter()
+                .map(|p| format!("{}:{}:{:?}", p.name, p.hp, p.hp_delta))
+                .collect::<Vec<_>>()
+                .join(",");
             let sig = format!(
-                "{}|{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
-                stage, result, opponent, self_hp, gold, level, xp_text, cur_rolls, cur_lv_up, lobby_sig
+                "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+                stage, cur_result, opponent, self_hp, cur_hp_delta, gold, level, xp_text, cur_rolls, cur_lv_up, lobby_sig
             );
             is_dirty = st.last_persisted_sig != sig;
             if is_dirty {
                 st.last_persisted_sig = sig;
             }
         }
-        (cur_rolls, cur_lv_up, is_dirty, new_stage)
+        (cur_hp_delta, cur_result, cur_retro, cur_rolls, cur_lv_up, is_dirty, new_stage)
     };
+
+    // Retroactively settle previous PvP round if late combat damage landed right after stage rollover
+    if let Some(patch) = retro_patch {
+        hlog!(
+            "RoundTracker: retroactive LOSS on {} (hp={}, delta={})",
+            patch.stage,
+            patch.self_hp,
+            patch.hp_delta
+        );
+        let state = app.state::<AppState>();
+        if let Ok(conn) = state.db.lock() {
+            let _ = db::patch_round_outcome(
+                &conn,
+                &session_id,
+                &patch.stage,
+                "LOSS",
+                Some(patch.self_hp),
+                Some(patch.hp_delta),
+                &patch.lobby_hp,
+            );
+        };
+        let _ = app.emit("round-tracker-updated", &session_id);
+    }
 
     // Only write to SQLite and notify WebViews when round telemetry actually changed
     if changed {
         if is_new_stage {
             hlog!(
-                "RoundTracker: stage {} (result={}, hp={:?}, gold={:?}, lv={:?}, opp='{}', lobby_hp={})",
+                "RoundTracker: stage {} (result={}, hp={:?}, delta={:?}, gold={:?}, lv={:?}, opp='{}', lobby_hp={})",
                 stage,
                 result,
                 self_hp,
+                hp_delta,
                 gold,
                 level,
                 opponent,
@@ -1069,7 +1213,7 @@ async fn capture_round_tick_internal(
                 roll_count,
                 leveled_up,
                 &lobby_hp,
-                now_ms(),
+                tick_now,
             );
         };
         let _ = app.emit("round-tracker-updated", &session_id);
@@ -1080,6 +1224,181 @@ async fn capture_round_tick_internal(
     } else {
         None
     })
+}
+
+struct RetroactiveRoundPatch {
+    stage: String,
+    self_hp: i64,
+    hp_delta: i64,
+    lobby_hp: Vec<LobbyHpSnapshot>,
+}
+
+/// Update per-stage HP baselines on `st`, compute the round's true `hp_delta` and `result`
+/// relative to `stage_start_hp` (not tick-to-tick `last_self_hp`), and detect late-arriving
+/// combat damage from `prev_stage` within the first 6s of a new stage.
+fn resolve_round_hp_and_result(
+    st: &mut ActiveTrackerState,
+    stage: &str,
+    stage_changed: bool,
+    now_ms_val: i64,
+    self_hp: Option<i64>,
+    lobby_hp: &mut [LobbyHpSnapshot],
+) -> (Option<i64>, String, Option<RetroactiveRoundPatch>) {
+    if stage_changed {
+        st.prev_stage = st.last_stage.clone();
+        st.prev_stage_start_hp = st.stage_start_hp;
+        st.prev_stage_start_lobby_hp = st.stage_start_lobby_hp.clone();
+        st.stage_entered_at_ms = now_ms_val;
+        st.stage_start_hp = st.last_self_hp.or(self_hp);
+        st.pending_hp_drop = None;
+        st.pending_hp_heal = None;
+        st.stage_start_lobby_hp = if !st.last_lobby_hp.is_empty() {
+            st.last_lobby_hp.clone()
+        } else {
+            lobby_hp.iter().map(|e| (e.name.clone(), e.hp)).collect()
+        };
+    }
+
+    if st.stage_start_hp.is_none() {
+        if let Some(hp) = self_hp {
+            st.stage_start_hp = Some(hp);
+        }
+    }
+    for entry in lobby_hp.iter() {
+        st.stage_start_lobby_hp.entry(entry.name.clone()).or_insert(entry.hp);
+    }
+
+    let elapsed_in_stage_ms = now_ms_val.saturating_sub(st.stage_entered_at_ms);
+    let mut retro_patch: Option<RetroactiveRoundPatch> = None;
+    let mut hold_unconfirmed_early_drop = false;
+
+    // Combat projectiles or the 1.2s HP OCR cache can land 0.5-5s AFTER the stage badge flips
+    // to the next round (or Carousel / PvE). Require confirmation >= 1300ms after first seeing
+    // the drop (strictly past Swift's 1.2s Strip 4 cache) so a 1-frame OCR glitch returned twice
+    // from cache can NEVER falsely patch `prev_stage` to LOSS.
+    const HP_CONFIRM_MIN_MS: i64 = 1_300;
+    if elapsed_in_stage_ms <= 8_000 {
+        if let Some(prev_stage) = st.prev_stage.clone() {
+            if !is_pve_stage(&prev_stage) && !is_carousel_stage(&prev_stage) {
+                if let (Some(cur), Some(start)) = (self_hp, st.stage_start_hp) {
+                    if cur < start {
+                        match st.pending_hp_drop {
+                            Some((pending_hp, first_ms))
+                                if pending_hp == cur
+                                    && now_ms_val.saturating_sub(first_ms) >= HP_CONFIRM_MIN_MS =>
+                            {
+                                let prev_delta = st
+                                    .prev_stage_start_hp
+                                    .map(|ps_start| cur - ps_start)
+                                    .unwrap_or(cur - start);
+                                let prev_lobby_hp: Vec<LobbyHpSnapshot> = lobby_hp
+                                    .iter()
+                                    .map(|e| {
+                                        let d = st.prev_stage_start_lobby_hp.get(&e.name).map(|s| e.hp - *s);
+                                        LobbyHpSnapshot {
+                                            name: e.name.clone(),
+                                            hp: e.hp,
+                                            hp_delta: d,
+                                            is_self: e.is_self,
+                                            eliminated: e.eliminated,
+                                        }
+                                    })
+                                    .collect();
+                                retro_patch = Some(RetroactiveRoundPatch {
+                                    stage: prev_stage,
+                                    self_hp: cur,
+                                    hp_delta: prev_delta,
+                                    lobby_hp: prev_lobby_hp,
+                                });
+                                st.stage_start_hp = Some(cur);
+                                st.pending_hp_drop = None;
+                                for entry in lobby_hp.iter() {
+                                    if let Some(s_hp) = st.stage_start_lobby_hp.get_mut(&entry.name) {
+                                        if entry.hp < *s_hp {
+                                            *s_hp = entry.hp;
+                                        }
+                                    }
+                                }
+                            }
+                            Some((pending_hp, _)) if pending_hp == cur => {
+                                // Still within 1.2s Swift cache window: hold off until an independent OCR confirms
+                                hold_unconfirmed_early_drop = true;
+                            }
+                            _ => {
+                                st.pending_hp_drop = Some((cur, now_ms_val));
+                                hold_unconfirmed_early_drop = true;
+                            }
+                        }
+                    } else {
+                        st.pending_hp_drop = None;
+                    }
+                }
+            }
+        }
+    } else {
+        st.pending_hp_drop = None;
+    }
+
+    let is_pve = is_pve_stage(stage);
+    let is_carousel = is_carousel_stage(stage);
+
+    // Pre-combat healing augments (e.g. Tiny Titans +30, Metabolic Accelerator +2) during planning
+    // raise the baseline only after >= 1300ms confirmation (strictly past Swift's 1.2s Strip 4 cache).
+    if !is_pve && !is_carousel && elapsed_in_stage_ms <= 25_000 {
+        if let (Some(cur), Some(start)) = (self_hp, st.stage_start_hp) {
+            if cur > start && cur <= start + 35 {
+                match st.pending_hp_heal {
+                    Some((pending_hp, first_ms))
+                        if pending_hp == cur
+                            && now_ms_val.saturating_sub(first_ms) >= HP_CONFIRM_MIN_MS =>
+                    {
+                        st.stage_start_hp = Some(cur);
+                        st.pending_hp_heal = None;
+                    }
+                    Some((pending_hp, _)) if pending_hp == cur => {}
+                    _ => {
+                        st.pending_hp_heal = Some((cur, now_ms_val));
+                    }
+                }
+            } else {
+                st.pending_hp_heal = None;
+            }
+        }
+    } else {
+        st.pending_hp_heal = None;
+    }
+
+    for entry in lobby_hp.iter_mut() {
+        entry.hp_delta = st.stage_start_lobby_hp.get(&entry.name).map(|start| entry.hp - *start);
+    }
+
+    let hp_delta = if hold_unconfirmed_early_drop {
+        Some(0)
+    } else {
+        match (self_hp, st.stage_start_hp) {
+            (Some(cur), Some(start)) => Some(cur - start),
+            _ => None,
+        }
+    };
+
+    let result = if is_pve {
+        "PVE".to_string()
+    } else if is_carousel {
+        "CAROUSEL".to_string()
+    } else if let Some(delta) = hp_delta {
+        if delta < 0 {
+            "LOSS".to_string()
+        } else if elapsed_in_stage_ms >= 25_000 {
+            "WIN".to_string()
+        } else {
+            // Still in planning phase: don't prematurely mark a PvP round WIN before combat
+            "UNKNOWN".to_string()
+        }
+    } else {
+        "UNKNOWN".to_string()
+    };
+
+    (hp_delta, result, retro_patch)
 }
 
 fn compute_placement(lobby_hp: &HashMap<String, i64>, self_short: &str) -> Option<i64> {
@@ -1272,5 +1591,336 @@ mod tests {
         let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &prev);
         let self_snap = snaps.iter().find(|s| s.is_self).unwrap();
         assert_eq!(self_snap.hp, 23);
+    }
+
+    fn line_h(text: &str, x: f64, y: f64, h: f64) -> BoardOcrLine {
+        BoardOcrLine {
+            text: text.to_string(),
+            x,
+            y,
+            w: 0.03,
+            h,
+            confidence: 0.95,
+        }
+    }
+
+    #[test]
+    fn extract_lobby_hp_uses_enlarged_self_font_and_ignores_damage_meter_and_level_badges() {
+        let lobby = vec![
+            "PlayerA#VN2".to_string(),
+            "PlayerB#VN2".to_string(),
+            "PlayerC#VN2".to_string(),
+            "bear1#6969".to_string(),
+        ];
+        // PlayerA's name failed OCR so their 85 HP is unmatched and equals bear1's prev HP (85).
+        // Meanwhile bear1 actually lost and dropped to 72 with TFT's enlarged bold font (h=0.028 vs 0.014).
+        // Also include noise: Vietnam 18+ badge at y=0.08, Damage Meter "84" at x=0.80, and level badge "5" at x=0.985.
+        let lines = vec![
+            line_h("18", 0.89, 0.08, 0.025),
+            line_h("84", 0.80, 0.35, 0.015),
+            line_h("85", 0.95, 0.20, 0.014),
+            line_h("5", 0.985, 0.21, 0.010),
+            line_h("PlayerB", 0.89, 0.30, 0.014),
+            line_h("80", 0.95, 0.30, 0.014),
+            line_h("PlayerC", 0.89, 0.40, 0.014),
+            line_h("76", 0.95, 0.40, 0.014),
+            line_h("72", 0.935, 0.50, 0.028), // enlarged self HP
+        ];
+        let mut prev = HashMap::new();
+        prev.insert("PlayerA".to_string(), 85);
+        prev.insert("PlayerB".to_string(), 80);
+        prev.insert("PlayerC".to_string(), 76);
+        prev.insert("bear1".to_string(), 85);
+
+        let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &prev);
+        let self_snap = snaps.iter().find(|s| s.is_self).unwrap();
+        assert_eq!(self_snap.hp, 72);
+    }
+
+    #[test]
+    fn loss_persists_across_subsequent_ticks_in_same_stage() {
+        let mut st = ActiveTrackerState::default();
+        st.last_stage = Some("1-4".into());
+        st.last_self_hp = Some(100);
+        st.last_lobby_hp.insert("bear1".into(), 100);
+
+        let snap = |hp: i64| {
+            vec![LobbyHpSnapshot {
+                name: "bear1".into(),
+                hp,
+                hp_delta: None,
+                is_self: true,
+                eliminated: hp <= 0,
+            }]
+        };
+
+        // Tick 1: enter 2-1 planning at 100 HP (UNKNOWN until combat window, not prematurely WIN)
+        let mut l1 = snap(100);
+        let (d1, r1, retro1) = resolve_round_hp_and_result(&mut st, "2-1", true, 10_000, Some(100), &mut l1);
+        st.last_stage = Some("2-1".into());
+        st.last_self_hp = Some(100);
+        st.last_lobby_hp.insert("bear1".into(), 100);
+        assert_eq!(d1, Some(0));
+        assert_eq!(r1, "UNKNOWN");
+        assert!(retro1.is_none());
+
+        // Tick 2: combat ends on 2-1, HP drops 100 -> 92
+        let mut l2 = snap(92);
+        let (d2, r2, _) = resolve_round_hp_and_result(&mut st, "2-1", false, 50_000, Some(92), &mut l2);
+        st.last_self_hp = Some(92);
+        st.last_lobby_hp.insert("bear1".into(), 92);
+        assert_eq!(d2, Some(-8));
+        assert_eq!(r2, "LOSS");
+        assert_eq!(l2[0].hp_delta, Some(-8));
+
+        // Tick 3: 1s later, still on 2-1 at 92 HP — MUST stay LOSS with delta -8 (NOT overwritten to WIN!)
+        let mut l3 = snap(92);
+        let (d3, r3, _) = resolve_round_hp_and_result(&mut st, "2-1", false, 51_000, Some(92), &mut l3);
+        assert_eq!(d3, Some(-8));
+        assert_eq!(r3, "LOSS");
+        assert_eq!(l3[0].hp_delta, Some(-8));
+
+        // Tick 4: transition to 2-2 at 92 HP — new baseline is 92, planning starts UNKNOWN
+        let mut l4 = snap(92);
+        let (d4, r4, retro4) = resolve_round_hp_and_result(&mut st, "2-2", true, 55_000, Some(92), &mut l4);
+        st.last_stage = Some("2-2".into());
+        assert_eq!(d4, Some(0));
+        assert_eq!(r4, "UNKNOWN");
+        assert!(retro4.is_none());
+
+        // Tick 5: after planning/combat (>= 25s into 2-2) with 0 HP lost -> WIN
+        let mut l5 = snap(92);
+        let (d5, r5, _) = resolve_round_hp_and_result(&mut st, "2-2", false, 85_000, Some(92), &mut l5);
+        assert_eq!(d5, Some(0));
+        assert_eq!(r5, "WIN");
+    }
+
+    #[test]
+    fn late_damage_after_stage_rollover_retroactively_patches_prev_pvp_round() {
+        let mut st = ActiveTrackerState::default();
+        st.last_stage = Some("2-3".into());
+        st.stage_start_hp = Some(92);
+        st.last_self_hp = Some(92);
+        st.stage_start_lobby_hp.insert("bear1".into(), 92);
+        st.last_lobby_hp.insert("bear1".into(), 92);
+
+        let mut l1 = vec![LobbyHpSnapshot {
+            name: "bear1".into(),
+            hp: 92,
+            hp_delta: None,
+            is_self: true,
+            eliminated: false,
+        }];
+        // Stage flips to 2-4 Carousel before HP OCR refreshes
+        let (_, r1, retro1) = resolve_round_hp_and_result(&mut st, "2-4", true, 100_000, Some(92), &mut l1);
+        st.last_stage = Some("2-4".into());
+        assert_eq!(r1, "CAROUSEL");
+        assert!(retro1.is_none());
+
+        // 1.5s into 2-4, HP OCR first sees 84 -> held to guard against 1-frame OCR glitches
+        let mut l2 = vec![LobbyHpSnapshot {
+            name: "bear1".into(),
+            hp: 84,
+            hp_delta: None,
+            is_self: true,
+            eliminated: false,
+        }];
+        let (d2, r2, retro2) = resolve_round_hp_and_result(&mut st, "2-4", false, 101_500, Some(84), &mut l2);
+        st.last_self_hp = Some(84);
+        assert_eq!(r2, "CAROUSEL");
+        assert_eq!(d2, Some(0));
+        assert!(retro2.is_none());
+
+        // 2.5s into 2-4 (only 1000ms later, still inside Swift's 1.2s cache) -> MUST STILL HOLD!
+        let mut l2b = vec![LobbyHpSnapshot {
+            name: "bear1".into(),
+            hp: 84,
+            hp_delta: None,
+            is_self: true,
+            eliminated: false,
+        }];
+        let (d2b, _, retro2b) = resolve_round_hp_and_result(&mut st, "2-4", false, 102_500, Some(84), &mut l2b);
+        assert_eq!(d2b, Some(0));
+        assert!(retro2b.is_none(), "must not confirm within 1.2s Swift OCR cache window");
+
+        // 3.0s into 2-4 (1500ms after first seeing 84, strictly past 1.2s cache) -> retroactively patches 2-3 to LOSS (-8)!
+        let mut l3 = vec![LobbyHpSnapshot {
+            name: "bear1".into(),
+            hp: 84,
+            hp_delta: None,
+            is_self: true,
+            eliminated: false,
+        }];
+        let (d3, r3, retro3) = resolve_round_hp_and_result(&mut st, "2-4", false, 103_000, Some(84), &mut l3);
+        assert_eq!(r3, "CAROUSEL");
+        assert_eq!(d3, Some(0)); // 2-4 baseline advanced cleanly to 84
+        let patch = retro3.expect("2-3 must be retroactively patched to LOSS after independent OCR confirmation");
+        assert_eq!(patch.stage, "2-3");
+        assert_eq!(patch.self_hp, 84);
+        assert_eq!(patch.hp_delta, -8);
+    }
+
+    #[test]
+    fn single_frame_ocr_glitch_does_not_cause_false_loss_or_retro_patch() {
+        let mut st = ActiveTrackerState::default();
+        st.last_stage = Some("2-1".into());
+        st.stage_start_hp = Some(80);
+        st.last_self_hp = Some(80);
+        st.stage_start_lobby_hp.insert("bear1".into(), 80);
+        st.last_lobby_hp.insert("bear1".into(), 80);
+
+        let mk = |hp: i64| {
+            vec![LobbyHpSnapshot {
+                name: "bear1".into(),
+                hp,
+                hp_delta: None,
+                is_self: true,
+                eliminated: false,
+            }]
+        };
+
+        // Enter 2-2 at 80 HP
+        let mut l1 = mk(80);
+        resolve_round_hp_and_result(&mut st, "2-2", true, 50_000, Some(80), &mut l1);
+        st.last_stage = Some("2-2".into());
+
+        // 1-frame downward glitch to 72 at 51.5s, even returned from cache at 52.5s -> must NOT patch 2-1 or mark 2-2 LOSS
+        let mut l2 = mk(72);
+        let (d2, r2, retro2) = resolve_round_hp_and_result(&mut st, "2-2", false, 51_500, Some(72), &mut l2);
+        st.last_self_hp = Some(72);
+        assert_eq!(d2, Some(0));
+        assert_eq!(r2, "UNKNOWN");
+        assert!(retro2.is_none());
+
+        let mut l2b = mk(72);
+        let (d2b, r2b, retro2b) = resolve_round_hp_and_result(&mut st, "2-2", false, 52_500, Some(72), &mut l2b);
+        assert_eq!(d2b, Some(0));
+        assert_eq!(r2b, "UNKNOWN");
+        assert!(retro2b.is_none());
+
+        // Next fresh OCR tick recovers to 80 HP -> stays UNKNOWN during planning
+        let mut l3 = mk(80);
+        let (d3, r3, retro3) = resolve_round_hp_and_result(&mut st, "2-2", false, 53_000, Some(80), &mut l3);
+        st.last_self_hp = Some(80);
+        assert_eq!(d3, Some(0));
+        assert_eq!(r3, "UNKNOWN");
+        assert!(retro3.is_none());
+
+        // 1-frame upward glitch to 95 during planning (even cached 1s later) -> must NOT raise baseline to 95
+        let mut l4 = mk(95);
+        resolve_round_hp_and_result(&mut st, "2-2", false, 60_000, Some(95), &mut l4);
+        st.last_self_hp = Some(95);
+        let mut l4b = mk(95);
+        resolve_round_hp_and_result(&mut st, "2-2", false, 61_000, Some(95), &mut l4b);
+        // Next fresh tick back to 80 after 25s -> must STILL be WIN (0), NOT LOSS (-15)!
+        let mut l5 = mk(80);
+        let (d5, r5, _) = resolve_round_hp_and_result(&mut st, "2-2", false, 76_000, Some(80), &mut l5);
+        assert_eq!(d5, Some(0));
+        assert_eq!(r5, "WIN");
+    }
+
+    #[test]
+    fn pre_combat_heal_augment_then_loss_still_records_loss() {
+        let mut st = ActiveTrackerState::default();
+        st.last_stage = Some("1-4".into());
+        st.last_self_hp = Some(100);
+        st.last_lobby_hp.insert("bear1".into(), 100);
+
+        let mk = |hp: i64| {
+            vec![LobbyHpSnapshot {
+                name: "bear1".into(),
+                hp,
+                hp_delta: None,
+                is_self: true,
+                eliminated: false,
+            }]
+        };
+
+        // Enter 2-1 at 100 HP
+        let mut l1 = mk(100);
+        resolve_round_hp_and_result(&mut st, "2-1", true, 10_000, Some(100), &mut l1);
+        st.last_stage = Some("2-1".into());
+
+        // Pick Tiny Titans (+30 HP) during 2-1 planning -> confirmed after >= 1.3s independent OCR
+        let mut l2 = mk(130);
+        resolve_round_hp_and_result(&mut st, "2-1", false, 18_000, Some(130), &mut l2);
+        st.last_self_hp = Some(130);
+        let mut l2b = mk(130);
+        let (d2, r2, _) = resolve_round_hp_and_result(&mut st, "2-1", false, 19_500, Some(130), &mut l2b);
+        assert_eq!(d2, Some(0));
+        assert_eq!(r2, "UNKNOWN");
+
+        // Lose combat on 2-1 -> 122 HP (-8)
+        let mut l3 = mk(122);
+        let (d3, r3, _) = resolve_round_hp_and_result(&mut st, "2-1", false, 55_000, Some(122), &mut l3);
+        assert_eq!(d3, Some(-8));
+        assert_eq!(r3, "LOSS");
+    }
+
+    #[test]
+    fn extract_gold_xp_shop_and_hp_handle_non_16_9_and_punctuation() {
+        // 16:10 MacBook (x=0.436) and 5:4 (x=0.422) gold badges
+        assert_eq!(extract_gold(&[line("• 4", 0.436, 0.821)]), Some(4));
+        assert_eq!(extract_gold(&[line("9 7,", 0.422, 0.821)]), Some(7));
+        // 5:4 XP indicator at x=0.108
+        assert_eq!(extract_xp(&[line("2/6", 0.108, 0.825)]), "2/6");
+        // Shop excludes trait rows (y=0.916, 0.941) and strips leading cost digit ("1 Udyr")
+        let shop = extract_shop_tokens(&[
+            line("Draconic", 0.46, 0.916),
+            line("Skirmisher", 0.46, 0.941),
+            line("Vayne", 0.226, 0.970),
+            line("1 Udyr", 0.462, 0.968),
+            line("2 Senna", 0.568, 0.968),
+        ]);
+        assert_eq!(shop, vec!["senna", "udyr", "vayne"]);
+        // Trailing comma on HP ("100,") and no 100 HP fabrication for unseen players
+        let lobby = vec!["PlayerA#VN2".to_string(), "Unseen#VN2".to_string(), "bear1#6969".to_string()];
+        let lines = vec![
+            line_h("PlayerA", 0.89, 0.20, 0.014),
+            line_h("100,", 0.95, 0.20, 0.014),
+            line_h("88", 0.935, 0.45, 0.028),
+        ];
+        let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &HashMap::new());
+        assert_eq!(snaps.len(), 2, "unseen player must not be fabricated as 100 HP");
+        assert!(snaps.iter().any(|s| s.name == "PlayerA" && s.hp == 100));
+        assert!(snaps.iter().any(|s| s.is_self && s.hp == 88));
+    }
+
+    #[test]
+    fn enlarged_self_hp_works_with_two_players_and_ignores_left_augment_text() {
+        let lobby = vec!["Enemy#VN2".to_string(), "bear1#6969".to_string()];
+        // Unrelated augment card text at x=0.75 on same y as enlarged self HP (0.55) must not block self detection
+        let lines = vec![
+            line_h("Enemy", 0.90, 0.25, 0.012),
+            line_h("44", 0.95, 0.25, 0.011),
+            line_h("hoan chinh", 0.75, 0.55, 0.018),
+            line_h("19", 0.935, 0.55, 0.020),
+        ];
+        let snaps = extract_lobby_hp(&lines, &lobby, "bear1", &HashMap::new());
+        let self_snap = snaps.iter().find(|s| s.is_self).unwrap();
+        assert_eq!(self_snap.hp, 19);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn real_screenshot_extracts_enlarged_self_hp_98() {
+        let img = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/images/overlay-augments.jpg");
+        if !img.exists() {
+            return;
+        }
+        let payload = augment_scanner::capture_tft_board_ocr_with_mode(img.to_str(), Some("vi"), true);
+        assert!(payload.ok, "OCR failed: {:?}", payload.error);
+        let lobby = vec![
+            "Style Of Me#VN2".to_string(),
+            "cheese n chill#VN2".to_string(),
+            "Hi Im Thuận#VN2".to_string(),
+            "Vinxi#VN2".to_string(),
+            "Shigetora#VN2".to_string(),
+            "bear1#6969".to_string(),
+        ];
+        let snaps = extract_lobby_hp(&payload.lines, &lobby, "bear1", &HashMap::new());
+        let self_snap = snaps.iter().find(|s| s.is_self).expect("self_snap missing");
+        assert_eq!(self_snap.hp, 98, "expected enlarged self HP 98 from overlay-augments.jpg");
     }
 }

@@ -20,28 +20,47 @@
   /* ── Border Roles ────────────────────────────────────── */
   --border-subtle: rgba(255, 255, 255, 0.07);
   --border-default: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.2);
+  --border-control: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.22);
   --border-accent: rgba(200, 168, 78, 0.45);
 
   /* ── Brand & Semantic Roles ──────────────────────────── */
   --accent: #c8a84e;
   --accent-hover: #d8ba63;
   --accent-soft: rgba(200, 168, 78, 0.16);
+  --accent-soft-hover: rgba(200, 168, 78, 0.26);
   --accent-ink: #0b0e17;
 
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --text-faint: #64748b;
+  --text-faint: #7c8ba1;
 
   --status-ok: #4ade80;
   --status-ok-soft: rgba(74, 222, 128, 0.14);
+  --status-ok-border: rgba(74, 222, 128, 0.35);
   --status-warn: #fbbf24;
   --status-warn-soft: rgba(251, 191, 36, 0.14);
+  --status-warn-border: rgba(251, 191, 36, 0.32);
   --status-danger: #f87171;
   --status-danger-soft: rgba(248, 113, 113, 0.16);
+  --status-danger-border: rgba(248, 113, 113, 0.35);
   --status-info: #7dd3fc;
   --status-info-soft: rgba(56, 189, 248, 0.14);
+  --status-info-border: rgba(125, 211, 252, 0.35);
+
+  /* ── TFT Rank Tier Colors ────────────────────────────── */
+  --tier-challenger: #c8a84e;
+  --tier-grandmaster: #ef4444;
+  --tier-master: #c084fc;
+  --tier-diamond: #60a5fa;
+  --tier-emerald: #34d399;
+  --tier-platinum: #2dd4bf;
+  --tier-gold: #facc15;
+  --tier-silver: #cbd5e1;
+  --tier-bronze: #d97757;
+  --tier-iron: #94a3b8;
+  --tier-hyperroll: #38bdf8;
 
   /* ── Typography Scale ────────────────────────────────── */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -109,30 +128,49 @@
   --bg-overlay-card: rgba(236, 239, 245, 0.96);
 
   /* ── Border Roles (Crisp & Defined) ──────────────────── */
-  --border-subtle: rgba(46, 52, 64, 0.18);
-  --border-default: rgba(46, 52, 64, 0.26);
-  --border-strong: rgba(46, 52, 64, 0.38);
-  --border-accent: rgba(154, 111, 20, 0.60);
+  --border-subtle: rgba(46, 52, 64, 0.20);
+  --border-default: rgba(46, 52, 64, 0.32);
+  --border-control: rgba(46, 52, 64, 0.36);
+  --border-strong: rgba(46, 52, 64, 0.44);
+  --border-accent: rgba(125, 86, 10, 0.58);
 
-  /* ── Brand & Semantic Roles (Soft Contrast) ──────────── */
-  --accent: #8f6510;
-  --accent-hover: #78530a;
-  --accent-soft: rgba(143, 101, 16, 0.15);
+  /* ── Brand & Semantic Roles (Accessible Light) ───────── */
+  --accent: #7d560a;
+  --accent-hover: #684506;
+  --accent-soft: rgba(125, 86, 10, 0.14);
+  --accent-soft-hover: rgba(125, 86, 10, 0.22);
   --accent-ink: #f8fafc;
 
   --text-primary: #2e3440;
-  --text-secondary: #4c566a;
-  --text-muted: #5e6a7e;
-  --text-faint: #7b879c;
+  --text-secondary: #434c5e;
+  --text-muted: #4f5b6e;
+  --text-faint: #5c677d;
 
   --status-ok: #15803d;
   --status-ok-soft: rgba(21, 128, 61, 0.13);
+  --status-ok-border: rgba(21, 128, 61, 0.38);
   --status-warn: #b45309;
   --status-warn-soft: rgba(180, 83, 9, 0.13);
+  --status-warn-border: rgba(180, 83, 9, 0.38);
   --status-danger: #b91c1c;
   --status-danger-soft: rgba(185, 28, 28, 0.13);
+  --status-danger-border: rgba(185, 28, 28, 0.38);
   --status-info: #0369a1;
   --status-info-soft: rgba(3, 105, 161, 0.13);
+  --status-info-border: rgba(3, 105, 161, 0.38);
+
+  /* ── TFT Rank Tier Colors (High-contrast Light) ──────── */
+  --tier-challenger: #7d560a;
+  --tier-grandmaster: #b91c1c;
+  --tier-master: #7e22ce;
+  --tier-diamond: #1d4ed8;
+  --tier-emerald: #15803d;
+  --tier-platinum: #0f766e;
+  --tier-gold: #a16207;
+  --tier-silver: #475569;
+  --tier-bronze: #9a3412;
+  --tier-iron: #4b5563;
+  --tier-hyperroll: #0369a1;
 
   /* ── Elevation (Soft Light) ──────────────────────────── */
   --shadow-sm: 0 2px 6px rgba(30, 41, 59, 0.08);

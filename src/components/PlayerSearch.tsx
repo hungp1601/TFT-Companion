@@ -136,7 +136,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         className="hex-search-select"
       >
         {SERVERS.map((s) => (
-          <option key={s.id} value={s.id} style={{ background: "#111624", color: "#f1f5f9" }}>
+          <option key={s.id} value={s.id}>
             {s.label}
           </option>
         ))}

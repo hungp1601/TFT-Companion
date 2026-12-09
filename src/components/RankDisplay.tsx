@@ -41,6 +41,27 @@ function tierColor(t?: string): string {
   }
 }
 
+function tierRankToNumeric(tier?: string, rank?: string, lp = 0): number {
+  const t = (tier || "").toUpperCase();
+  if (t === "MASTER" || t === "GRANDMASTER" || t === "CHALLENGER") {
+    return 2800 + Math.max(0, lp);
+  }
+  const baseMap: Record<string, number> = {
+    IRON: 0,
+    BRONZE: 400,
+    SILVER: 800,
+    GOLD: 1200,
+    PLATINUM: 1600,
+    EMERALD: 2000,
+    DIAMOND: 2400,
+  };
+  const base = baseMap[t];
+  if (base === undefined) return 0;
+  const divMap: Record<string, number> = { IV: 0, III: 100, II: 200, I: 300 };
+  const div = divMap[(rank || "").toUpperCase()] ?? 0;
+  return base + div + Math.max(0, lp);
+}
+
 export function RankDisplay() {
   const { t } = useI18n();
   const { data: ranks, loading } = useApi<RankInfo[]>("get_player_rank", {}, []);
@@ -62,6 +83,22 @@ export function RankDisplay() {
   const wr = total > 0 ? ((tftRank.wins || 0) / total * 100).toFixed(1) : "—";
   const crestUrl = `https://cdn.metatft.com/file/metatft/ranks/${tftRank.tier.toLowerCase()}.png`;
   const peak = tftRank.peak_rating || cutoffs?.peak_rating;
+
+  const tierUpper = tftRank.tier.toUpperCase();
+  const effectiveRating =
+    (tftRank.rating_numeric && tftRank.rating_numeric > 0 ? tftRank.rating_numeric : 0) ||
+    tierRankToNumeric(tftRank.tier, tftRank.rank, tftRank.league_points || 0) ||
+    (cutoffs?.player_rating_numeric || 0);
+  const gmNeededLp = cutoffs
+    ? tierUpper === "GRANDMASTER" || tierUpper === "CHALLENGER"
+      ? 0
+      : Math.max(0, 2800 + cutoffs.gm_cutoff_lp - effectiveRating)
+    : 0;
+  const challengerNeededLp = cutoffs
+    ? tierUpper === "CHALLENGER"
+      ? 0
+      : Math.max(0, 2800 + cutoffs.challenger_cutoff_lp - effectiveRating)
+    : 0;
 
   return (
     <div className="hex-widget hex-hud-interactive hex-rank-card">
@@ -122,8 +159,8 @@ export function RankDisplay() {
                 Grandmaster ({cutoffs.platform}) · {cutoffs.gm_cutoff_lp} {t("profile.lpUnit")}
               </div>
               <div className="hex-cutoff-need">
-                {cutoffs.gm_needed_lp > 0
-                  ? `${t("profile.needLp")} +${cutoffs.gm_needed_lp} ${t("profile.lpUnit")}`
+                {gmNeededLp > 0
+                  ? `${t("profile.needLp")} +${gmNeededLp} ${t("profile.lpUnit")}`
                   : t("profile.reached")}
               </div>
             </div>
@@ -140,8 +177,8 @@ export function RankDisplay() {
                 Challenger ({cutoffs.platform}) · {cutoffs.challenger_cutoff_lp} {t("profile.lpUnit")}
               </div>
               <div className="hex-cutoff-need">
-                {cutoffs.challenger_needed_lp > 0
-                  ? `${t("profile.needLp")} +${cutoffs.challenger_needed_lp} ${t("profile.lpUnit")}`
+                {challengerNeededLp > 0
+                  ? `${t("profile.needLp")} +${challengerNeededLp} ${t("profile.lpUnit")}`
                   : t("profile.reached")}
               </div>
             </div>

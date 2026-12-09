@@ -1360,6 +1360,7 @@ export function TeamBuilderPanel({
                 <div className="tb-collab-select-wrap">
                   <input
                     id="tb-collab-search"
+                    aria-label="Tìm tướng Collab"
                     type="text"
                     className="tb-input"
                     value={collabSearch}

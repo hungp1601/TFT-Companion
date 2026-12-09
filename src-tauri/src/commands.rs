@@ -895,18 +895,24 @@ pub async fn get_player_rank(
         .await
         .map_err(|e| format!("League lookup failed: {}", e))?;
 
-    let ranks: Vec<RankInfo> = entries.into_iter().map(|e| RankInfo {
-        tier: e.tier.unwrap_or_else(|| "UNRANKED".into()),
-        rank: e.rank.unwrap_or_else(|| "".into()),
-        league_points: e.league_points.unwrap_or(0),
-        wins: e.wins.unwrap_or(0),
-        losses: e.losses.unwrap_or(0),
-        queue_type: e.queue_type.unwrap_or_else(|| "RANKED_TFT".into()),
-        rating_numeric: 0,
-        peak_rating: String::new(),
-        prev_season_set: String::new(),
-        prev_season_rank: String::new(),
-        prev_season_peak: String::new(),
+    let ranks: Vec<RankInfo> = entries.into_iter().map(|e| {
+        let tier = e.tier.unwrap_or_else(|| "UNRANKED".into());
+        let rank = e.rank.unwrap_or_else(|| "".into());
+        let lp = e.league_points.unwrap_or(0);
+        let rating_numeric = tier_rank_to_numeric(&tier, &rank, lp);
+        RankInfo {
+            tier,
+            rank,
+            league_points: lp,
+            wins: e.wins.unwrap_or(0),
+            losses: e.losses.unwrap_or(0),
+            queue_type: e.queue_type.unwrap_or_else(|| "RANKED_TFT".into()),
+            rating_numeric,
+            peak_rating: String::new(),
+            prev_season_set: String::new(),
+            prev_season_rank: String::new(),
+            prev_season_peak: String::new(),
+        }
     }).collect();
 
     Ok(ranks)
@@ -1168,6 +1174,29 @@ pub async fn get_match_scoreboard(
     })
 }
 
+/// Convert TFT (tier, division, LP) into the MetaTFT numeric rating scale where Master 0 LP = 2800.
+fn tier_rank_to_numeric(tier: &str, rank: &str, lp: i64) -> i64 {
+    let base = match tier.to_uppercase().as_str() {
+        "IRON" => 0,
+        "BRONZE" => 400,
+        "SILVER" => 800,
+        "GOLD" => 1200,
+        "PLATINUM" => 1600,
+        "EMERALD" => 2000,
+        "DIAMOND" => 2400,
+        "MASTER" | "GRANDMASTER" | "CHALLENGER" => return 2800 + lp.max(0),
+        _ => return 0,
+    };
+    let div_offset = match rank.to_uppercase().as_str() {
+        "IV" => 0,
+        "III" => 100,
+        "II" => 200,
+        "I" => 300,
+        _ => 0,
+    };
+    base + div_offset + lp.max(0)
+}
+
 /// Fetch live Grandmaster & Challenger LP cutoffs for the active server from MetaTFT v2 leaderboard
 /// and compute exact LP (ĐNG) required for the linked player to promote.
 #[tauri::command]
@@ -1180,7 +1209,14 @@ pub async fn get_server_cutoffs(
         .lock()
         .ok()
         .and_then(|g| g.clone())
-        .map(|r| (r.rating_numeric, r.peak_rating))
+        .map(|r| {
+            let num = if r.rating_numeric > 0 {
+                r.rating_numeric
+            } else {
+                tier_rank_to_numeric(&r.tier, &r.rank, r.league_points)
+            };
+            (num, r.peak_rating)
+        })
         .unwrap_or((0, String::new()));
 
     // Riot official TFT floor cutoffs: Grandmaster = 200 LP Master, Challenger = 500 LP Master.
@@ -1223,12 +1259,12 @@ pub async fn get_server_cutoffs(
     let gm_needed_lp = if player_rating_numeric > 0 {
         (gm_target - player_rating_numeric).max(0)
     } else {
-        0
+        gm_target
     };
     let challenger_needed_lp = if player_rating_numeric > 0 {
         (chall_target - player_rating_numeric).max(0)
     } else {
-        0
+        chall_target
     };
 
     Ok(ServerCutoffs {
