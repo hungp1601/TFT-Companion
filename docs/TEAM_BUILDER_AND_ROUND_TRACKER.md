@@ -36,9 +36,10 @@ Because Set 19 mechanics (Smeech, Collab, Trait Ladder) change on Set rotation, 
 
 All capture paths are read-only and Riot-compliant (no memory reading or DLL injection):
 
-1. **Auto Damage Meter Portrait Matching (macOS)** — `AugmentScannerLib.swift` (`extractDamageMeterPortraitPatches`) + `src/utils/portraitMatcher.ts`:
-   - During active PvP combat (when the top-center opponent banner is visible), `round_tracker.rs` crops up to 10 right-side Damage Meter portrait slots (`cropUiCentered` 16:9 safe-frame), downscales each non-empty slot to `8×8` RGB (`192` bytes), and caches the snapshot (`get_last_combat_board`).
-   - On the frontend, `matchPortraitPatches` compares those patches against cached `8×8` RGB fingerprints of all 90 Set 19 DDragon portraits in `< 0.2 ms`, surfacing a 1-click **Nạp & Ghép** bar in Overlay Team Builder.
+1. **Auto Damage Meter Portrait Matching (macOS)** — `BoardOcr.swift` (`extractDamageMeterPortraitPatches`) + `src/utils/portraitMatcher.ts`:
+   - During active PvP combat (when the top-center opponent banner is visible), Swift crops up to 10 right-side Damage Meter portrait slots (`cropUiCentered` 16:9 safe-frame) and downscales each non-empty slot to `8×8` RGB (`192` bytes); `round_tracker/combat_board.rs` caches the snapshot (`get_last_combat_board`) and drops it when the match ends.
+   - On the frontend, `matchPortraitPatches` compares those patches against cached `8×8` RGB fingerprints of all 90 Set 19 DDragon portraits in `< 0.2 ms`. A slot counts only if its best champion beats the runner-up by a clear margin, and the 1-click **Nạp & Ghép** bar appears only with ≥ 3 matched units.
+   - In **Ghép Collab**, a capture auto-picks the Collab preset sharing ≥ 3 fielded units, and only when no other preset ties it.
 2. **Auto-Clipboard Watcher (`read_from_clipboard`)**:
    - While `TeamBuilderPanel` is mounted and visible in Tauri, polls the OS clipboard every `2.2s` (`pbpaste` / `Get-Clipboard` / `xclip`) and ignores codes copied by HexForge itself.
    - When a new `02...TFTSet19` Team Planner code appears, shows an inline 1-click **Nhập & Ghép ngay** prompt.

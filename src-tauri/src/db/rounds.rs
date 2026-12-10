@@ -122,6 +122,25 @@ pub fn mark_rounds_eliminated(
     Ok(())
 }
 
+/// Undo a misread elimination: rounds recorded at 0 HP get their HP cleared (the real value was
+/// never read) and an `ELIMINATED` result replaced by `results`' (stage, result) entry.
+pub fn clear_false_elimination(
+    conn: &Connection,
+    session_id: &str,
+    results: &[(String, &str)],
+) -> Result<(), rusqlite::Error> {
+    for (stage, result) in results {
+        conn.execute(
+            "UPDATE match_rounds SET
+               result = CASE WHEN result = 'ELIMINATED' THEN ?3 ELSE result END,
+               self_hp = NULL, hp_delta = NULL
+             WHERE session_id = ?1 AND stage = ?2 AND self_hp = 0",
+            params![session_id, stage, result],
+        )?;
+    }
+    Ok(())
+}
+
 /// Mark a round-tracking session as ended (with optional final placement).
 pub fn finish_round_session(
     conn: &Connection,

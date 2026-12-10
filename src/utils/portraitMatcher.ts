@@ -112,6 +112,9 @@ function getChampionFingerprints(champions: BuilderChampion[]): Promise<Champion
   return cachedFingerprintsPromise;
 }
 
+/** Lead over the runner-up a match needs: an empty slot is about as far from every portrait. */
+const MIN_MATCH_MARGIN = 4;
+
 /**
  * Match base64-encoded 8x8 RGB portrait patches from Swift's Damage Meter cropper
  * against all 90 Set 19 DDragon champion portraits (< 0.2ms after fingerprint cache warm-up).
@@ -131,7 +134,8 @@ export async function matchPortraitPatches(
     if (!patch) continue;
 
     let bestId: string | null = null;
-    let bestMad = maxMeanAbsDiff;
+    let bestMad = Infinity;
+    let secondMad = Infinity;
 
     for (let f = 0; f < fingerprints.length; f++) {
       const ref = fingerprints[f].rgb;
@@ -142,12 +146,15 @@ export async function matchPortraitPatches(
       }
       const mad = sum / 192;
       if (mad < bestMad) {
+        secondMad = bestMad;
         bestMad = mad;
         bestId = fingerprints[f].id;
+      } else if (mad < secondMad) {
+        secondMad = mad;
       }
     }
 
-    if (bestId) {
+    if (bestId && bestMad < maxMeanAbsDiff && secondMad - bestMad >= MIN_MATCH_MARGIN) {
       matched.add(bestId);
     }
   }

@@ -4,6 +4,8 @@ use crate::round_tracker::augment::*;
 use crate::round_tracker::ocr::*;
 use crate::round_tracker::sanitize::*;
 use crate::round_tracker::*;
+use crate::round_tracker::session::lobby_hp_coverage_complete;
+use crate::round_tracker::stage::{is_different_lobby, is_new_match_jump};
 use std::collections::HashMap;
 
 #[test]

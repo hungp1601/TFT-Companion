@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getDefaultLadderTarget, type TeamBuilderDataset } from "../../data/teamBuilderData";
 import {
+  matchCollabPreset,
   parseCapturedBoardOcr,
   type BoardOcrPayload,
   type ParsedBoardCapture,
@@ -175,8 +176,9 @@ export function useTeamBuilderCapture({
 
       let nextCollabIds = cur.collabIds;
       let matchedPresetId: string | undefined;
-      if (cur.mode === "collab" && parsed.matchedCollabPresetId && cur.collabIds.length < cur.minCollab) {
-        const preset = dataset.collabSets.find((p) => p.id === parsed.matchedCollabPresetId);
+      if (cur.mode === "collab" && cur.collabIds.length < cur.minCollab) {
+        const presetId = matchCollabPreset(detectedUnits, dataset);
+        const preset = dataset.collabSets.find((p) => p.id === presetId);
         if (preset) {
           matchedPresetId = preset.id;
           nextCollabIds = preset.unitIds;
@@ -226,7 +228,7 @@ export function useTeamBuilderCapture({
           parsed.detectedLevel ? ` · Lv.${parsed.detectedLevel}` : ""
         }${
           parsed.detectedTraitIds.length > 0 ? ` · ${parsed.detectedTraitIds.length} tộc` : ""
-        } (${parsed.elapsedMs}ms).`,
+        }${matchedPresetId ? " · tự chọn bộ Collab" : ""} (${parsed.elapsedMs}ms).`,
       });
 
       cur.onRunSolve({
