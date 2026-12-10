@@ -374,6 +374,19 @@
   color: var(--text-primary);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
+.rh-aug-option-locked {
+  cursor: default;
+  &:hover {
+    border-color: var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+  }
+  &.rh-aug-option-picked:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
+  }
+}
 .rh-aug-option-main {
   display: flex;
   align-items: center;
