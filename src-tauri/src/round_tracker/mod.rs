@@ -220,14 +220,58 @@ pub(super) const STAGE_ROLLOVER_CONFIRM_MS: i64 = 4_000;
 /// No real round is shorter than this (planning alone is ~30s): advancing sooner is more likely a
 /// misread (e.g. "3-5" read as "3-6") than a new round, so it needs confirmation too.
 pub(super) const MIN_STAGE_DWELL_MS: i64 = 12_000;
+/// Going back this many rounds or more (e.g. 3-2 -> 2-4) cannot happen inside one match: the
+/// previous match ended and a new one is already past Stage 1 (its Stage 1 was never read).
+pub(super) const NEW_MATCH_BACKWARD_ROUNDS: i32 = 3;
+/// A mid-game backward jump is a riskier signal than a jump to Stage 1 (a "3" misread as "2"
+/// looks the same), so it must hold even longer without a single real reading in between.
+pub(super) const STAGE_BACKWARD_ROLLOVER_CONFIRM_MS: i64 = 8_000;
+
+/// Moving from `prev` to `cand` means a new match started: back to Stage 1 from Stage 2+, or
+/// back at least `NEW_MATCH_BACKWARD_ROUNDS` rounds.
+pub(super) fn is_new_match_jump(prev: &str, cand: &str) -> bool {
+    let (Some((prev_s, _)), Some((cand_s, _))) = (parse_stage_parts(prev), parse_stage_parts(cand)) else {
+        return false;
+    };
+    if prev_s >= 2 && cand_s == 1 {
+        return true;
+    }
+    match (stage_to_seq(prev), stage_to_seq(cand)) {
+        (Some(p), Some(c)) => prev_s >= 2 && p - c >= NEW_MATCH_BACKWARD_ROUNDS,
+        _ => false,
+    }
+}
+
+/// The lobby roster changed to a different match: both rosters know at least 3 opponents and
+/// fewer than half of them are shared (ignoring yourself).
+pub(super) fn is_different_lobby(old: &[String], new: &[String], self_short: &str) -> bool {
+    let self_norm = norm_name(self_short);
+    let opponents = |list: &[String]| -> Vec<String> {
+        list.iter()
+            .map(|p| norm_name(&short_name(p)))
+            .filter(|n| !n.is_empty() && *n != self_norm)
+            .collect()
+    };
+    let old_opp = opponents(old);
+    let new_opp = opponents(new);
+    if old_opp.len() < 3 || new_opp.len() < 3 {
+        return false;
+    }
+    let shared = new_opp.iter().filter(|n| old_opp.contains(n)).count();
+    shared * 2 < old_opp.len().min(new_opp.len())
+}
 
 fn confirm_stage_candidate(st: &mut ActiveTrackerState, candidate: &str, now_ms_val: i64) -> bool {
     let Some(cand_seq) = stage_to_seq(candidate) else {
         return false;
     };
-    let prev_stage_num = st.last_stage.as_deref().and_then(parse_stage_parts).map(|(s, _)| s);
     let cand_stage_num = parse_stage_parts(candidate).map(|(s, _)| s);
-    let is_rollover = matches!((prev_stage_num, cand_stage_num), (Some(p), Some(1)) if p >= 2);
+    let is_rollover = st
+        .last_stage
+        .as_deref()
+        .map(|prev| is_new_match_jump(prev, candidate))
+        .unwrap_or(false);
+    let to_stage_one = is_rollover && cand_stage_num == Some(1);
     let needs_confirm = match st.last_stage.as_deref().and_then(stage_to_seq) {
         None => {
             // Early game (Stage 1 or 2) is accepted immediately; mid/late game start (Stage 3+)
@@ -257,8 +301,10 @@ fn confirm_stage_candidate(st: &mut ActiveTrackerState, candidate: &str, now_ms_
         st.pending_stage_first_ms = now_ms_val;
     }
 
-    let need_ms = if is_rollover {
+    let need_ms = if to_stage_one {
         STAGE_ROLLOVER_CONFIRM_MS
+    } else if is_rollover {
+        STAGE_BACKWARD_ROLLOVER_CONFIRM_MS
     } else {
         STAGE_CONFIRM_MS
     };
@@ -403,6 +449,35 @@ async fn capture_round_tick_internal(
         }
     }
 
+    // A different 8-player roster means a new match started while the old session was still open
+    // (the game window never closed in between): close the old session before the new roster is
+    // written into it.
+    let roster_rollover = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let switch = guard.as_ref().is_some_and(|st| {
+            st.last_stage.is_some()
+                && live_snap.lobby_players.len() > st.lobby_players.len()
+                && is_different_lobby(&st.lobby_players, &live_snap.lobby_players, &st.self_short_name)
+        });
+        if switch {
+            guard.take()
+        } else {
+            None
+        }
+    };
+    if let Some(old) = roster_rollover {
+        if let Ok(mut guard) = LAST_COMBAT_BOARD.lock() {
+            *guard = None;
+        }
+        let old_sid = old.session_id.clone();
+        finish_session(app, old, now).await;
+        hlog!(
+            "RoundTracker: new match rollover {:?} (lobby roster changed to {} players)",
+            old_sid,
+            live_snap.lobby_players.len()
+        );
+    }
+
     // Ensure session exists & detect if session metadata needs persisting
     let (session_id, session_started_at, need_session_upsert, self_riot_id, self_short, lobby_players, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -430,6 +505,7 @@ async fn capture_round_tick_internal(
                 || st.lobby_players.iter().any(|p| norm_name(&short_name(p)) == norm_name(&short_name(&live_snap.self_riot_id))));
         if (st.self_riot_id.is_empty() || (!cur_self_in_lobby && new_self_in_lobby))
             && !live_snap.self_riot_id.is_empty()
+            && live_snap.self_riot_id != st.self_riot_id
         {
             st.self_riot_id = live_snap.self_riot_id.clone();
             st.self_short_name = short_name(&live_snap.self_riot_id);
@@ -543,17 +619,16 @@ async fn capture_round_tick_internal(
                     None
                 });
             }
-            // Detect a new match starting without closing the game window (Stage >= 2 -> Stage 1;
-            // a backward jump is only accepted after 2 consecutive matching ticks) so we finalize
-            // the old session instead of overwriting its Stage 1 / Stage 2 rounds.
+            // Detect a new match starting without closing the game window (Stage >= 2 -> Stage 1,
+            // or 3+ rounds backwards when the new match's Stage 1 was never read; only accepted
+            // after confirmation) so we finalize the old session instead of overwriting its rounds.
             let rematch_old = ACTIVE_STATE
                 .lock()
                 .ok()
                 .and_then(|mut g| {
                     let st = g.as_mut()?;
-                    let prev_s = st.last_stage.as_deref().and_then(parse_stage_parts).map(|(p, _)| p)?;
-                    let new_s = parse_stage_parts(&s).map(|(n, _)| n)?;
-                    if prev_s >= 2 && new_s == 1 {
+                    let prev = st.last_stage.as_deref()?;
+                    if is_new_match_jump(prev, &s) {
                         let new_sid = format!("sess_{}", now);
                         let self_riot = st.self_riot_id.clone();
                         let self_sh = st.self_short_name.clone();
@@ -889,6 +964,9 @@ async fn finish_session(app: &AppHandle, st: ActiveTrackerState, ended_at: i64) 
     } else {
         (compute_placement(&st), None)
     };
+    // Counting only the opponents whose HP was read would place you too high (e.g. 2nd out of
+    // 4 read rows in an 8-player lobby): leave it unknown rather than wrong.
+    let placement = if lobby_hp_coverage_complete(&st) { placement } else { None };
 
     // Round the player died in: the patched one, or (0 HP already recorded live) the last round
     // their own HP was still read.
@@ -937,6 +1015,25 @@ async fn finish_session(app: &AppHandle, st: ActiveTrackerState, ended_at: i64) 
         placement
     );
     let _ = app.emit("round-tracker-updated", &sid);
+}
+
+/// Every opponent of the known roster has had an HP reading (always true when the roster is unknown).
+fn lobby_hp_coverage_complete(st: &ActiveTrackerState) -> bool {
+    let self_norm = norm_name(&st.self_short_name);
+    let roster_opponents = st
+        .lobby_players
+        .iter()
+        .filter(|p| norm_name(&short_name(p)) != self_norm)
+        .count();
+    if roster_opponents == 0 {
+        return true;
+    }
+    let read_opponents = st
+        .last_lobby_hp
+        .keys()
+        .filter(|name| norm_name(name) != self_norm)
+        .count();
+    read_opponents >= roster_opponents
 }
 
 /// Placement of a player who was still in the game at the end: 1 + opponents still standing with

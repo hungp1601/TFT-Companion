@@ -363,3 +363,68 @@ fn level_plus_one_misread_is_held_and_an_accepted_one_gets_corrected() {
     assert_eq!(sanitize_self_level(&mut st, 20_000, Some(1)), Some(6));
     assert_eq!(sanitize_self_level(&mut st, 40_000, Some(1)), Some(6));
 }
+
+#[test]
+fn backward_jump_of_several_rounds_is_a_new_match_but_needs_longer() {
+    // Real log: match ended on 3-2, the next match was first read on 2-4 (its Stage 1 unseen)
+    assert!(is_new_match_jump("3-2", "2-4"));
+    assert!(is_new_match_jump("4-1", "1-3"));
+    // One or two rounds back is OCR noise / carousel shuffle, never a new match
+    assert!(!is_new_match_jump("3-2", "3-1"));
+    assert!(!is_new_match_jump("3-1", "2-6"));
+    // Stage 1 -> Stage 1 is the same match
+    assert!(!is_new_match_jump("1-4", "1-2"));
+
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("3-2".into());
+    st.stage_entered_at_ms = 0;
+    assert!(!confirm_stage_candidate(&mut st, "2-4", 10_000));
+    // 4s is enough for a jump to Stage 1, not for a mid-game backward jump
+    assert!(!confirm_stage_candidate(&mut st, "2-4", 14_000));
+    // A real reading in between resets it ("3" misread as "2")
+    assert!(confirm_stage_candidate(&mut st, "3-2", 15_000));
+    assert!(!confirm_stage_candidate(&mut st, "2-4", 16_000));
+    assert!(!confirm_stage_candidate(&mut st, "2-4", 20_000));
+    assert!(confirm_stage_candidate(&mut st, "2-4", 24_000));
+}
+
+#[test]
+fn different_lobby_roster_means_a_new_match() {
+    let old: Vec<String> = ["domchua#1", "Mệt vì xinhh#2", "đầu3tổng9ok#3", "Eddy#hehe", "A#4", "B#5"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let new: Vec<String> = [
+        "CáVoiThámHiểm#15756", "mankh#2008", "ホタル#0808", "Luzzis#2408",
+        "LàMẹNècon#nam", "Eddy#hehe", "Taolavuachua#Nhims", "64B08DcqL9RZ2pt#Nz8kV",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert!(is_different_lobby(&old, &new, "Eddy"));
+    // The same match's roster growing from 6 to 8 players is not a new match
+    let mut grown = old.clone();
+    grown.push("C#6".into());
+    grown.push("D#7".into());
+    assert!(!is_different_lobby(&old, &grown, "Eddy"));
+    // Too little known about the old roster to judge
+    assert!(!is_different_lobby(&["Eddy#hehe".to_string()], &new, "Eddy"));
+}
+
+#[test]
+fn placement_is_unknown_when_only_part_of_the_lobby_hp_was_read() {
+    let mut st = ActiveTrackerState::default();
+    st.self_short_name = "Eddy".into();
+    st.lobby_players = ["Eddy#hehe", "A#1", "B#2", "C#3", "D#4", "E#5"].iter().map(|s| s.to_string()).collect();
+    for (n, hp) in [("Eddy", 0), ("A", 100), ("B", 86)] {
+        st.last_lobby_hp.insert(n.into(), hp);
+    }
+    assert!(!lobby_hp_coverage_complete(&st));
+    for (n, hp) in [("C", 50), ("D", 40), ("E", 30)] {
+        st.last_lobby_hp.insert(n.into(), hp);
+    }
+    assert!(lobby_hp_coverage_complete(&st));
+    // Unknown roster: nothing to compare against
+    st.lobby_players.clear();
+    assert!(lobby_hp_coverage_complete(&st));
+}

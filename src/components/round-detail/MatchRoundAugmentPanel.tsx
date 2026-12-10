@@ -126,6 +126,9 @@ export function MatchRoundAugmentPanel({
     return cols;
   }, [augment]);
 
+  // Pick confirmed by Riot match history is authoritative: lock the panel so it can't be changed.
+  const locked = augment.pickedSource === "riot_api" && Boolean(augment.pickedApiName);
+
   const pickedOutsideScan =
     Boolean(augment.pickedDisplayName) &&
     !augment.offered.some(
@@ -146,7 +149,7 @@ export function MatchRoundAugmentPanel({
             <>
               {augment.offered.length} lõi xuất hiện
               {augment.rerollCount > 0 ? ` · ${augment.rerollCount} lần roll` : ""}
-              {" · Bấm lõi để đánh dấu đã chọn"}
+              {locked ? " · Đã xác nhận từ lịch sử trận" : " · Bấm lõi để đánh dấu đã chọn"}
             </>
           ) : (
             "Xác nhận từ lịch sử trận"
@@ -185,10 +188,17 @@ export function MatchRoundAugmentPanel({
                       <button
                         type="button"
                         aria-pressed={isPicked}
-                        className={`rh-aug-option-btn ${isPicked ? "rh-aug-option-picked" : ""}`}
-                        onClick={() => onTogglePicked(stage, opt)}
+                        disabled={locked}
+                        className={`rh-aug-option-btn ${isPicked ? "rh-aug-option-picked" : ""} ${locked ? "rh-aug-option-locked" : ""}`}
+                        onClick={() => {
+                          if (!locked) onTogglePicked(stage, opt);
+                        }}
                         title={
-                          isPicked
+                          locked
+                            ? isPicked
+                              ? `Đã chọn: ${displayName} (xác nhận từ lịch sử trận)`
+                              : displayName
+                            : isPicked
                             ? `Đã chọn: ${displayName}${srcNote ? ` (${srcNote})` : ""} — bấm lại để bỏ chọn`
                             : `${displayName}${opt.tier && opt.tier !== "?" ? ` · Tier ${opt.tier}` : ""} — bấm để đánh dấu là lõi đã chọn`
                         }
