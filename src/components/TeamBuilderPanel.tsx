@@ -14,15 +14,10 @@ import {
 import {
   BuilderMode,
   CostBounds,
-  RoadmapStep,
   SolvedTeam,
   SolverInput,
   SortMode,
-  SwapSuggestion,
   UnlockFilter,
-  buildLevelRoadmap,
-  computeSwapSuggestions,
-  solveTeams,
 } from "../utils/teamBuilderSolver";
 import "../styles/team-builder.scss";
 import {
@@ -35,6 +30,7 @@ import { TeamBuilderAdvancedFilters } from "./team-builder/TeamBuilderAdvancedFi
 import { TeamBuilderResults } from "./team-builder/TeamBuilderResults";
 import { useTeamBuilderSync } from "./team-builder/useTeamBuilderSync";
 import { useTeamBuilderCapture } from "./team-builder/useTeamBuilderCapture";
+import { useTeamBuilderSolve } from "./team-builder/useTeamBuilderSolve";
 import {
   TeamBuilderActionBar,
   TeamBuilderOverlayHeader,
@@ -90,13 +86,8 @@ export function TeamBuilderPanel({
   const [plannerInput, setPlannerInput] = useState("");
   const [plannerFeedback, setPlannerFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const [solving, setSolving] = useState(false);
-  const [results, setResults] = useState<SolvedTeam[] | null>(null);
-  const [swaps, setSwaps] = useState<SwapSuggestion[]>([]);
   const [sortMode, setSortMode] = useState<SortMode>("total");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [roadmaps, setRoadmaps] = useState<Record<string, RoadmapStep[]>>({});
-  const [openRoadmapId, setOpenRoadmapId] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -119,11 +110,7 @@ export function TeamBuilderPanel({
 
   const handleSwitchMode = (nextMode: BuilderMode) => {
     setMode(nextMode);
-    setResults(null);
-    setSwaps([]);
-    setOpenRoadmapId(null);
-    setRoadmaps({});
-    cancelPendingSolve();
+    resetSolve();
     if (nextMode === "smeech") {
       setLevel(9);
       setTacticianSlot(false);
@@ -226,66 +213,8 @@ export function TeamBuilderPanel({
     ...overrides,
   });
 
-  const solveTimerRef = useRef<number | null>(null);
-  const solveGenRef = useRef(0);
-  const lastSolvedInputRef = useRef<SolverInput | null>(null);
-  const roadmapTimerRef = useRef<number | null>(null);
-
-  const cancelPendingSolve = () => {
-    solveGenRef.current++;
-    if (solveTimerRef.current !== null) {
-      window.clearTimeout(solveTimerRef.current);
-      solveTimerRef.current = null;
-    }
-    if (roadmapTimerRef.current !== null) {
-      window.clearTimeout(roadmapTimerRef.current);
-      roadmapTimerRef.current = null;
-    }
-    setSolving(false);
-  };
-
-  useEffect(() => {
-    return () => {
-      solveGenRef.current++;
-      if (solveTimerRef.current !== null) {
-        window.clearTimeout(solveTimerRef.current);
-        solveTimerRef.current = null;
-      }
-      if (roadmapTimerRef.current !== null) {
-        window.clearTimeout(roadmapTimerRef.current);
-        roadmapTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const runSolve = (overrides?: Partial<SolverInput>) => {
-    if (!dataset) return;
-    const req = buildSolverInput(overrides);
-    if (req.mode === "collab" && req.collabIds.length < req.minCollab) return;
-    if (solveTimerRef.current !== null) {
-      window.clearTimeout(solveTimerRef.current);
-      solveTimerRef.current = null;
-    }
-    if (roadmapTimerRef.current !== null) {
-      window.clearTimeout(roadmapTimerRef.current);
-      roadmapTimerRef.current = null;
-    }
-    const gen = ++solveGenRef.current;
-    setSolving(true);
-    setOpenRoadmapId(null);
-    setRoadmaps({});
-    solveTimerRef.current = window.setTimeout(() => {
-      solveTimerRef.current = null;
-      if (gen !== solveGenRef.current) return;
-      const solved = solveTeams(dataset, req);
-      const swapList = computeSwapSuggestions(dataset, req);
-      if (gen !== solveGenRef.current) return;
-      lastSolvedInputRef.current = req;
-      setResults(solved);
-      setSwaps(swapList);
-      setSolving(false);
-    }, 25);
-  };
+  const { solving, results, swaps, roadmaps, openRoadmapId, runSolve, resetSolve, toggleRoadmap } =
+    useTeamBuilderSolve(dataset, buildSolverInput);
 
   const applyPlannerCode = (raw: string) => {
     if (!dataset) return;
@@ -373,10 +302,6 @@ export function TeamBuilderPanel({
     setPlannerInput("");
     setPlannerFeedback(null);
     resetCapture();
-    setResults(null);
-    setSwaps([]);
-    setOpenRoadmapId(null);
-    setRoadmaps({});
     handleSwitchMode(mode);
   };
 
@@ -394,28 +319,6 @@ export function TeamBuilderPanel({
     window.setTimeout(() => {
       setCopiedId((cur) => (cur === team.id ? null : cur));
     }, 1600);
-  };
-
-  const handleToggleRoadmap = (team: SolvedTeam) => {
-    if (!dataset) return;
-    if (openRoadmapId === team.id) {
-      setOpenRoadmapId(null);
-      return;
-    }
-    setOpenRoadmapId(team.id);
-    if (!roadmaps[team.id]) {
-      if (roadmapTimerRef.current !== null) {
-        window.clearTimeout(roadmapTimerRef.current);
-      }
-      const gen = solveGenRef.current;
-      const roadmapInput = lastSolvedInputRef.current ?? buildSolverInput();
-      roadmapTimerRef.current = window.setTimeout(() => {
-        roadmapTimerRef.current = null;
-        if (gen !== solveGenRef.current) return;
-        const steps = buildLevelRoadmap(dataset, roadmapInput, team);
-        setRoadmaps((prev) => ({ ...prev, [team.id]: steps }));
-      }, 16);
-    }
   };
 
   const handleApplyCombatBoard = (board: ResolvedCombatBoard) => {
@@ -687,7 +590,7 @@ export function TeamBuilderPanel({
             setIncludeIds(nextInc);
             runSolve({ includeIds: nextInc });
           }}
-          onToggleRoadmap={handleToggleRoadmap}
+          onToggleRoadmap={toggleRoadmap}
           onCopyTeam={(team) => void handleCopyTeam(team)}
         />
       </div>

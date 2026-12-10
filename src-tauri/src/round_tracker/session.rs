@@ -1,0 +1,370 @@
+//! Session lifecycle: roster, opening / persisting a session, rollover to a new match, and
+//! closing it with elimination and placement.
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::live_client::LiveClientSnapshot;
+use super::ocr::{norm_name, short_name, stage_to_seq};
+use super::sanitize::{looks_eliminated_while_spectating, opponent_presumed_alive, resolve_elimination};
+use super::stage::{is_different_lobby, is_new_match_jump};
+use super::{combat_board, now_ms, ActiveTrackerState, ACTIVE_STATE};
+use crate::db;
+use crate::{hlog, AppState};
+
+/// What one tick needs to know about the open session.
+pub(super) struct SessionInfo {
+    pub(super) id: String,
+    pub(super) self_riot_id: String,
+    pub(super) self_short: String,
+    pub(super) lobby_players: Vec<String>,
+    pub(super) prev_lobby: std::collections::HashMap<String, i64>,
+}
+
+/// The game window is gone: on the 2nd such tick in a row, finalize the open session.
+pub(super) async fn end_after_window_closed(app: &AppHandle) {
+    let ended_state = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.as_mut() {
+            Some(st) => {
+                st.missed_live_ticks += 1;
+                if st.missed_live_ticks >= 2 {
+                    guard.take()
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    };
+    if let Some(old) = ended_state {
+        combat_board::clear(app);
+        finish_session(app, old, now_ms()).await;
+    }
+}
+
+/// Fill in the full 8-player roster through the same chain as Lobby Scout
+/// (TFT.log -> LCU -> Live Client API).
+pub(super) async fn sync_lobby_roster(live_snap: &mut LiveClientSnapshot, now: i64) {
+    let need_lobby_poll = live_snap.lobby_players.len() < 8
+        && ACTIVE_STATE
+            .lock()
+            .ok()
+            .map(|g| match g.as_ref() {
+                None => true,
+                Some(st) => {
+                    st.lobby_players.len() < 8
+                        && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000
+                }
+            })
+            .unwrap_or(true);
+
+    if need_lobby_poll {
+        if let Ok(mut guard) = ACTIVE_STATE.lock() {
+            if let Some(st) = guard.as_mut() {
+                st.last_tft_log_poll_ms = now;
+            }
+        }
+        let self_hint = if live_snap.self_riot_id.is_empty() {
+            None
+        } else {
+            Some(live_snap.self_riot_id.as_str())
+        };
+        let (detected_lobby, detected_self) =
+            crate::lobby::detect_current_lobby_riot_ids(self_hint).await;
+        if detected_lobby.len() > live_snap.lobby_players.len() {
+            live_snap.lobby_players = detected_lobby;
+        }
+        if let Some(self_id) = detected_self {
+            live_snap.self_riot_id = self_id;
+        }
+    }
+}
+
+/// A different 8-player roster means a new match started while the old session was still open
+/// (the game window never closed in between): close the old session before the new roster is
+/// written into it.
+pub(super) async fn close_on_roster_change(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) {
+    let roster_rollover = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let switch = guard.as_ref().is_some_and(|st| {
+            st.last_stage.is_some()
+                && live_snap.lobby_players.len() > st.lobby_players.len()
+                && is_different_lobby(&st.lobby_players, &live_snap.lobby_players, &st.self_short_name)
+        });
+        if switch {
+            guard.take()
+        } else {
+            None
+        }
+    };
+    if let Some(old) = roster_rollover {
+        combat_board::clear(app);
+        let old_sid = old.session_id.clone();
+        finish_session(app, old, now).await;
+        hlog!(
+            "RoundTracker: new match rollover {:?} (lobby roster changed to {} players)",
+            old_sid,
+            live_snap.lobby_players.len()
+        );
+    }
+}
+
+/// Open the session if there is none, and persist it when it is new or its roster / self changed.
+pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) -> SessionInfo {
+    let (session_id, session_started_at, need_session_upsert, self_riot_id, self_short, lobby_players, prev_lobby) = {
+        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let st = guard.get_or_insert_with(|| ActiveTrackerState {
+            session_id: Some(format!("sess_{}", now)),
+            started_at: now,
+            self_riot_id: live_snap.self_riot_id.clone(),
+            self_short_name: short_name(&live_snap.self_riot_id),
+            lobby_players: live_snap.lobby_players.clone(),
+            last_tft_log_poll_ms: now,
+            ..Default::default()
+        });
+        st.missed_live_ticks = 0;
+        let mut dirty = !st.session_persisted;
+        if st.lobby_players.len() < live_snap.lobby_players.len() {
+            st.lobby_players = live_snap.lobby_players.clone();
+            dirty = true;
+        }
+        // If `live_snap.self_riot_id` is in the lobby while current `st.self_riot_id` is empty or not in the lobby,
+        // update `self_riot_id` so the real logged-in account is tracked as `Bạn`.
+        let cur_self_in_lobby = !st.self_short_name.is_empty()
+            && st.lobby_players.iter().any(|p| norm_name(&short_name(p)) == norm_name(&st.self_short_name));
+        let new_self_in_lobby = !live_snap.self_riot_id.is_empty()
+            && (st.lobby_players.is_empty()
+                || st.lobby_players.iter().any(|p| norm_name(&short_name(p)) == norm_name(&short_name(&live_snap.self_riot_id))));
+        if (st.self_riot_id.is_empty() || (!cur_self_in_lobby && new_self_in_lobby))
+            && !live_snap.self_riot_id.is_empty()
+            && live_snap.self_riot_id != st.self_riot_id
+        {
+            st.self_riot_id = live_snap.self_riot_id.clone();
+            st.self_short_name = short_name(&live_snap.self_riot_id);
+            dirty = true;
+        }
+        (
+            st.session_id.clone().unwrap_or_else(|| format!("sess_{}", now)),
+            st.started_at,
+            dirty,
+            st.self_riot_id.clone(),
+            st.self_short_name.clone(),
+            st.lobby_players.clone(),
+            st.last_lobby_hp.clone(),
+        )
+    };
+
+    // Only upsert session record when created or lobby players/self name updated
+    if need_session_upsert {
+        hlog!(
+            "RoundTracker: session {} started/updated (self='{}', lobby={})",
+            session_id,
+            self_riot_id,
+            lobby_players.len()
+        );
+        let state = app.state::<AppState>();
+        let persisted_ok = if let Ok(conn) = state.db.lock() {
+            db::upsert_round_session(
+                &conn,
+                &session_id,
+                &self_riot_id,
+                session_started_at,
+                &lobby_players,
+            )
+            .is_ok()
+        } else {
+            false
+        };
+        if persisted_ok {
+            mark_persisted(&session_id);
+        }
+    }
+    SessionInfo {
+        id: session_id,
+        self_riot_id,
+        self_short,
+        lobby_players,
+        prev_lobby,
+    }
+}
+
+/// A confirmed `stage` that starts a new match (back to Stage 1, or far backwards) closes the old
+/// session and opens a fresh one. Returns whether that happened.
+pub(super) async fn rollover_if_new_match(app: &AppHandle, stage: &str, self_riot_id: &str, now: i64) -> bool {
+    let rematch_old = ACTIVE_STATE
+        .lock()
+        .ok()
+        .and_then(|mut g| {
+            let st = g.as_mut()?;
+            let prev = st.last_stage.as_deref()?;
+            if is_new_match_jump(prev, stage) {
+                let new_sid = format!("sess_{}", now);
+                let self_riot = st.self_riot_id.clone();
+                let self_sh = st.self_short_name.clone();
+                let old = std::mem::replace(
+                    st,
+                    ActiveTrackerState {
+                        session_id: Some(new_sid.clone()),
+                        session_persisted: false,
+                        started_at: now,
+                        self_riot_id: self_riot,
+                        self_short_name: self_sh,
+                        last_tft_log_poll_ms: 0,
+                        ..Default::default()
+                    },
+                );
+                Some((old, new_sid))
+            } else {
+                None
+            }
+        });
+    if let Some((old, new_sid)) = rematch_old {
+        combat_board::clear(app);
+        let old_sid = old.session_id.clone();
+        finish_session(app, old, now).await;
+        let state = app.state::<AppState>();
+        let persisted_ok = if let Ok(conn) = state.db.lock() {
+            db::upsert_round_session(&conn, &new_sid, &self_riot_id, now, &[]).is_ok()
+        } else {
+            false
+        };
+        if persisted_ok {
+            mark_persisted(&new_sid);
+        }
+        hlog!("RoundTracker: new match rollover {:?} -> {}", old_sid, new_sid);
+        let _ = app.emit("round-tracker-updated", &new_sid);
+        return true;
+    }
+    false
+}
+
+fn mark_persisted(session_id: &str) {
+    if let Ok(mut guard) = ACTIVE_STATE.lock() {
+        if let Some(st) = guard.as_mut() {
+            if st.session_id.as_deref() == Some(session_id) {
+                st.session_persisted = true;
+            }
+        }
+    }
+}
+
+/// Close a finished session: decide whether the local player was eliminated (left the match
+/// early per macOS TFT.log, or last confirmed HP was 0), stamp the death round, store placement.
+pub(super) async fn finish_session(app: &AppHandle, st: ActiveTrackerState, ended_at: i64) {
+    let Some(sid) = st.session_id.clone() else {
+        return;
+    };
+    let since = st.started_at;
+    let left_game = tokio::task::spawn_blocking(move || crate::lobby::tft_log_left_game_since(since))
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    // Hard evidence of elimination: TFT.log says you left the match, or 0 HP was confirmed.
+    let confirmed_out = left_game || st.last_self_hp == Some(0);
+    // Inferred only from your HP no longer being read: good enough for the placement, but not
+    // for rewriting recorded rounds (an occluded / misread row looks exactly the same).
+    let inferred_out = !confirmed_out && looks_eliminated_while_spectating(&st);
+    let eliminated = confirmed_out || inferred_out;
+
+    let (placement, death_patch) = if eliminated {
+        let (p, patch) = resolve_elimination(&st);
+        (
+            p.or_else(|| compute_placement(&st)),
+            if confirmed_out { patch } else { None },
+        )
+    } else {
+        (compute_placement(&st), None)
+    };
+    // Counting only the opponents whose HP was read would place you too high (e.g. 2nd out of
+    // 4 read rows in an 8-player lobby): leave it unknown rather than wrong.
+    let placement = if lobby_hp_coverage_complete(&st) { placement } else { None };
+
+    // Round the player died in: the patched one, or (0 HP already recorded live) the last round
+    // their own HP was still read.
+    let death_stage = match death_patch {
+        Some(ref patch) => Some(patch.stage.clone()),
+        None if confirmed_out => st.last_alive_stage.clone(),
+        None => None,
+    };
+
+    let state = app.state::<AppState>();
+    if let Ok(conn) = state.db.lock() {
+        // Rounds you only spectated after dying: no HP, no result of yours.
+        if let Some(death_seq) = death_stage.as_deref().and_then(stage_to_seq) {
+            let later: Vec<String> = db::list_round_stages(&conn, &sid)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| stage_to_seq(s).map(|q| q > death_seq).unwrap_or(false))
+                .collect();
+            let _ = db::mark_rounds_eliminated(&conn, &sid, &later);
+        }
+        if let Some(ref patch) = death_patch {
+            let _ = db::patch_round_outcome(
+                &conn,
+                &sid,
+                &patch.stage,
+                patch.result,
+                Some(patch.self_hp),
+                Some(patch.hp_delta),
+                &patch.lobby_hp,
+            );
+        }
+        let _ = db::finish_round_session(&conn, &sid, ended_at, placement);
+    };
+    if let Some(ref patch) = death_patch {
+        hlog!(
+            "RoundTracker: self eliminated on {} (left_game={}, delta={})",
+            patch.stage,
+            left_game,
+            patch.hp_delta
+        );
+    }
+    hlog!(
+        "RoundTracker: session {} ended (eliminated={}, est. placement {:?})",
+        sid,
+        eliminated,
+        placement
+    );
+    let _ = app.emit("round-tracker-updated", &sid);
+}
+
+/// Every opponent of the known roster has had an HP reading (always true when the roster is unknown).
+pub(super) fn lobby_hp_coverage_complete(st: &ActiveTrackerState) -> bool {
+    let self_norm = norm_name(&st.self_short_name);
+    let roster_opponents = st
+        .lobby_players
+        .iter()
+        .filter(|p| norm_name(&short_name(p)) != self_norm)
+        .count();
+    if roster_opponents == 0 {
+        return true;
+    }
+    let read_opponents = st
+        .last_lobby_hp
+        .keys()
+        .filter(|name| norm_name(name) != self_norm)
+        .count();
+    read_opponents >= roster_opponents
+}
+
+/// Placement of a player who was still in the game at the end: 1 + opponents still standing with
+/// more HP. Opponents whose rows stopped being read are already out (their last HP is stale).
+pub(super) fn compute_placement(st: &ActiveTrackerState) -> Option<i64> {
+    if st.last_lobby_hp.is_empty() || st.self_short_name.is_empty() {
+        return None;
+    }
+    let self_norm = norm_name(&st.self_short_name);
+    let self_hp = st
+        .last_lobby_hp
+        .iter()
+        .find(|(k, _)| norm_name(k) == self_norm)
+        .map(|(_, v)| *v)?;
+    let higher = st
+        .last_lobby_hp
+        .iter()
+        .filter(|(name, &hp)| norm_name(name) != self_norm && hp > self_hp)
+        .filter(|(name, &hp)| opponent_presumed_alive(st, name, hp))
+        .count();
+    Some((higher as i64) + 1)
+}

@@ -1,6 +1,5 @@
 import { useEffect, useState, type MutableRefObject } from "react";
 import { decodeTeamPlannerCode, type TeamBuilderDataset } from "../../data/teamBuilderData";
-import { parseCapturedBoardOcr } from "../../utils/boardCaptureParser";
 import { matchPortraitPatches } from "../../utils/portraitMatcher";
 import {
   isTauriRuntime,
@@ -33,27 +32,17 @@ export function useTeamBuilderSync(
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const snap = await invoke<LastCombatBoardSnapshot | null>("get_last_combat_board");
-        if (!alive || myReq !== reqId || !snap) return;
-        const fromPortraits = await matchPortraitPatches(snap.portrait_patches, dataset.champions);
         if (!alive || myReq !== reqId) return;
-        const fromOcr = parseCapturedBoardOcr(
-          {
-            ok: true,
-            lines: snap.lines,
-            portrait_patches: snap.portrait_patches,
-            image_width: 0,
-            image_height: 0,
-            elapsed_ms: 0,
-          },
-          dataset
-        ).boardUnitIds;
-        const merged = Array.from(new Set([...fromOcr, ...fromPortraits])).slice(0, 10);
-        if (alive && myReq === reqId && merged.length > 0) {
+        if (!snap) return setCombatBoard(null);
+        // Portraits only: the snapshot's fast HUD OCR has player names, never board units
+        const unitIds = await matchPortraitPatches(snap.portrait_patches, dataset.champions);
+        // < 3 is a hidden Damage Meter, not a board
+        if (alive && myReq === reqId && unitIds.length >= 3) {
           setCombatBoard({
             stage: snap.stage,
             opponent: snap.opponent,
             level: snap.level,
-            unitIds: merged,
+            unitIds,
           });
         }
       } catch {

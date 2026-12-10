@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChampionTile } from "../ChampionTile";
 import { BuilderChampion, TeamBuilderDataset } from "../../data/teamBuilderData";
-import { BoardOcrPayload } from "../../utils/boardCaptureParser";
 import { CostBounds } from "../../utils/teamBuilderSolver";
 import { normalizeViSearch } from "../../utils/vietnameseSearch";
 export { IconCheck, IconCopy, IconReset } from "../icons";
@@ -12,7 +11,6 @@ export interface LastCombatBoardSnapshot {
   opponent: string;
   level: number | null;
   portrait_patches: string[];
-  lines: BoardOcrPayload["lines"];
   captured_at: number;
 }
 

@@ -30,7 +30,6 @@ export interface ParsedBoardCapture {
   shopUnitIds: string[];
   detectedTraitIds: string[];
   detectedLevel: number | null;
-  matchedCollabPresetId: string | null;
   elapsedMs: number;
 }
 
@@ -139,6 +138,16 @@ function extractLevelFromLines(lines: BoardOcrLine[]): number | null {
   return null;
 }
 
+/** Collab preset sharing >= 3 fielded units, strictly more than any other (many share Gnar/Gragas...). */
+export function matchCollabPreset(unitIds: string[], dataset: TeamBuilderDataset): string | null {
+  const fielded = new Set(unitIds);
+  const ranked = dataset.collabSets
+    .map((p) => ({ id: p.id, n: p.unitIds.filter((id) => fielded.has(id)).length }))
+    .sort((a, b) => b.n - a.n);
+  const [best, next] = ranked;
+  return best && best.n >= 3 && (!next || next.n < best.n) ? best.id : null;
+}
+
 export function parseCapturedBoardOcr(
   payload: BoardOcrPayload,
   dataset: TeamBuilderDataset
@@ -155,7 +164,6 @@ export function parseCapturedBoardOcr(
           shopUnitIds: [],
           detectedTraitIds: [],
           detectedLevel: extractLevelFromLines(payload.lines),
-          matchedCollabPresetId: null,
           elapsedMs: payload.elapsed_ms,
         };
       }
@@ -272,22 +280,6 @@ export function parseCapturedBoardOcr(
     }
   }
 
-  const allDetected = new Set([...boardUnitIds, ...inferredBoardUnitIds, ...shopUnitIds]);
-
-  // Best-matching Collab preset if >= 2 units overlap
-  let matchedCollabPresetId: string | null = null;
-  let bestOverlap = 1;
-  for (const preset of dataset.collabSets) {
-    let overlap = 0;
-    for (const uid of preset.unitIds) {
-      if (allDetected.has(uid)) overlap++;
-    }
-    if (overlap > bestOverlap) {
-      bestOverlap = overlap;
-      matchedCollabPresetId = preset.id;
-    }
-  }
-
   return {
     source: "ocr",
     boardUnitIds,
@@ -295,7 +287,6 @@ export function parseCapturedBoardOcr(
     shopUnitIds,
     detectedTraitIds,
     detectedLevel,
-    matchedCollabPresetId,
     elapsedMs: payload.elapsed_ms,
   };
 }
