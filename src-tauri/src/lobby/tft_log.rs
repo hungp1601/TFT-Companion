@@ -6,12 +6,28 @@ use super::DetectedPlayer;
 
 #[derive(Debug, Clone)]
 struct TftLogCache {
+    /// Identity of the file `file_len` is a cursor into: the client rotates `TFT.log` to a
+    /// backup when a new game process starts, so a bigger new file must not resume mid-way.
+    file_id: Option<u64>,
     file_len: u64,
     players: Vec<DetectedPlayer>,
     platform: Option<String>,
 }
 
 static TFT_LOG_CACHE: Mutex<Option<TftLogCache>> = Mutex::new(None);
+
+fn file_identity(meta: &std::fs::Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let created = meta.created().ok()?;
+        Some(created.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64)
+    }
+}
 
 fn extract_cell_player(
     cell: &serde_json::Value,
@@ -170,16 +186,29 @@ pub(super) fn detect_standalone_tft_log_players(
         return None;
     }
 
+    detect_players_from_log_path(&log_path, self_riot_id)
+}
+
+pub(super) fn detect_players_from_log_path(
+    log_path: &std::path::Path,
+    self_riot_id: Option<&str>,
+) -> Option<(Vec<DetectedPlayer>, Option<String>)> {
+    let meta = std::fs::metadata(log_path).ok()?;
     let file_len = meta.len();
+    let file_id = file_identity(&meta);
 
     // Fast path: check cached snapshot first without holding lock across file I/O
-    let cached_snap = TFT_LOG_CACHE.lock().ok().and_then(|g| g.clone());
+    let cached_snap = TFT_LOG_CACHE
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .filter(|c| c.file_id == file_id);
     if let Some(cached) = cached_snap {
         if file_len == cached.file_len && !cached.players.is_empty() {
             return Some((cached.players, cached.platform));
         }
         if file_len > cached.file_len && !cached.players.is_empty() {
-            if let Ok(mut f) = std::fs::File::open(&log_path) {
+            if let Ok(mut f) = std::fs::File::open(log_path) {
                 if f.seek(SeekFrom::Start(cached.file_len)).is_ok() {
                     let mut raw_delta = Vec::new();
                     if f.read_to_end(&mut raw_delta).is_ok() {
@@ -209,6 +238,7 @@ pub(super) fn detect_standalone_tft_log_players(
                             let plat = cached.platform.clone();
                             if let Ok(mut w) = TFT_LOG_CACHE.lock() {
                                 *w = Some(TftLogCache {
+                                    file_id,
                                     file_len: new_offset,
                                     players: chosen.clone(),
                                     platform: plat.clone(),
@@ -229,7 +259,7 @@ pub(super) fn detect_standalone_tft_log_players(
         }
     }
 
-    let raw_bytes = std::fs::read(&log_path).ok()?;
+    let raw_bytes = std::fs::read(log_path).ok()?;
     let complete_len = raw_bytes
         .iter()
         .rposition(|&b| b == b'\n')
@@ -253,6 +283,7 @@ pub(super) fn detect_standalone_tft_log_players(
     let players = parse_tbd_payload_from_text(&content, self_riot_id)?;
     if let Ok(mut w) = TFT_LOG_CACHE.lock() {
         *w = Some(TftLogCache {
+            file_id,
             file_len,
             players: players.clone(),
             platform: detected_platform.clone(),

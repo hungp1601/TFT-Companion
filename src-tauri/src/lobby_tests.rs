@@ -30,6 +30,38 @@ fn tft_log_left_game_marker_detected_only_after_session_start() {
 }
 
 #[test]
+fn rotated_tft_log_is_reparsed_instead_of_reusing_previous_lobby() {
+    use super::tft_log::detect_players_from_log_path;
+    let lobby_line = |prefix: &str| {
+        let cells: Vec<String> = (0..8)
+            .map(|i| format!(r#"{{"cellId":{},"gameName":"{}{}","tagLine":"VN2"}}"#, i, prefix, i))
+            .collect();
+        format!(
+            "teambuilder/v1/tbdGameDtoV1/tft payload '{{\"championSelectState\":{{\"localPlayerCellId\":0,\"cells\":{{\"alliedTeam\":[{}]}}}}}}'\n",
+            cells.join(",")
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("hexforge-tftlog-rot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("TFT.log");
+
+    // Match A: small log holding lobby A.
+    std::fs::write(&log, lobby_line("Old")).unwrap();
+    let (a, _) = detect_players_from_log_path(&log, None).expect("lobby A");
+    assert!(a.iter().all(|p| p.game_name.starts_with("Old")));
+
+    // Next game process rotates the log; the new one is already longer than the old cursor.
+    std::fs::rename(&log, dir.join("TFT-backup-2026.12.10-01.00.00.log")).unwrap();
+    let mut fresh = lobby_line("New");
+    fresh.push_str(&"[2026.12.10-01.00.01:000][1]TFT: filler\n".repeat(50));
+    std::fs::write(&log, fresh).unwrap();
+    let (b, _) = detect_players_from_log_path(&log, None).expect("lobby B");
+    assert_eq!(b.len(), 8);
+    assert!(b.iter().all(|p| p.game_name.starts_with("New")), "stale lobby: {:?}", b);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn rotated_tft_backup_logs_are_found_only_when_written_after_session_start() {
     use super::tft_log::backup_logs_modified_since;
     let dir = std::env::temp_dir().join(format!("hexforge-tftlog-{}", std::process::id()));
