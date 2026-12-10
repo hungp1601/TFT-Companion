@@ -261,32 +261,6 @@ pub(super) fn detect_standalone_tft_log_players(
     Some((players, detected_platform))
 }
 
-/// Lightweight helper for RoundTracker: returns `(lobby_riot_ids, detected_self_riot_id)`
-/// of the current lobby from standalone macOS `TFT.log` (incremental <1ms cache).
-/// Never injects an unrelated profile as a 9th player.
-pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> (Vec<String>, Option<String>) {
-    let Some((players, _)) = detect_standalone_tft_log_players(self_riot_id) else {
-        return (Vec::new(), None);
-    };
-    let mut detected_self: Option<String> = None;
-    let mut ids: Vec<String> = Vec::with_capacity(players.len());
-    for p in players {
-        let full = if p.tag_line.is_empty() {
-            p.game_name
-        } else {
-            format!("{}#{}", p.game_name, p.tag_line)
-        };
-        if p.is_self && detected_self.is_none() {
-            detected_self = Some(full.clone());
-        }
-        if !ids.iter().any(|x| x.eq_ignore_ascii_case(&full)) {
-            ids.push(full);
-        }
-    }
-    (ids, detected_self)
-}
-
-
 /// Marker the macOS standalone client writes when the local player leaves a match early —
 /// only possible after being eliminated (or surrendering). A won match ends server-side and
 /// never logs it (it logs `CD_MatchEnd_TacticianVictory*` and shuts the net driver down instead).
