@@ -325,3 +325,49 @@ pub fn request_macos_screen_permission() -> bool {
     false
 }
 
+
+#[cfg(all(test, target_os = "macos"))]
+mod fast_path_tests {
+    use super::scan_in_process;
+
+    fn fixture(name: &str) -> String {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../docs/images")
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// While cards stay on screen the auto-scanner rescans every 350ms with no header hash;
+    /// an unchanged modal must return the very same slots (reusing the cached header + band OCR),
+    /// and leaving the modal must still be detected immediately.
+    #[test]
+    fn unchanged_modal_reuses_ocr_and_closing_is_still_detected() {
+        let aug = fixture("overlay-augments.jpg");
+        let first = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
+        if !first.ok {
+            eprintln!("skip: Vision/OCR unavailable: {:?}", first.error);
+            return;
+        }
+        assert!(first.is_augment_screen);
+        let texts = |o: &super::SwiftScanOutput| {
+            o.slots
+                .iter()
+                .map(|s| (s.index, s.text.clone(), s.anchor_x, s.anchor_y))
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..3 {
+            let again = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
+            assert!(again.ok && again.is_augment_screen);
+            assert_eq!(texts(&again), texts(&first));
+            assert_eq!(again.header_text, first.header_text);
+            eprintln!("first={}ms repeat={}ms", first.elapsed_ms, again.elapsed_ms);
+        }
+
+        // Modal gone (a board without the augment header): must not reuse the cached result
+        let board = fixture("overlay-comps.jpg");
+        let closed = scan_in_process(Some(&board), 0, 0.0, true, None, Some("vi")).expect("scan");
+        assert!(closed.ok);
+        assert!(!closed.is_augment_screen, "closed modal must be detected");
+    }
+}

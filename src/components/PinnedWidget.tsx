@@ -13,7 +13,7 @@ interface Props {
 
 export function PinnedWidget({ data, rankLabel, inGame, onUnpin }: Props) {
   return (
-    <div className="hex-pinned-widget">
+    <div className="hex-pinned-widget hex-hud-interactive">
       <button className="hex-pin-close" onClick={onUnpin} title="Unpin">
         ×
       </button>

@@ -2,6 +2,7 @@ mod augment;
 mod gold_roll;
 mod hp;
 mod ocr;
+mod scenarios;
 
 use crate::augment_scanner::{BoardOcrLine, DetectedAugmentSlot};
 

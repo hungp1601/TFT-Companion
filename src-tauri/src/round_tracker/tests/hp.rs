@@ -127,6 +127,26 @@ fn loss_persists_across_subsequent_ticks_in_same_stage() {
     assert_eq!(r5, "WIN");
 }
 
+fn self_row(hp: i64) -> Vec<LobbyHpSnapshot> {
+    vec![LobbyHpSnapshot {
+        name: "bear1".into(),
+        hp,
+        hp_delta: None,
+        is_self: true,
+        eliminated: hp <= 0,
+    }]
+}
+
+/// One live tracker tick from a raw OCR self-HP reading (sanitize -> resolve), advancing
+/// `last_stage` the way the tracker does after roll detection.
+fn ocr_tick(st: &mut ActiveTrackerState, stage: &str, t: i64, raw_hp: i64) -> SelfHpTick {
+    let stage_changed = st.last_stage.as_deref() != Some(stage);
+    let mut lobby = self_row(raw_hp);
+    let tick = apply_self_hp_tick(st, stage, stage_changed, t, Some(raw_hp), false, true, &mut lobby);
+    st.last_stage = Some(stage.to_string());
+    tick
+}
+
 #[test]
 fn late_damage_after_stage_rollover_retroactively_patches_prev_pvp_round() {
     let mut st = ActiveTrackerState::default();
@@ -136,58 +156,30 @@ fn late_damage_after_stage_rollover_retroactively_patches_prev_pvp_round() {
     st.stage_start_lobby_hp.insert("bear1".into(), 92);
     st.last_lobby_hp.insert("bear1".into(), 92);
 
-    let mut l1 = vec![LobbyHpSnapshot {
-        name: "bear1".into(),
-        hp: 92,
-        hp_delta: None,
-        is_self: true,
-        eliminated: false,
-    }];
     // Stage flips to 2-4 Carousel before HP OCR refreshes
-    let (_, r1, retro1) = resolve_round_hp_and_result(&mut st, "2-4", true, 100_000, Some(92), &mut l1);
-    st.last_stage = Some("2-4".into());
-    assert_eq!(r1, "CAROUSEL");
-    assert!(retro1.is_none());
+    let t1 = ocr_tick(&mut st, "2-4", 100_000, 92);
+    assert_eq!(t1.result, "CAROUSEL");
+    assert!(t1.retro.is_none());
 
     // 1.5s into 2-4, HP OCR first sees 84 -> held to guard against 1-frame OCR glitches
-    let mut l2 = vec![LobbyHpSnapshot {
-        name: "bear1".into(),
-        hp: 84,
-        hp_delta: None,
-        is_self: true,
-        eliminated: false,
-    }];
-    let (d2, r2, retro2) = resolve_round_hp_and_result(&mut st, "2-4", false, 101_500, Some(84), &mut l2);
-    st.last_self_hp = Some(84);
-    assert_eq!(r2, "CAROUSEL");
-    assert_eq!(d2, Some(0));
-    assert!(retro2.is_none());
+    let t2 = ocr_tick(&mut st, "2-4", 101_500, 84);
+    assert_eq!(t2.result, "CAROUSEL");
+    assert_eq!(t2.self_hp, Some(92));
+    assert_eq!(t2.hp_delta, Some(0));
+    assert!(t2.retro.is_none());
 
     // 2.5s into 2-4 (only 1000ms later, still inside Swift's 1.2s cache) -> MUST STILL HOLD!
-    let mut l2b = vec![LobbyHpSnapshot {
-        name: "bear1".into(),
-        hp: 84,
-        hp_delta: None,
-        is_self: true,
-        eliminated: false,
-    }];
-    let (d2b, _, retro2b) = resolve_round_hp_and_result(&mut st, "2-4", false, 102_500, Some(84), &mut l2b);
-    assert_eq!(d2b, Some(0));
-    assert!(retro2b.is_none(), "must not confirm within 1.2s Swift OCR cache window");
+    let t2b = ocr_tick(&mut st, "2-4", 102_500, 84);
+    assert_eq!(t2b.hp_delta, Some(0));
+    assert!(t2b.retro.is_none(), "must not confirm within 1.2s Swift OCR cache window");
 
     // 3.0s into 2-4 (1500ms after first seeing 84, strictly past 1.2s cache) -> retroactively patches 2-3 to LOSS (-8)!
-    let mut l3 = vec![LobbyHpSnapshot {
-        name: "bear1".into(),
-        hp: 84,
-        hp_delta: None,
-        is_self: true,
-        eliminated: false,
-    }];
-    let (d3, r3, retro3) = resolve_round_hp_and_result(&mut st, "2-4", false, 103_000, Some(84), &mut l3);
-    assert_eq!(r3, "CAROUSEL");
-    assert_eq!(d3, Some(0)); // 2-4 baseline advanced cleanly to 84
-    let patch = retro3.expect("2-3 must be retroactively patched to LOSS after independent OCR confirmation");
+    let t3 = ocr_tick(&mut st, "2-4", 103_000, 84);
+    assert_eq!(t3.result, "CAROUSEL");
+    assert_eq!(t3.hp_delta, Some(0)); // 2-4 baseline advanced cleanly to 84
+    let patch = t3.retro.expect("2-3 must be retroactively patched to LOSS after independent OCR confirmation");
     assert_eq!(patch.stage, "2-3");
+    assert_eq!(patch.result, "LOSS");
     assert_eq!(patch.self_hp, 84);
     assert_eq!(patch.hp_delta, -8);
 }
@@ -201,54 +193,85 @@ fn single_frame_ocr_glitch_does_not_cause_false_loss_or_retro_patch() {
     st.stage_start_lobby_hp.insert("bear1".into(), 80);
     st.last_lobby_hp.insert("bear1".into(), 80);
 
-    let mk = |hp: i64| {
-        vec![LobbyHpSnapshot {
-            name: "bear1".into(),
-            hp,
-            hp_delta: None,
-            is_self: true,
-            eliminated: false,
-        }]
-    };
-
     // Enter 2-2 at 80 HP
-    let mut l1 = mk(80);
-    resolve_round_hp_and_result(&mut st, "2-2", true, 50_000, Some(80), &mut l1);
-    st.last_stage = Some("2-2".into());
+    ocr_tick(&mut st, "2-2", 50_000, 80);
 
     // 1-frame downward glitch to 72 at 51.5s, even returned from cache at 52.5s -> must NOT patch 2-1 or mark 2-2 LOSS
-    let mut l2 = mk(72);
-    let (d2, r2, retro2) = resolve_round_hp_and_result(&mut st, "2-2", false, 51_500, Some(72), &mut l2);
-    st.last_self_hp = Some(72);
-    assert_eq!(d2, Some(0));
-    assert_eq!(r2, "UNKNOWN");
-    assert!(retro2.is_none());
+    let t2 = ocr_tick(&mut st, "2-2", 51_500, 72);
+    assert_eq!(t2.hp_delta, Some(0));
+    assert_eq!(t2.result, "UNKNOWN");
+    assert!(t2.retro.is_none());
 
-    let mut l2b = mk(72);
-    let (d2b, r2b, retro2b) = resolve_round_hp_and_result(&mut st, "2-2", false, 52_500, Some(72), &mut l2b);
-    assert_eq!(d2b, Some(0));
-    assert_eq!(r2b, "UNKNOWN");
-    assert!(retro2b.is_none());
+    let t2b = ocr_tick(&mut st, "2-2", 52_500, 72);
+    assert_eq!(t2b.hp_delta, Some(0));
+    assert_eq!(t2b.result, "UNKNOWN");
+    assert!(t2b.retro.is_none());
 
     // Next fresh OCR tick recovers to 80 HP -> stays UNKNOWN during planning
-    let mut l3 = mk(80);
-    let (d3, r3, retro3) = resolve_round_hp_and_result(&mut st, "2-2", false, 53_000, Some(80), &mut l3);
-    st.last_self_hp = Some(80);
-    assert_eq!(d3, Some(0));
-    assert_eq!(r3, "UNKNOWN");
-    assert!(retro3.is_none());
+    let t3 = ocr_tick(&mut st, "2-2", 53_000, 80);
+    assert_eq!(t3.hp_delta, Some(0));
+    assert_eq!(t3.result, "UNKNOWN");
+    assert!(t3.retro.is_none());
 
     // 1-frame upward glitch to 95 during planning (even cached 1s later) -> must NOT raise baseline to 95
-    let mut l4 = mk(95);
-    resolve_round_hp_and_result(&mut st, "2-2", false, 60_000, Some(95), &mut l4);
-    st.last_self_hp = Some(95);
-    let mut l4b = mk(95);
-    resolve_round_hp_and_result(&mut st, "2-2", false, 61_000, Some(95), &mut l4b);
+    ocr_tick(&mut st, "2-2", 60_000, 95);
+    ocr_tick(&mut st, "2-2", 61_000, 95);
     // Next fresh tick back to 80 after 42s -> must STILL be WIN (0), NOT LOSS (-15)!
-    let mut l5 = mk(80);
-    let (d5, r5, _) = resolve_round_hp_and_result(&mut st, "2-2", false, 93_000, Some(80), &mut l5);
-    assert_eq!(d5, Some(0));
-    assert_eq!(r5, "WIN");
+    let t5 = ocr_tick(&mut st, "2-2", 93_000, 80);
+    assert_eq!(t5.hp_delta, Some(0));
+    assert_eq!(t5.result, "WIN");
+}
+
+#[test]
+fn lost_pve_round_damage_settles_on_the_pve_round_not_the_next_pvp_round() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("2-6".into());
+    st.stage_start_hp = Some(60);
+    st.last_self_hp = Some(60);
+
+    ocr_tick(&mut st, "2-7", 40_000, 60);
+    // Lost to the krugs: 60 -> 55 shows up ~3s into 3-1 (confirmed after 1.3s)
+    let enter = ocr_tick(&mut st, "3-1", 80_000, 60);
+    assert!(enter.retro.is_none());
+    ocr_tick(&mut st, "3-1", 81_500, 55);
+    let confirmed = ocr_tick(&mut st, "3-1", 83_000, 55);
+    let patch = confirmed.retro.expect("2-7 must carry its own PvE damage");
+    assert_eq!(patch.stage, "2-7");
+    assert_eq!(patch.result, "PVE");
+    assert_eq!(patch.hp_delta, -5);
+    assert_eq!(confirmed.hp_delta, Some(0));
+    assert_eq!(confirmed.result, "UNKNOWN");
+
+    // 3-1 is then won without losing HP: WIN, not a leftover LOSS -5
+    let late = ocr_tick(&mut st, "3-1", 80_000 + 60_000, 55);
+    assert_eq!(late.hp_delta, Some(0));
+    assert_eq!(late.result, "WIN");
+}
+
+#[test]
+fn rounds_spectated_after_confirmed_death_are_eliminated_not_win() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("5-1".into());
+    st.stage_start_hp = Some(6);
+    st.last_self_hp = Some(6);
+    st.stage_entered_at_ms = 0;
+
+    // Die in 5-1 combat: 0 HP confirmed (>= 1.3s apart)
+    ocr_tick(&mut st, "5-1", 40_000, 0);
+    let death = ocr_tick(&mut st, "5-1", 41_500, 0);
+    assert_eq!(death.self_hp, Some(0));
+    assert_eq!(death.result, "LOSS");
+
+    // Keep spectating: 5-2 and the PvE 5-7 are not yours to win
+    ocr_tick(&mut st, "5-2", 50_000, 0);
+    let spectated = ocr_tick(&mut st, "5-2", 50_000 + 60_000, 0);
+    assert_eq!(spectated.result, "ELIMINATED");
+    assert_eq!(spectated.hp_delta, Some(0));
+    // An opponent's HP adopted as yours can never revive you
+    let revived = ocr_tick(&mut st, "5-2", 50_000 + 61_000, 38);
+    assert_eq!(revived.self_hp, Some(0));
+    assert_eq!(revived.result, "ELIMINATED");
+    assert_eq!(st.last_alive_stage.as_deref(), None);
 }
 
 #[test]
@@ -389,7 +412,7 @@ fn parse_ocr_hp_token_recovers_digit_confusions_without_matching_words() {
 
 #[test]
 fn ocr_pipeline_retroactive_loss_confirms_without_livelock() {
-    // End-to-end test combining sanitize_self_hp + resolve_round_hp_and_result_inner(..., true)
+    // End-to-end test combining sanitize_self_hp + resolve_round_hp_and_result
     // to prove late damage after stage rollover confirms once (1300ms) instead of livelocking.
     let mut st = ActiveTrackerState::default();
     st.last_stage = Some("2-3".into());
@@ -411,7 +434,7 @@ fn ocr_pipeline_retroactive_loss_confirms_without_livelock() {
     // Tick 1: stage flips to 2-4 Carousel at 92 HP
     let hp1 = sanitize_self_hp(&mut st, "2-4", 100_000, Some(92));
     let mut l1 = mk(hp1.unwrap());
-    let (_, r1, retro1) = resolve_round_hp_and_result_inner(&mut st, "2-4", true, 100_000, hp1, &mut l1, true);
+    let (_, r1, retro1) = resolve_round_hp_and_result(&mut st, "2-4", true, 100_000, hp1, &mut l1);
     st.last_stage = Some("2-4".into());
     st.last_self_hp = hp1;
     assert_eq!(r1, "CAROUSEL");
@@ -421,7 +444,7 @@ fn ocr_pipeline_retroactive_loss_confirms_without_livelock() {
     let hp2 = sanitize_self_hp(&mut st, "2-4", 101_000, Some(84));
     assert_eq!(hp2, Some(92));
     let mut l2 = mk(hp2.unwrap());
-    let (_, _, retro2) = resolve_round_hp_and_result_inner(&mut st, "2-4", false, 101_000, hp2, &mut l2, true);
+    let (_, _, retro2) = resolve_round_hp_and_result(&mut st, "2-4", false, 101_000, hp2, &mut l2);
     st.last_self_hp = hp2;
     assert!(retro2.is_none());
 
@@ -429,7 +452,7 @@ fn ocr_pipeline_retroactive_loss_confirms_without_livelock() {
     let hp3 = sanitize_self_hp(&mut st, "2-4", 102_000, Some(84));
     assert_eq!(hp3, Some(92));
     let mut l3 = mk(hp3.unwrap());
-    let (_, _, retro3) = resolve_round_hp_and_result_inner(&mut st, "2-4", false, 102_000, hp3, &mut l3, true);
+    let (_, _, retro3) = resolve_round_hp_and_result(&mut st, "2-4", false, 102_000, hp3, &mut l3);
     st.last_self_hp = hp3;
     assert!(retro3.is_none());
 
@@ -437,7 +460,7 @@ fn ocr_pipeline_retroactive_loss_confirms_without_livelock() {
     let hp4 = sanitize_self_hp(&mut st, "2-4", 102_500, Some(84));
     assert_eq!(hp4, Some(84));
     let mut l4 = mk(hp4.unwrap());
-    let (d4, r4, retro4) = resolve_round_hp_and_result_inner(&mut st, "2-4", false, 102_500, hp4, &mut l4, true);
+    let (d4, r4, retro4) = resolve_round_hp_and_result(&mut st, "2-4", false, 102_500, hp4, &mut l4);
     st.last_self_hp = hp4;
     assert_eq!(r4, "CAROUSEL");
     assert_eq!(d4, Some(0));
@@ -505,10 +528,10 @@ fn hp_stale_pending_jump_and_extended_retro_window_and_midgame_rebase() {
         }]
     };
     let mut l1 = mk(70);
-    resolve_round_hp_and_result_inner(&mut st2, "3-2", true, 100_000, Some(70), &mut l1, true);
+    resolve_round_hp_and_result(&mut st2, "3-2", true, 100_000, Some(70), &mut l1);
     st2.last_stage = Some("3-2".into());
     let mut l2 = mk(58);
-    let (d2, _, retro2) = resolve_round_hp_and_result_inner(&mut st2, "3-2", false, 106_500, Some(58), &mut l2, true);
+    let (d2, _, retro2) = resolve_round_hp_and_result(&mut st2, "3-2", false, 106_500, Some(58), &mut l2);
     assert_eq!(d2, Some(0));
     let patch = retro2.expect("6.5s late damage must still patch 3-1");
     assert_eq!(patch.stage, "3-1");
@@ -517,9 +540,230 @@ fn hp_stale_pending_jump_and_extended_retro_window_and_midgame_rebase() {
     // 3. Mid-game bad initial HP read (10 -> confirmed 85) rebases stage_start_hp cleanly
     let mut st3 = ActiveTrackerState::default();
     let mut m1 = mk(10);
-    resolve_round_hp_and_result_inner(&mut st3, "4-1", true, 200_000, Some(10), &mut m1, true);
+    resolve_round_hp_and_result(&mut st3, "4-1", true, 200_000, Some(10), &mut m1);
     let mut m2 = mk(85);
-    let (dm, _, _) = resolve_round_hp_and_result_inner(&mut st3, "4-1", false, 202_000, Some(85), &mut m2, true);
+    let (dm, _, _) = resolve_round_hp_and_result(&mut st3, "4-1", false, 202_000, Some(85), &mut m2);
     assert_eq!(dm, Some(0));
     assert_eq!(st3.stage_start_hp, Some(85));
+}
+
+#[test]
+fn sanitize_self_hp_rejects_late_game_phantom_rise_after_elimination() {
+    // Real 5-2 trace: self at 8 HP dies, sidebar row loses its digits and OCR adopts "38".
+    let mut st = ActiveTrackerState::default();
+    st.last_self_hp = Some(8);
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 10_000, Some(38)), Some(8));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 11_500, Some(38)), Some(8));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 15_000, Some(38)), Some(8));
+    // An interleaved genuine reading resets the wait
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 16_000, Some(8)), Some(8));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 17_000, Some(38)), Some(8));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 30_000, Some(38)), Some(8));
+    // From <= 15 HP it is never accepted, however long it stays (you are dead)
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 37_500, Some(38)), Some(8));
+    assert_eq!(sanitize_self_hp(&mut st, "5-3", 90_000, Some(38)), Some(8));
+
+    // From a higher HP, a rise held >= 20s is accepted (escape hatch for a bad earlier low read)
+    let mut st = ActiveTrackerState::default();
+    st.last_self_hp = Some(30);
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 10_000, Some(70)), Some(30));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 25_000, Some(70)), Some(30));
+    assert_eq!(sanitize_self_hp(&mut st, "5-2", 30_500, Some(70)), Some(70));
+
+    // Augment rounds (3-2 / 4-2) still accept real heals after the normal 1.3s confirmation
+    let mut st = ActiveTrackerState::default();
+    st.last_self_hp = Some(40);
+    assert_eq!(sanitize_self_hp(&mut st, "4-2", 1_000, Some(70)), Some(40));
+    assert_eq!(sanitize_self_hp(&mut st, "4-2", 2_500, Some(70)), Some(70));
+}
+
+fn eliminated_state(last_self_hp: Option<i64>) -> ActiveTrackerState {
+    let mut st = ActiveTrackerState::default();
+    st.self_short_name = "bear1".to_string();
+    st.last_stage = Some("5-2".to_string());
+    st.stage_start_hp = Some(8);
+    st.last_self_hp = last_self_hp;
+    for (name, hp) in [("AIM Studio", 56), ("Phú Búa", 49), ("bear1", 38), ("Liesel", 0), ("TVC1", 0)] {
+        st.last_lobby_hp.insert(name.to_string(), hp);
+        st.stage_start_lobby_hp.insert(name.to_string(), hp);
+    }
+    st
+}
+
+#[test]
+fn resolve_elimination_stamps_death_round_and_placement() {
+    let st = eliminated_state(Some(8));
+    let (placement, patch) = resolve_elimination(&st);
+    // 2 opponents still alive -> placed 3rd
+    assert_eq!(placement, Some(3));
+    let patch = patch.expect("death round patched");
+    assert_eq!(patch.stage, "5-2");
+    assert_eq!(patch.self_hp, 0);
+    assert_eq!(patch.hp_delta, -8);
+    let me = patch.lobby_hp.iter().find(|e| e.is_self).unwrap();
+    assert_eq!(me.hp, 0);
+    assert!(me.eliminated);
+    assert_eq!(patch.lobby_hp.last().unwrap().hp, 0);
+}
+
+#[test]
+fn resolve_elimination_keeps_already_recorded_death_round() {
+    // 0 HP was confirmed while spectating: the round you died on is already right
+    let st = eliminated_state(Some(0));
+    let (placement, patch) = resolve_elimination(&st);
+    assert_eq!(placement, Some(3));
+    assert!(patch.is_none());
+}
+
+#[test]
+fn resolve_elimination_targets_last_round_self_hp_was_seen_while_spectating() {
+    // Died on 5-2, spectated 5-3..5-5 with HP held at 8, then left
+    let mut st = eliminated_state(Some(8));
+    st.last_alive_stage = Some("5-2".to_string());
+    st.last_stage = Some("5-5".to_string());
+    st.stage_start_hp = Some(8);
+    let (_, patch) = resolve_elimination(&st);
+    let patch = patch.unwrap();
+    assert_eq!(patch.stage, "5-2");
+    assert_eq!(patch.self_hp, 0);
+    assert_eq!(patch.hp_delta, -8);
+    // End-of-session lobby belongs to 5-5: the 5-2 row keeps its own snapshot
+    assert!(patch.lobby_hp.is_empty());
+}
+
+#[test]
+fn looks_eliminated_while_spectating_needs_gap_and_low_hp() {
+    let mut st = ActiveTrackerState::default();
+    st.last_alive_stage = Some("5-2".to_string());
+    st.last_stage = Some("5-5".to_string());
+    st.last_self_hp = Some(8);
+    assert!(looks_eliminated_while_spectating(&st));
+    // Only 2 rounds without your HP: could be OCR noise
+    st.last_stage = Some("5-4".to_string());
+    assert!(!looks_eliminated_while_spectating(&st));
+    // Healthy HP: OCR trouble, not death
+    st.last_stage = Some("5-6".to_string());
+    st.last_self_hp = Some(70);
+    assert!(!looks_eliminated_while_spectating(&st));
+}
+
+#[test]
+fn db_marks_spectated_rounds_eliminated() {
+    use crate::db;
+    let conn = db::init_database(":memory:").expect("init in-memory db");
+    db::upsert_round_session(&conn, "s", "bear1#6969", 1, &[]).unwrap();
+    for (i, stage) in ["5-1", "5-2", "5-3"].iter().enumerate() {
+        db::upsert_match_round(&conn, "s", stage, "WIN", "", Some(8), Some(0), None, None, "", 0, false, &[], 10 + i as i64)
+            .unwrap();
+    }
+    let mut stages = db::list_round_stages(&conn, "s").unwrap();
+    stages.sort();
+    assert_eq!(stages, vec!["5-1", "5-2", "5-3"]);
+    db::mark_rounds_eliminated(&conn, "s", &["5-3".to_string()]).unwrap();
+    db::patch_round_outcome(&conn, "s", "5-2", "LOSS", Some(0), Some(-8), &[]).unwrap();
+    let sess = db::get_round_session_by_id(&conn, "s").unwrap().unwrap();
+    let get = |st: &str| sess.rounds.iter().find(|r| r.stage == st).unwrap();
+    assert_eq!(get("5-1").result, "WIN");
+    assert_eq!((get("5-2").result.as_str(), get("5-2").self_hp), ("LOSS", Some(0)));
+    assert_eq!((get("5-3").result.as_str(), get("5-3").self_hp), ("ELIMINATED", Some(0)));
+}
+
+#[test]
+fn stale_self_hp_carried_from_last_frame_does_not_keep_you_alive() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("5-1".into());
+    st.stage_start_hp = Some(8);
+    st.last_self_hp = Some(8);
+    st.last_alive_stage = Some("5-1".into());
+
+    // 5-2: your row has no HP digits anymore; the snapshot only carries last frame's 8
+    let mut lobby = self_row(8);
+    apply_self_hp_tick(&mut st, "5-2", true, 50_000, Some(8), false, false, &mut lobby);
+    st.last_stage = Some("5-2".into());
+    assert_eq!(st.last_alive_stage.as_deref(), Some("5-1"));
+
+    // A frame that really reads your HP does advance it
+    let mut lobby = self_row(8);
+    apply_self_hp_tick(&mut st, "5-2", false, 51_000, Some(8), false, true, &mut lobby);
+    assert_eq!(st.last_alive_stage.as_deref(), Some("5-2"));
+}
+
+#[test]
+fn low_hp_self_never_adopts_a_lower_unnamed_opponent_hp() {
+    // You (8 HP) are dead: your row lost its digits. PlayerC's name failed OCR, leaving 5 unmatched.
+    let lobby = vec![
+        "PlayerA#VN2".to_string(),
+        "PlayerB#VN2".to_string(),
+        "PlayerC#VN2".to_string(),
+        "bear1#6969".to_string(),
+    ];
+    let lines = vec![
+        line_h("PlayerA", 0.89, 0.20, 0.014),
+        line_h("40", 0.95, 0.20, 0.014),
+        line_h("PlayerB", 0.89, 0.30, 0.014),
+        line_h("30", 0.95, 0.30, 0.014),
+        line_h("5", 0.95, 0.40, 0.014),
+    ];
+    let mut prev = HashMap::new();
+    prev.insert("PlayerA".to_string(), 40);
+    prev.insert("PlayerB".to_string(), 30);
+    prev.insert("PlayerC".to_string(), 5);
+    prev.insert("bear1".to_string(), 8);
+
+    let (snaps, self_read, _) = extract_lobby_hp_reading(&lines, &lobby, "bear1", &prev, Some("5-2"));
+    assert!(!self_read, "PlayerC's 5 must not be read as your HP");
+    let me = snaps.iter().find(|s| s.is_self).unwrap();
+    assert_eq!(me.hp, 8);
+
+    // Same layout while alive at 13 HP: the unchanged leftover reading is still yours
+    prev.insert("bear1".to_string(), 13);
+    let lines_alive = vec![
+        line_h("PlayerA", 0.89, 0.20, 0.014),
+        line_h("40", 0.95, 0.20, 0.014),
+        line_h("PlayerB", 0.89, 0.30, 0.014),
+        line_h("30", 0.95, 0.30, 0.014),
+        line_h("13", 0.95, 0.40, 0.014),
+    ];
+    let (_, self_read_same, _) = extract_lobby_hp_reading(&lines_alive, &lobby, "bear1", &prev, Some("5-2"));
+    assert!(self_read_same, "an unchanged reading is still yours");
+}
+
+#[test]
+fn placement_ignores_opponents_whose_rows_stopped_being_read() {
+    // Phú Búa died last round: the row lost its HP digits, the last read value (12) went stale
+    let mut st = eliminated_state(Some(8));
+    st.last_lobby_hp.insert("Phú Búa".to_string(), 12);
+    for (name, ms) in [("AIM Studio", 100_000), ("Phú Búa", 60_000), ("bear1", 99_000), ("Liesel", 30_000), ("TVC1", 20_000)] {
+        st.lobby_last_read_ms.insert(name.to_string(), ms);
+    }
+    let (placement, _) = resolve_elimination(&st);
+    // Only AIM Studio is still standing -> you placed 2nd, not 3rd
+    assert_eq!(placement, Some(2));
+}
+
+#[test]
+fn every_opponent_out_means_you_won_not_eliminated() {
+    let mut st = eliminated_state(Some(8));
+    st.last_alive_stage = Some("5-2".to_string());
+    st.last_stage = Some("5-5".to_string());
+    // Your row is still read at the end; every opponent row went unread long before
+    for (name, ms) in [("AIM Studio", 40_000), ("Phú Búa", 30_000), ("bear1", 100_000), ("Liesel", 20_000), ("TVC1", 10_000)] {
+        st.lobby_last_read_ms.insert(name.to_string(), ms);
+    }
+    assert!(!looks_eliminated_while_spectating(&st));
+    assert_eq!(compute_placement(&st), Some(1));
+}
+
+#[test]
+fn db_never_marks_a_round_with_real_hp_loss_as_spectated() {
+    use crate::db;
+    let conn = db::init_database(":memory:").expect("init in-memory db");
+    db::upsert_round_session(&conn, "s", "bear1#6969", 1, &[]).unwrap();
+    db::upsert_match_round(&conn, "s", "5-3", "LOSS", "", Some(20), Some(-9), None, None, "", 0, false, &[], 10).unwrap();
+    db::upsert_match_round(&conn, "s", "5-4", "WIN", "", Some(20), Some(0), None, None, "", 0, false, &[], 11).unwrap();
+    db::mark_rounds_eliminated(&conn, "s", &["5-3".to_string(), "5-4".to_string()]).unwrap();
+    let sess = db::get_round_session_by_id(&conn, "s").unwrap().unwrap();
+    let get = |st: &str| sess.rounds.iter().find(|r| r.stage == st).unwrap();
+    assert_eq!((get("5-3").result.as_str(), get("5-3").self_hp), ("LOSS", Some(20)));
+    assert_eq!(get("5-4").result, "ELIMINATED");
 }

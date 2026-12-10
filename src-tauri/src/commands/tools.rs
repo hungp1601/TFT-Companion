@@ -58,6 +58,8 @@ pub async fn scan_augments_now(
     lang: Option<String>,
 ) -> Result<crate::augment_scanner::AugmentScanPayload, String> {
     hlog!("Command: scan_augments_now(image_path={:?}, lang={:?})", image_path, lang);
+    // A scan of a saved screenshot is a test, not a live augment offer: never record it.
+    let from_test_image = image_path.is_some();
     let h = app_handle.clone();
     let payload = tokio::task::spawn_blocking(move || {
         let state = h.state::<AppState>();
@@ -76,7 +78,7 @@ pub async fn scan_augments_now(
         .count();
     if payload.ok && matched_count >= 1 {
         crate::augment_scanner::mark_overlay_cards_shown(true);
-        if payload.kind == "augment" {
+        if payload.kind == "augment" && !from_test_image {
             crate::round_tracker::record_augment_offer(&app_handle, &payload);
         }
         let _ = app_handle.emit("augments-detected", &payload);

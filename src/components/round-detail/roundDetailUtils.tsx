@@ -31,7 +31,7 @@ export interface MatchRoundRecord {
   id: number;
   session_id: string;
   stage: string;
-  result: "WIN" | "LOSS" | "PVE" | "CAROUSEL" | "UNKNOWN" | string;
+  result: "WIN" | "LOSS" | "PVE" | "CAROUSEL" | "ELIMINATED" | "UNKNOWN" | string;
   opponent: string;
   self_hp: number | null;
   hp_delta: number | null;
@@ -116,6 +116,7 @@ export function isCarouselStage(stage: string): boolean {
 }
 
 export function normalizedResult(r: MatchRoundRecord): string {
+  if (r.result === "ELIMINATED") return "ELIMINATED";
   if (r.result === "PVE" || isPveStage(r.stage)) return "PVE";
   if (r.result === "CAROUSEL" || isCarouselStage(r.stage)) return "CAROUSEL";
   return r.result;
@@ -132,6 +133,7 @@ export function resultShort(res: string): string {
   if (res === "LOSS") return "L";
   if (res === "PVE") return "PvE";
   if (res === "CAROUSEL") return "Chợ";
+  if (res === "ELIMINATED") return "Loại";
   return "—";
 }
 
@@ -140,6 +142,7 @@ export function resultFullVi(res: string): string {
   if (res === "LOSS") return "Thua";
   if (res === "PVE") return "Quái (PvE)";
   if (res === "CAROUSEL") return "Đi chợ";
+  if (res === "ELIMINATED") return "Đã bị loại (đang xem)";
   return "Chưa rõ";
 }
 
@@ -149,10 +152,17 @@ export function stageToSeq(stage: string): number {
   return s === 1 ? r - 1 : 4 + (s - 2) * 7 + (r - 1);
 }
 
-export function cleanAugmentToken(tok: string): string {
+/** Strip set/asset prefixes: DA_Augment19_X, DA_19_X, DA_X, TFT19_Augment_X, TFT_Augment_X -> X. */
+function stripAugmentPrefix(tok: string): string {
   return tok
-    .replace(/^TFT\d*_Augment_/i, "")
-    .replace(/^TFT_Augment_/i, "")
+    .replace(/^(DA|TFT\d*)_/i, "")
+    .replace(/^Augment\d*_/i, "")
+    .replace(/^\d+_/, "");
+}
+
+export function cleanAugmentToken(tok: string): string {
+  return stripAugmentPrefix(tok)
+    .replace(/_/g, " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .trim();
 }
@@ -226,6 +236,18 @@ export function resolveAugmentIconUrl(
     }
   }
   return null;
+}
+
+/**
+ * Comparable key for one augment across sources: the scanner stores DDragon ids
+ * ("DA_PromisedProtection", "DA_StatsOnStatsII") while Riot match data may use
+ * "TFT19_Augment_PromisedProtection" / "...StatsOnStats2".
+ */
+export function augmentMatchKey(id: string): string {
+  const core = stripAugmentPrefix(id.trim())
+    .replace(/III$/, "3")
+    .replace(/II$/, "2");
+  return normAugKey(core);
 }
 
 export function rarityClass(rarity?: string): string {

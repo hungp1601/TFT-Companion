@@ -23,19 +23,47 @@ fn extract_stage_requires_token_boundaries() {
 fn confirm_stage_rejects_single_frame_late_glitch() {
     let mut st = ActiveTrackerState::default();
     // Single-frame "6-6" at match start must be rejected
-    assert!(!confirm_stage_candidate(&mut st, "6-6"));
+    assert!(!confirm_stage_candidate(&mut st, "6-6", 0));
     // Normal early stage accepted immediately
-    assert!(confirm_stage_candidate(&mut st, "1-3"));
+    assert!(confirm_stage_candidate(&mut st, "1-3", 100));
     st.last_stage = Some("1-3".into());
-    // Normal progression accepted immediately
-    assert!(confirm_stage_candidate(&mut st, "1-4"));
+    st.stage_entered_at_ms = 100;
+    // Normal progression after a real round length accepted immediately
+    assert!(confirm_stage_candidate(&mut st, "1-4", 40_000));
     st.last_stage = Some("1-4".into());
-    assert!(confirm_stage_candidate(&mut st, "2-1"));
+    st.stage_entered_at_ms = 40_000;
+    assert!(confirm_stage_candidate(&mut st, "2-1", 80_000));
     st.last_stage = Some("2-1".into());
+    st.stage_entered_at_ms = 80_000;
     // Sudden 1-frame jump to 6-6 rejected
-    assert!(!confirm_stage_candidate(&mut st, "6-6"));
-    // Confirmed on 2nd consecutive tick (e.g. after long alt-tab)
-    assert!(confirm_stage_candidate(&mut st, "6-6"));
+    assert!(!confirm_stage_candidate(&mut st, "6-6", 100_000));
+    // 250ms later (burst tick reusing the cached stage strip OCR): still not confirmed
+    assert!(!confirm_stage_candidate(&mut st, "6-6", 100_250));
+    // An independent reading 1.5s later confirms it (e.g. after a long alt-tab)
+    assert!(confirm_stage_candidate(&mut st, "6-6", 101_500));
+}
+
+#[test]
+fn stage_misreads_need_time_not_ticks_and_rollover_needs_longer() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("3-5".into());
+    st.stage_entered_at_ms = 0;
+    // "3-5" misread as "3-6" 3s into the round: a round cannot be over yet
+    assert!(!confirm_stage_candidate(&mut st, "3-6", 3_000));
+    // The real reading comes back and resets the pending misread
+    assert!(confirm_stage_candidate(&mut st, "3-5", 3_250));
+    assert!(!confirm_stage_candidate(&mut st, "3-6", 3_500));
+    // The real next round after a full round length is immediate
+    assert!(confirm_stage_candidate(&mut st, "3-6", 40_000));
+
+    // "7-1" misread as "1-1" on two 250ms burst ticks must not start a new match
+    st.last_stage = Some("7-1".into());
+    st.stage_entered_at_ms = 50_000;
+    assert!(!confirm_stage_candidate(&mut st, "1-1", 60_000));
+    assert!(!confirm_stage_candidate(&mut st, "1-1", 60_250));
+    // 1.6s is enough for an ordinary jump, not for a rollover
+    assert!(!confirm_stage_candidate(&mut st, "1-1", 61_600));
+    assert!(confirm_stage_candidate(&mut st, "1-1", 64_000));
 }
 
 #[test]
@@ -158,17 +186,17 @@ fn user_actions_scouting_alttab_multiskip_and_sidebar_occlusion() {
         }]
     };
     let mut l1 = mk(100);
-    let (_, _, retro1) = resolve_round_hp_and_result_inner(&mut st, "2-5", true, 100_000, Some(100), &mut l1, true);
+    let (_, _, retro1) = resolve_round_hp_and_result(&mut st, "2-5", true, 100_000, Some(100), &mut l1);
     st.last_stage = Some("2-5".into());
     assert!(retro1.is_none());
     let mut l2 = mk(70);
-    let (d2, r2, retro2) = resolve_round_hp_and_result_inner(&mut st, "2-5", false, 102_000, Some(70), &mut l2, true);
+    let (d2, r2, retro2) = resolve_round_hp_and_result(&mut st, "2-5", false, 102_000, Some(70), &mut l2);
     assert!(retro2.is_none(), "non-adjacent Alt-Tab jump 2-2 -> 2-5 must NOT retro-patch 2-2");
     assert_eq!(d2, Some(0), "non-adjacent Alt-Tab jump must rebase 2-5 start HP instead of recording -30");
     assert_eq!(r2, "UNKNOWN", "non-adjacent Alt-Tab jump must NOT falsely mark 2-5 as LOSS during planning");
     // Subsequent real combat loss on 2-5 (70 -> 62) is still recorded accurately
     let mut l3 = mk(62);
-    let (d3, r3, _) = resolve_round_hp_and_result_inner(&mut st, "2-5", false, 145_000, Some(62), &mut l3, true);
+    let (d3, r3, _) = resolve_round_hp_and_result(&mut st, "2-5", false, 145_000, Some(62), &mut l3);
     assert_eq!(d3, Some(-8));
     assert_eq!(r3, "LOSS");
 
@@ -226,12 +254,14 @@ fn user_actions_split_scouting_spectate_modals_level_and_view_board() {
     // 4. Level OCR drop (6 -> 1 -> 6) and 1-frame spike (6 -> 9) are sanitized monotonically
     let mut lst = ActiveTrackerState::default();
     lst.last_self_level = Some(6);
-    assert_eq!(sanitize_self_level(&mut lst, Some(1)), Some(6));
-    assert_eq!(sanitize_self_level(&mut lst, Some(6)), Some(6));
-    assert_eq!(sanitize_self_level(&mut lst, Some(9)), Some(6)); // 1-frame +3 spike held
-    assert_eq!(sanitize_self_level(&mut lst, Some(9)), Some(9)); // confirmed on 2nd tick
+    assert_eq!(sanitize_self_level(&mut lst, 0, Some(1)), Some(6));
+    assert_eq!(sanitize_self_level(&mut lst, 1_000, Some(6)), Some(6));
+    assert_eq!(sanitize_self_level(&mut lst, 2_000, Some(9)), Some(6)); // 1-frame +3 spike held
+    assert_eq!(sanitize_self_level(&mut lst, 2_250, Some(9)), Some(6)); // same cached OCR: still held
+    assert_eq!(sanitize_self_level(&mut lst, 3_400, Some(9)), Some(9)); // independent re-read confirms
     lst.last_self_level = Some(6);
-    assert_eq!(sanitize_self_level(&mut lst, Some(7)), Some(7)); // normal +1 immediate
+    assert_eq!(sanitize_self_level(&mut lst, 10_000, Some(7)), Some(6)); // +1 needs a re-read too
+    assert_eq!(sanitize_self_level(&mut lst, 11_400, Some(7)), Some(7));
 
     // 5. Augment cursor pick rejects "View Board" (y=0.81) and Reroll button (y=0.77) clicks
     let anchors = vec![AugmentSlotAnchor {
@@ -310,4 +340,26 @@ fn lobby_hp_matches_truncated_fuzzy_and_unreadable_names_for_all_8_players() {
     let s1 = extract_lobby_hp_for_stage(&stage1_lines, &lobby, "bear1", &HashMap::new(), Some("1-3"));
     assert_eq!(s1.len(), 8, "Stage 1 should seed all 8 authoritative lobby players at 100 HP");
     assert!(s1.iter().all(|s| s.hp == 100));
+}
+
+#[test]
+fn level_plus_one_misread_is_held_and_an_accepted_one_gets_corrected() {
+    let mut st = ActiveTrackerState::default();
+    st.last_self_level = Some(5);
+    // 1-frame "Lv 6" misread, then the real 5 again: never accepted
+    assert_eq!(sanitize_self_level(&mut st, 0, Some(6)), Some(5));
+    assert_eq!(sanitize_self_level(&mut st, 1_000, Some(5)), Some(5));
+    assert_eq!(sanitize_self_level(&mut st, 2_400, Some(6)), Some(5));
+
+    // A misread 6 that did get accepted is corrected by a steady 5 (not by one frame)
+    st.last_self_level = Some(6);
+    st.pending_level_jump = None;
+    assert_eq!(sanitize_self_level(&mut st, 10_000, Some(5)), Some(6));
+    assert_eq!(sanitize_self_level(&mut st, 13_000, Some(5)), Some(6));
+    assert_eq!(sanitize_self_level(&mut st, 15_000, Some(5)), Some(5));
+
+    // A bigger drop (tooltip covering "Lv 6" -> "Lv 1") is never a correction
+    st.last_self_level = Some(6);
+    assert_eq!(sanitize_self_level(&mut st, 20_000, Some(1)), Some(6));
+    assert_eq!(sanitize_self_level(&mut st, 40_000, Some(1)), Some(6));
 }

@@ -318,6 +318,63 @@ private final class CardBandCache: @unchecked Sendable {
     }
 }
 
+/// Last header that matched while cards were on screen. With the auto-scanner polling every 350ms
+/// during a selection, an unchanged header region + unchanged card band means nothing on the modal
+/// changed, so both Vision passes can be skipped. Any pixel change in either region (reroll, hover
+/// highlight on the band, modal closing) falls through to the normal OCR path.
+private final class MatchedHeaderCache: @unchecked Sendable {
+    struct Hit {
+        let topHash: UInt64
+        let armoryHash: UInt64
+        let yOffset: Double
+        let text: String
+        let isArmory: Bool
+        let headerY: Double?
+    }
+    static let shared = MatchedHeaderCache()
+    private let lock = NSLock()
+    private var last: Hit? = nil
+
+    func lookup(topHash: UInt64, armoryHash: UInt64, yOffset: Double) -> Hit? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let hit = last, topHash != 0, hit.topHash == topHash, hit.yOffset == yOffset else { return nil }
+        // The armory header sits in its own region: it must be unchanged too.
+        if hit.isArmory && (armoryHash == 0 || hit.armoryHash != armoryHash) { return nil }
+        return hit
+    }
+
+    func store(_ hit: Hit) {
+        lock.lock()
+        last = hit
+        lock.unlock()
+    }
+
+    func clear() {
+        lock.lock()
+        last = nil
+        lock.unlock()
+    }
+}
+
+/// Augment card-title band: TFT scales the modal vertically with window height across 16:9, 16:10
+/// and 3024x1964, card titles sit ~0.252 below the "Chọn Một" / "Choose One" header.
+private func augmentBandBox(headerFullNormY: Double?, yOffset: Double) -> CropBox {
+    let baseHeaderY = headerFullNormY ?? 0.215
+    let bandY = max(0.34, min(0.64, baseHeaderY + 0.252 + yOffset))
+    return CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.105)
+}
+
+/// Item Anvil / Artifact Armory title band below the bottom header (full-image coordinates, so it
+/// stays accurate across 16:9, 16:10 and 3024x1964), plus the badge row used for anchors.
+private func armoryBandGeometry(armoryHeaderY: Double?) -> (CropBox, Double) {
+    let baseArmoryY = armoryHeaderY ?? 0.755
+    let bandY = max(0.74, min(0.86, baseArmoryY + 0.040))
+    let bandH = min(0.145, max(0.08, 0.99 - bandY))
+    let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
+    return (CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH), badgeY)
+}
+
 private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
     let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
@@ -333,6 +390,17 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     if fastGate, let prev = prevHash, curHash == prev {
         let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
         return ScanOutput(ok: true, error: nil, is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: true, header_hash: curHashHex, header_text: "", slots: [], elapsed_ms: elapsed)
+    }
+
+    if fastGate, let hit = MatchedHeaderCache.shared.lookup(topHash: topHash, armoryHash: armoryHash, yOffset: yOffset) {
+        let bandBox = hit.isArmory
+            ? armoryBandGeometry(armoryHeaderY: hit.headerY).0
+            : augmentBandBox(headerFullNormY: hit.headerY, yOffset: yOffset)
+        if let bandImg = cropFullNormalized(image, box: bandBox),
+           let cachedSlots = CardBandCache.shared.lookup(computeRegionFingerprint(bandImg), isArmory: hit.isArmory) {
+            let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
+            return ScanOutput(ok: true, error: nil, is_augment_screen: true, is_bottom_armory: hit.isArmory, skipped_unchanged: false, header_hash: curHashHex, header_text: hit.text, slots: cachedSlots, elapsed_ms: elapsed)
+        }
     }
 
     let allowRegionSkip = fastGate && prevHash != nil
@@ -375,6 +443,19 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         }
     }
 
+    if headerMatched {
+        MatchedHeaderCache.shared.store(MatchedHeaderCache.Hit(
+            topHash: topHash,
+            armoryHash: armoryHash,
+            yOffset: yOffset,
+            text: headerText,
+            isArmory: isBottomArmory,
+            headerY: isBottomArmory ? armoryHeaderFullNormY : headerFullNormY
+        ))
+    } else {
+        MatchedHeaderCache.shared.clear()
+    }
+
     if fastGate && !headerMatched {
         CardBandCache.shared.clear()
         let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
@@ -383,13 +464,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     let slots: [SlotResult]
     if isBottomArmory {
-        // Anchor item title band below the detected bottom Armory header in full-image coordinates
-        // (works accurately across 16:9, 16:10, and 3024x1964 without clipping the bottom 6.7%).
-        let baseArmoryY = armoryHeaderFullNormY ?? 0.755
-        let bandY = max(0.74, min(0.86, baseArmoryY + 0.040))
-        let bandH = min(0.145, max(0.08, 0.99 - bandY))
-        let bandBox = CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH)
-        let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
+        let (bandBox, badgeY) = armoryBandGeometry(armoryHeaderY: armoryHeaderFullNormY)
         if let bandImg = cropFullNormalized(image, box: bandBox) {
             let bandHash = computeRegionFingerprint(bandImg)
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: true) {
@@ -413,11 +488,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             slots = []
         }
     } else {
-        // TFT scales the Augment modal vertically relative to full window height across 16:9, 16:10, and 3024x1964:
-        // card titles sit ~0.300 * imgH below the "Chọn Một" / "Choose One" header.
-        let baseHeaderY = headerFullNormY ?? 0.215
-        let bandY = max(0.34, min(0.64, baseHeaderY + 0.252 + yOffset))
-        let bandBox = CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.105)
+        let bandBox = augmentBandBox(headerFullNormY: headerFullNormY, yOffset: yOffset)
         if let bandImg = cropFullNormalized(image, box: bandBox) {
             let bandHash = computeRegionFingerprint(bandImg)
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: false) {

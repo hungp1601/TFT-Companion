@@ -286,8 +286,8 @@
   }
   .hex-champ-tile { width: 48px; }
   .hex-champ-frame { width: 46px; height: 46px; }
-  .hex-champ-items { top: 33px; gap: 2px; }
-  .hex-item-mini { width: 16px; height: 16px; }
+  .hex-champ-row .hex-champ-items.hex-comp-items { top: 36px; } // frame 46px - item 14px + 4px overlap
+  .hex-item-mini { width: 14px; height: 14px; }
   .hex-champ-name {
     font-size: var(--text-xs);
     max-width: 48px;

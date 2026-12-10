@@ -59,6 +59,19 @@ pub(super) fn merge_augment_offer_slots(
 ) -> bool {
     let mut changed = false;
     let mut current_final_slots = Vec::with_capacity(slots.len());
+    // Card each column showed on the previous scan, to spot 1-frame OCR misreads (see below).
+    let prev_in_column: Vec<(usize, String)> = choice
+        .final_slots
+        .iter()
+        .filter_map(|api| {
+            choice
+                .offered
+                .iter()
+                .find(|o| o.api_name.eq_ignore_ascii_case(api))
+                .map(|o| (o.slot_index, o.api_name.clone()))
+        })
+        .collect();
+    let mut phantoms: Vec<String> = Vec::new();
 
     for slot in slots {
         // Ignore unmatched OCR noise slots so a single garbled card never creates a phantom reroll.
@@ -74,11 +87,29 @@ pub(super) fn merge_augment_offer_slots(
         let slot_idx = canonical_augment_slot_index(slot);
         current_final_slots.push(api_name.clone());
 
-        let already_recorded = choice
+        let recorded = choice
             .offered
             .iter()
-            .any(|o| o.api_name.eq_ignore_ascii_case(&api_name));
-        if !already_recorded {
+            .find(|o| o.api_name.eq_ignore_ascii_case(&api_name))
+            .map(|o| (o.slot_index, o.roll_step));
+        // A real reroll never brings the old card back. If this column returns to a card it
+        // showed earlier, whatever it showed in between was a misread (fuzzy-matched garbled
+        // text during the card flip) — drop it so it never appears as an offered augment.
+        if let Some((rec_slot, rec_step)) = recorded {
+            if rec_slot == slot_idx {
+                if let Some((_, shown)) = prev_in_column.iter().find(|(c, _)| *c == slot_idx) {
+                    let shown_later = choice.offered.iter().any(|o| {
+                        o.api_name.eq_ignore_ascii_case(shown)
+                            && o.slot_index == slot_idx
+                            && o.roll_step > rec_step
+                    });
+                    if !shown.eq_ignore_ascii_case(&api_name) && shown_later {
+                        phantoms.push(shown.clone());
+                    }
+                }
+            }
+        }
+        if recorded.is_none() {
             let prev_in_slot = choice
                 .offered
                 .iter()
@@ -107,12 +138,83 @@ pub(super) fn merge_augment_offer_slots(
         }
     }
 
+    if !phantoms.is_empty() {
+        let picked = choice.picked_api_name.clone().unwrap_or_default();
+        let before = choice.offered.len();
+        choice.offered.retain(|o| {
+            o.api_name.eq_ignore_ascii_case(&picked)
+                || !phantoms.iter().any(|p| p.eq_ignore_ascii_case(&o.api_name))
+        });
+        if choice.offered.len() != before {
+            renumber_augment_rolls(choice);
+            changed = true;
+        }
+    }
+
     if !current_final_slots.is_empty() && choice.final_slots != current_final_slots {
         choice.final_slots = current_final_slots;
         changed = true;
     }
 
     changed
+}
+
+/// Recompute `roll_step` / `rerolled` per column after options were removed.
+fn renumber_augment_rolls(choice: &mut RoundAugmentChoice) {
+    for col in 0..3 {
+        let mut idxs: Vec<usize> = (0..choice.offered.len())
+            .filter(|&i| choice.offered[i].slot_index == col)
+            .collect();
+        idxs.sort_by_key(|&i| choice.offered[i].roll_step);
+        for (step, i) in idxs.into_iter().enumerate() {
+            choice.offered[i].roll_step = step;
+            choice.offered[i].rerolled = step > 0;
+        }
+    }
+}
+
+/// On close, keep per column only what can be real: the initial card, the card shown last
+/// (the one on screen when the modal closed) and the picked card. Anything else in a column
+/// with more than two entries came from a misread that never got corrected on screen.
+/// Returns `true` if `choice` changed.
+pub(super) fn prune_unconfirmed_augment_offers(choice: &mut RoundAugmentChoice) -> bool {
+    let picked = choice.picked_api_name.clone().unwrap_or_default();
+    let before = choice.offered.len();
+    let mut keep = vec![true; choice.offered.len()];
+    for col in 0..3 {
+        let idxs: Vec<usize> = (0..choice.offered.len())
+            .filter(|&i| choice.offered[i].slot_index == col)
+            .collect();
+        if idxs.len() <= 2 {
+            continue;
+        }
+        let first = idxs.iter().copied().min_by_key(|&i| choice.offered[i].roll_step);
+        let last_shown = idxs
+            .iter()
+            .copied()
+            .find(|&i| {
+                choice
+                    .final_slots
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&choice.offered[i].api_name))
+            })
+            // Last scan dropped this column: fall back to its newest card
+            .or_else(|| idxs.iter().copied().max_by_key(|&i| choice.offered[i].roll_step));
+        for &i in &idxs {
+            let o = &choice.offered[i];
+            keep[i] = Some(i) == first
+                || Some(i) == last_shown
+                || o.api_name.eq_ignore_ascii_case(&picked);
+        }
+    }
+    let mut it = keep.into_iter();
+    choice.offered.retain(|_| it.next().unwrap_or(true));
+    if choice.offered.len() != before {
+        renumber_augment_rolls(choice);
+        true
+    } else {
+        false
+    }
 }
 
 /// Infer which augment card the player clicked based on cursor position right as the selection closes.
@@ -285,8 +387,14 @@ pub fn record_augment_offer(app: &AppHandle, payload: &AugmentScanPayload) {
         return;
     }
     let now = now_ms();
+    // Outside a match (Alt+A over a tier list, a dashboard scan) there is no round to attach the
+    // offer to: never open a session for it, or it shows up as a ghost match in round history.
+    let in_match = super::is_tft_in_match();
     let (session_id, started_at, need_session_upsert, stage, choice_snapshot) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() && !in_match {
+            return;
+        }
         let st = guard.get_or_insert_with(|| ActiveTrackerState {
             session_id: Some(format!("sess_{}", now)),
             started_at: now,
@@ -415,6 +523,7 @@ pub fn finalize_augment_selection(app: &AppHandle) {
                 }
             }
         }
+        prune_unconfirmed_augment_offers(&mut pending.choice);
         st.last_finalized_augment = Some((pending.stage.clone(), pending.choice.clone()));
         Some((sid, pending.stage, pending.choice))
     };

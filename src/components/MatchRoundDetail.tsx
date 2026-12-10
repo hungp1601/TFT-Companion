@@ -7,6 +7,7 @@ import {
 import { type ChartMode, MatchRoundChart } from "./round-detail/MatchRoundChart";
 import { IconChevronLeft, IconChevronRight } from "./icons";
 import {
+  augmentMatchKey,
   cleanAugmentToken,
   computeMaxHpAxis,
   effectiveOpponent,
@@ -81,11 +82,10 @@ export function MatchRoundDetail({
   const augmentByStage = useMemo(() => {
     const map: Record<string, ResolvedAugmentView> = {};
     const confirmedList = (confirmedAugments ?? []).filter(Boolean);
-    const confirmedNorms = confirmedList.map((a) => ({
-      raw: a,
-      norm: normAugKey(a),
-      cleanNorm: normAugKey(cleanAugmentToken(a)),
-    }));
+    const confirmedKeys = new Set(confirmedList.map(augmentMatchKey));
+    const sameAugment = (opt: RoundAugmentOption, key: string) =>
+      augmentMatchKey(opt.api_name) === key ||
+      ((opt.name_en ?? "").length >= 3 && normAugKey(opt.name_en) === key);
 
     for (const r of rounds) {
       const override = manualPickOverride[r.stage];
@@ -97,34 +97,28 @@ export function MatchRoundDetail({
       let pickedNameEn = override !== undefined ? override.name_en : (base?.picked_name_en ?? null);
       let pickedSource = override !== undefined ? override.source : (base?.picked_source ?? null);
 
-      // Reconcile against confirmed Riot API augments unless user explicitly overrode manually
-      if (confirmedNorms.length > 0 && pickedSource !== "manual") {
-        if (offered.length > 0) {
-          const matchedOpt = offered.find((opt) => {
-            const optApiNorm = normAugKey(opt.api_name);
-            const optEnNorm = normAugKey(opt.name_en);
-            const optCleanNorm = normAugKey(cleanAugmentToken(opt.api_name));
-            return confirmedNorms.some(
-              (c) =>
-                c.norm === optApiNorm ||
-                (optEnNorm.length >= 3 && c.cleanNorm === optEnNorm) ||
-                (optCleanNorm.length >= 4 && c.cleanNorm === optCleanNorm)
-            );
-          });
-          if (matchedOpt) {
-            pickedApiName = matchedOpt.api_name;
-            pickedNameVi = matchedOpt.name_vi || matchedOpt.name_en;
-            pickedNameEn = matchedOpt.name_en || matchedOpt.name_vi;
-            pickedSource = "riot_api";
-          }
-        } else {
-          const stdIdx = STANDARD_AUGMENT_STAGES.indexOf(r.stage);
-          if (stdIdx >= 0 && confirmedList[stdIdx]) {
-            pickedApiName = confirmedList[stdIdx];
-            pickedNameVi = cleanAugmentToken(confirmedList[stdIdx]);
-            pickedNameEn = cleanAugmentToken(confirmedList[stdIdx]);
-            pickedSource = "riot_api";
-          }
+      // Reconcile against confirmed Riot API augments unless user explicitly overrode manually.
+      // Riot lists picks in order (2-1, 3-2, 4-2): prefer this stage's own pick, then any
+      // confirmed pick that was among the cards seen here.
+      if (confirmedList.length > 0 && pickedSource !== "manual") {
+        const stdIdx = STANDARD_AUGMENT_STAGES.indexOf(r.stage);
+        const positional = stdIdx >= 0 ? confirmedList[stdIdx] : undefined;
+        const positionalKey = positional ? augmentMatchKey(positional) : "";
+        const matchedOpt =
+          (positionalKey ? offered.find((opt) => sameAugment(opt, positionalKey)) : undefined) ??
+          offered.find((opt) => [...confirmedKeys].some((k) => sameAugment(opt, k)));
+        if (matchedOpt) {
+          pickedApiName = matchedOpt.api_name;
+          pickedNameVi = matchedOpt.name_vi || matchedOpt.name_en;
+          pickedNameEn = matchedOpt.name_en || matchedOpt.name_vi;
+          pickedSource = "riot_api";
+        } else if (positional) {
+          // The picked card was never captured by the scanner (e.g. last-second reroll):
+          // still show the real pick from match history.
+          pickedApiName = positional;
+          pickedNameVi = cleanAugmentToken(positional);
+          pickedNameEn = cleanAugmentToken(positional);
+          pickedSource = "riot_api";
         }
       }
 
