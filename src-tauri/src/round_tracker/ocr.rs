@@ -522,6 +522,7 @@ pub(super) fn extract_lobby_hp(
     extract_lobby_hp_for_stage(lines, lobby_players, self_short, prev_lobby_hp, None)
 }
 
+#[cfg(test)]
 pub(super) fn extract_lobby_hp_for_stage(
     lines: &[BoardOcrLine],
     lobby_players: &[String],
@@ -529,6 +530,20 @@ pub(super) fn extract_lobby_hp_for_stage(
     prev_lobby_hp: &HashMap<String, i64>,
     stage: Option<&str>,
 ) -> Vec<LobbyHpSnapshot> {
+    extract_lobby_hp_reading(lines, lobby_players, self_short, prev_lobby_hp, stage).0
+}
+
+/// Lobby HP snapshot for this frame, whether YOUR HP was actually read from it, and the names of
+/// every row whose HP was read. Rows not read this frame (yours included) carry their previous
+/// value, so the snapshot alone cannot tell a fresh reading from a stale one (e.g. a row that lost
+/// its HP digits after elimination).
+pub(super) fn extract_lobby_hp_reading(
+    lines: &[BoardOcrLine],
+    lobby_players: &[String],
+    self_short: &str,
+    prev_lobby_hp: &HashMap<String, i64>,
+    stage: Option<&str>,
+) -> (Vec<LobbyHpSnapshot>, bool, Vec<String>) {
     let is_stage1 = stage
         .and_then(parse_stage_parts)
         .map(|(s, _)| s == 1)
@@ -542,7 +557,7 @@ pub(super) fn extract_lobby_hp_for_stage(
         .collect();
 
     if sidebar.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false, Vec::new());
     }
 
     let mut hp_lines: Vec<HpCandidate> = Vec::new();
@@ -591,7 +606,7 @@ pub(super) fn extract_lobby_hp_for_stage(
     }
 
     if hp_lines.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false, Vec::new());
     }
 
     let self_norm = norm_name(self_short);
@@ -732,6 +747,8 @@ pub(super) fn extract_lobby_hp_for_stage(
     }
 
     // 3. Fallback for `self_short` if enlarged font was not detected (e.g. 1 player visible or uniform font).
+    // `synthetic_self`: your 0 HP was carried, not read (your row has no digits once you are out).
+    let mut synthetic_self = false;
     if !canonical_self.is_empty() && !matched.contains_key(&canonical_self) {
         let unmatched_hps: Vec<(usize, i64, f64)> = hp_lines
             .iter()
@@ -740,17 +757,46 @@ pub(super) fn extract_lobby_hp_for_stage(
             .map(|(idx, c)| (idx, c.hp, c.h))
             .collect();
 
+        // With most of the sidebar on screen (>= 3 HP numbers) your enlarged row is normally found
+        // in step 1. Reaching this fallback at low HP while every leftover number is *lower* is
+        // the usual sign that your row lost its HP digits (eliminated) and the leftover belongs
+        // to an opponent whose name OCR missed: adopting it would keep you "alive" a round longer.
+        let sidebar_visible = hp_lines.len() >= 3;
+        let suspicious_low_drop =
+            |hp: i64, prev: i64| !is_stage1 && sidebar_visible && prev <= 20 && hp > 0 && hp < prev;
+        // A leftover number equal to the last HP of an opponent whose name was not read this frame
+        // (and further from yours) is that opponent's: e.g. you surrendered at 100 HP, your row
+        // lost its digits, and the 88 left over belongs to a player whose name OCR missed.
+        let owned_by_unread_opponent = |hp: i64, prev_self: i64| {
+            lobby_players.iter().any(|p| {
+                let name = short_name(p);
+                if norm_name(&name) == self_norm || matched.contains_key(&name) {
+                    return false;
+                }
+                prev_lobby_hp
+                    .get(&name)
+                    .map(|&opp| (hp - opp).abs() <= 2 && (hp - opp).abs() < (hp - prev_self).abs())
+                    .unwrap_or(false)
+            })
+        };
+
         if let Some(prev_self) = prev_self_lookup() {
             if !is_stage1 && prev_self == 0 {
                 // Eliminated player spectating the lobby cannot resurrect to a surviving player's HP
                 matched.insert(canonical_self.clone(), 0);
+                synthetic_self = true;
             } else if unmatched_hps.len() == 1 {
                 let (idx, hp, h) = unmatched_hps[0];
                 // If an Esc menu / tooltip occluded almost the entire multi-player sidebar leaving only 1 small
                 // opponent HP line, do NOT adopt it as self unless it is enlarged or matches prev_self closely.
                 let occluded_single_line =
                     lobby_players.len() >= 2 && hp_lines.len() == 1 && h < 0.018 && (hp - prev_self).abs() > 2;
-                if !occluded_single_line && hp <= prev_self + 35 && prev_self - hp <= max_self_drop {
+                if !occluded_single_line
+                    && !suspicious_low_drop(hp, prev_self)
+                    && !owned_by_unread_opponent(hp, prev_self)
+                    && hp <= prev_self + 35
+                    && prev_self - hp <= max_self_drop
+                {
                     used_hp_indices.insert(idx);
                     matched.insert(canonical_self.clone(), hp);
                 }
@@ -759,6 +805,8 @@ pub(super) fn extract_lobby_hp_for_stage(
                     .iter()
                     .copied()
                     .filter(|&(_, hp, _)| hp <= prev_self + 6 && prev_self - hp <= max_self_drop.min(35))
+                    .filter(|&(_, hp, _)| !suspicious_low_drop(hp, prev_self))
+                    .filter(|&(_, hp, _)| !owned_by_unread_opponent(hp, prev_self))
                     .min_by_key(|&(_, hp, _)| {
                         let up_penalty = if hp > prev_self { 100 } else { 0 };
                         up_penalty + (prev_self - hp).abs()
@@ -783,10 +831,13 @@ pub(super) fn extract_lobby_hp_for_stage(
 
     // 4. Pair remaining unmatched lobby players (e.g. CJK/symbol/occluded names) with remaining
     //    unused sidebar HP lines when the counts match 1-to-1 (full sidebar visible).
+    // Your own row is settled by steps 1 and 3 only: a number step 3 refused (an unnamed
+    // opponent's HP after you were eliminated / surrendered) must not come back here as yours.
     let mut rem_players: Vec<String> = lobby_players
         .iter()
         .map(|p| short_name(p))
         .filter(|n| !n.is_empty() && !matched.contains_key(n))
+        .filter(|n| self_norm.is_empty() || norm_name(n) != self_norm)
         .collect();
     let mut rem_hps: Vec<(usize, i64, f64)> = hp_lines
         .iter()
@@ -822,8 +873,14 @@ pub(super) fn extract_lobby_hp_for_stage(
     }
 
     if matched.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false, Vec::new());
     }
+    let self_read = !canonical_self.is_empty() && matched.contains_key(&canonical_self);
+    let read_names: Vec<String> = matched
+        .keys()
+        .filter(|n| !(synthetic_self && **n == canonical_self))
+        .cloned()
+        .collect();
 
     let mut snapshots: Vec<LobbyHpSnapshot> = lobby_players
         .iter()
@@ -885,5 +942,5 @@ pub(super) fn extract_lobby_hp_for_stage(
     }
 
     snapshots.sort_by(|a, b| b.hp.cmp(&a.hp).then_with(|| a.name.cmp(&b.name)));
-    snapshots
+    (snapshots, self_read, read_names)
 }

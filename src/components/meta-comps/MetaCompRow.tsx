@@ -181,7 +181,7 @@ export function MetaCompRow({ comp, assets, compact, copied, onCopyCode }: MetaC
                 </GameTooltip>
 
                 {buildItems.length > 0 && (
-                  <div className="hex-champ-items">
+                  <div className="hex-champ-items hex-comp-items">
                     {buildItems.map((itemId, iIdx) => {
                       const iAsset = assets?.items[itemId];
                       const iName = iAsset?.name ?? cleanToken(itemId);

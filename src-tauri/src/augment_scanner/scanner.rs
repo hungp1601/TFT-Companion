@@ -1,7 +1,7 @@
 use crate::hlog;
 use crate::meta_data::{
     find_related_comps, find_related_units, get_or_load_meta_cache, match_augment_cached,
-    match_item_cached,
+    match_item_cached, MetaCacheSnapshot,
 };
 use crate::process_watcher;
 use rusqlite::Connection;
@@ -14,6 +14,36 @@ use super::{
     get_scan_y_offset, is_auto_scan_enabled, scan_in_process, set_auto_scan_enabled,
     AugmentScanPayload, DetectedAugmentSlot, OVERLAY_CARDS_SHOWN,
 };
+
+/// Last enriched scan, keyed by the meta snapshot it was matched against and the exact Swift slot
+/// output. While cards stay on screen the auto-scanner polls every 350ms and Swift returns identical
+/// slots (band cache), so dictionary matching + comp lookup would otherwise redo the same work.
+#[cfg(target_os = "macos")]
+struct EnrichMemo {
+    meta: Arc<MetaCacheSnapshot>,
+    key: String,
+    kind: String,
+    slots: Vec<DetectedAugmentSlot>,
+}
+
+#[cfg(target_os = "macos")]
+static ENRICH_MEMO: Mutex<Option<EnrichMemo>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn enrich_memo_key(swift_out: &super::SwiftScanOutput) -> String {
+    let mut key = format!("{}", swift_out.is_bottom_armory);
+    for s in &swift_out.slots {
+        key.push_str(&format!(
+            "|{}:{}:{}:{:?}:{:?}",
+            s.index,
+            s.confidence.to_bits(),
+            s.text,
+            s.anchor_x.map(f64::to_bits),
+            s.anchor_y.map(f64::to_bits)
+        ));
+    }
+    key
+}
 
 /// Run a single OCR scan (either against live TFT window or a provided test image path)
 /// and enrich results with CommunityDragon names, Curated Tiers, and MetaTFT related comps.
@@ -102,6 +132,25 @@ fn run_augment_scan_opts(
 
     // Use pre-normalized RAM cache (zero SQLite reads on hot path)
     let cache = get_or_load_meta_cache(db);
+
+    let memo_key = enrich_memo_key(&swift_out);
+    if let Ok(guard) = ENRICH_MEMO.lock() {
+        if let Some(m) = guard.as_ref() {
+            if m.key == memo_key && Arc::ptr_eq(&m.meta, &cache) {
+                return AugmentScanPayload {
+                    ok: true,
+                    error: None,
+                    kind: m.kind.clone(),
+                    is_augment_screen: swift_out.is_augment_screen,
+                    skipped_unchanged: false,
+                    header_hash: swift_out.header_hash,
+                    header_text: swift_out.header_text,
+                    slots: m.slots.clone(),
+                    elapsed_ms: swift_out.elapsed_ms,
+                };
+            }
+        }
+    }
 
     // Match each slot ONCE against both dictionaries, then classify Augment vs Item using Swift's
     // `is_bottom_armory` signal so Emblem/Item-named augments are never misclassified as Armory items.
@@ -231,6 +280,15 @@ fn run_augment_scan_opts(
         })
         .collect();
 
+    if let Ok(mut guard) = ENRICH_MEMO.lock() {
+        *guard = Some(EnrichMemo {
+            meta: Arc::clone(&cache),
+            key: memo_key,
+            kind: kind.clone(),
+            slots: enriched_slots.clone(),
+        });
+    }
+
     AugmentScanPayload {
         ok: true,
         error: None,
@@ -263,7 +321,9 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             };
             std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
 
-            if !is_auto_scan_enabled() {
+            // Auto-scan off: stay idle, except to follow cards the user opened with Alt+A until the
+            // selection closes (otherwise they would stay on screen forever).
+            if !is_auto_scan_enabled() && !OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
                 continue;
             }
             let tft_running = process_watcher::is_tft_process_running();
@@ -314,6 +374,13 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                         hlog!("Auto-scan paused due to TCC permission denial — re-enable after granting Screen Recording");
                         set_auto_scan_enabled(false);
                     }
+                }
+                // With auto-scan off this loop only follows Alt+A cards: if it cannot scan, close them
+                // rather than leave them stuck on screen.
+                if !is_auto_scan_enabled() && OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) {
+                    last_signature.clear();
+                    last_detected_kind.clear();
+                    let _ = app_handle.emit("augments-cleared", ());
                 }
                 continue;
             }

@@ -14,6 +14,11 @@ static FORCE_RESYNC_FOCUS: AtomicBool = AtomicBool::new(false);
 static PANEL_HIDDEN_BY_FOCUS: AtomicBool = AtomicBool::new(false);
 static HIT_TEST_STARTED: AtomicBool = AtomicBool::new(false);
 static FOCUS_TRACKER_STARTED: AtomicBool = AtomicBool::new(false);
+/// macOS: whether TFT/League has been seen running since the overlay was last shown.
+/// Distinguishes "preview without TFT" (keep overlay visible) from "TFT just closed"
+/// (keep overlay hidden instead of resurrecting it over other apps).
+#[cfg(target_os = "macos")]
+static TFT_SEEN_SINCE_SHOW: AtomicBool = AtomicBool::new(false);
 
 /// Cache the overlay window's logical origin so the 20Hz hit-test loop
 /// avoids querying `window.outer_position()` on the main thread every 50ms.
@@ -28,6 +33,8 @@ pub fn set_overlay_visible(visible: bool) {
     OVERLAY_VISIBLE.store(visible, Ordering::SeqCst);
     PANEL_HIDDEN_BY_FOCUS.store(false, Ordering::SeqCst);
     if visible {
+        #[cfg(target_os = "macos")]
+        TFT_SEEN_SINCE_SHOW.store(false, Ordering::SeqCst);
         FORCE_RESYNC_HIT_TEST.store(true, Ordering::SeqCst);
         FORCE_RESYNC_FOCUS.store(true, Ordering::SeqCst);
     }
@@ -432,8 +439,22 @@ pub fn spawn_focus_tracker(overlay: tauri::WebviewWindow) {
             // Only hide on focus loss when TFT is actually running (so previewing without TFT still works),
             // and whenever TFT is running, show overlay ONLY while TFT (or HexForge overlay) is focused
             // AND on macOS, TFT's window is actually visible on the current Space.
+            #[cfg(target_os = "macos")]
+            if tft_running {
+                TFT_SEEN_SINCE_SHOW.store(true, Ordering::SeqCst);
+            }
             let should_show = if !tft_running {
-                true
+                // macOS: once TFT was running and then closed, keep the overlay hidden
+                // (the frontend already hid it on tft-detached) until TFT relaunches or
+                // the user explicitly re-launches the overlay. Preview without TFT stays visible.
+                #[cfg(target_os = "macos")]
+                {
+                    !TFT_SEEN_SINCE_SHOW.load(Ordering::SeqCst)
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    true
+                }
             } else {
                 #[cfg(target_os = "macos")]
                 {

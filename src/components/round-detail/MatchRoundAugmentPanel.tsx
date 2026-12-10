@@ -126,6 +126,12 @@ export function MatchRoundAugmentPanel({
     return cols;
   }, [augment]);
 
+  const pickedOutsideScan =
+    Boolean(augment.pickedDisplayName) &&
+    !augment.offered.some(
+      (o) => augment.pickedApiName && o.api_name.toLowerCase() === augment.pickedApiName.toLowerCase()
+    );
+
   return (
     <div className="rh-aug-panel">
       <div className="rh-aug-panel-head">
@@ -216,7 +222,23 @@ export function MatchRoundAugmentPanel({
             </div>
           ))}
         </div>
-      ) : (
+      ) : null}
+
+      {slotColumns.length > 0 && pickedOutsideScan && (
+        <div className="rh-aug-confirmed-only">
+          <span className="rh-aug-option-main">
+            <span className="rh-aug-picked-check">
+              <IconCheck />
+            </span>
+            <strong>{augment.pickedDisplayName}</strong>
+          </span>
+          <span className="rh-aug-panel-meta">
+            Lõi đã chọn theo lịch sử trận — không có trong các lõi đã quét
+          </span>
+        </div>
+      )}
+
+      {slotColumns.length === 0 && (
         augment.pickedDisplayName && (
           <div className="rh-aug-confirmed-only">
             <span className="rh-aug-option-main">

@@ -264,7 +264,7 @@ export function UpdateBadge({
   }
 
   return (
-    <div className="hex-update-badge" role="status">
+    <div className="hex-update-badge hex-hud-interactive" role="status">
       <button
         type="button"
         className="hex-update-badge-main"

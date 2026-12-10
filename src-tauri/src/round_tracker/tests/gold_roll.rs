@@ -17,17 +17,17 @@ fn detect_real_roll_rejects_ocr_jitter_and_oscillation() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    assert!(!detect_real_roll(&jitter, &shop_a, &[], Some(40), Some(40), 5000, 0, false));
+    assert!(!detect_real_roll(&jitter, &shop_a, &[], gold_dropped(Some(40), Some(40)), 5000, 0, false));
 
     // Real 5-slot refresh with gold drop counts as a roll
     let shop_b: Vec<String> = ["akali", "caitlyn", "ezreal", "lux", "vi"]
         .iter()
         .map(|s| s.to_string())
         .collect();
-    assert!(detect_real_roll(&shop_b, &shop_a, &[], Some(38), Some(40), 5000, 0, false));
+    assert!(detect_real_roll(&shop_b, &shop_a, &[], gold_dropped(Some(38), Some(40)), 5000, 0, false));
 
     // Oscillating back to shop_a (A -> B -> A flicker) must be rejected
-    assert!(!detect_real_roll(&shop_a, &shop_b, &shop_a, Some(38), Some(38), 6500, 5000, false));
+    assert!(!detect_real_roll(&shop_a, &shop_b, &shop_a, gold_dropped(Some(38), Some(38)), 6500, 5000, false));
 }
 
 #[test]
@@ -79,9 +79,9 @@ fn detect_real_roll_handles_duplicate_shop_on_paid_roll() {
     let prev_shop = vec!["ahri".into(), "garen".into(), "lux".into(), "shen".into(), "vayne".into()];
     // After paid roll (-2g), shop has duplicate pairs leaving 2 unique tokens after dedup
     let dup_shop = vec!["jinx".into(), "vi".into()];
-    assert!(detect_real_roll(&dup_shop, &prev_shop, &[], Some(48), Some(50), 20_000, 10_000, false));
+    assert!(detect_real_roll(&dup_shop, &prev_shop, &[], gold_dropped(Some(48), Some(50)), 20_000, 10_000, false));
     // Without gold drop, 2 tokens must still be rejected to prevent partial-OCR false rolls
-    assert!(!detect_real_roll(&dup_shop, &prev_shop, &[], Some(50), Some(50), 20_000, 10_000, false));
+    assert!(!detect_real_roll(&dup_shop, &prev_shop, &[], gold_dropped(Some(50), Some(50)), 20_000, 10_000, false));
 }
 
 #[test]
@@ -104,13 +104,13 @@ fn review_fixes_hp_gold_roll_and_augment_edge_cases() {
     st.last_stage = Some("3-1".into());
     st.last_self_hp = Some(60);
     let mut l1 = vec![LobbyHpSnapshot { name: "bear1".into(), hp: 60, hp_delta: None, is_self: true, eliminated: false }];
-    resolve_round_hp_and_result_inner(&mut st, "3-2", true, 100_000, Some(60), &mut l1, true);
+    resolve_round_hp_and_result(&mut st, "3-2", true, 100_000, Some(60), &mut l1);
     let mut l2 = vec![LobbyHpSnapshot { name: "bear1".into(), hp: 90, hp_delta: None, is_self: true, eliminated: false }];
-    let (d_heal, r_heal, _) = resolve_round_hp_and_result_inner(&mut st, "3-2", false, 130_000, Some(90), &mut l2, true);
+    let (d_heal, r_heal, _) = resolve_round_hp_and_result(&mut st, "3-2", false, 130_000, Some(90), &mut l2);
     assert_eq!(d_heal, Some(0));
     assert_eq!(r_heal, "UNKNOWN");
     let mut l3 = vec![LobbyHpSnapshot { name: "bear1".into(), hp: 80, hp_delta: None, is_self: true, eliminated: false }];
-    let (d_loss, r_loss, _) = resolve_round_hp_and_result_inner(&mut st, "3-2", false, 155_000, Some(80), &mut l3, true);
+    let (d_loss, r_loss, _) = resolve_round_hp_and_result(&mut st, "3-2", false, 155_000, Some(80), &mut l3);
     assert_eq!(d_loss, Some(-10));
     assert_eq!(r_loss, "LOSS");
 
@@ -124,9 +124,9 @@ fn review_fixes_hp_gold_roll_and_augment_edge_cases() {
     assert_eq!(sanitize_self_gold(&mut gst, "4-2", 10_650, Some(10)), Some(10));
 
     // 4. Roll: Stage-start free shop refresh suppressed within 2.5s unless gold dropped
-    assert!(is_stage_start_free_refresh(1_000, Some(55), Some(50)));
-    assert!(!is_stage_start_free_refresh(1_000, Some(48), Some(50)));
-    assert!(!is_stage_start_free_refresh(3_000, Some(50), Some(50)));
+    assert!(is_stage_start_free_refresh(1_000, gold_dropped(Some(55), Some(50))));
+    assert!(!is_stage_start_free_refresh(1_000, gold_dropped(Some(48), Some(50))));
+    assert!(!is_stage_start_free_refresh(3_000, gold_dropped(Some(50), Some(50))));
 
     // 5. Augment: Unmatched OCR noise slot does not create phantom reroll
     let mut choice = RoundAugmentChoice::default();
@@ -211,7 +211,7 @@ fn review_fixes_v2_augment_roll_gold_hp_bugs() {
     let shop_a = vec!["ahri".into(), "garen".into(), "lux".into(), "shen".into(), "vayne".into()];
     let shop_b = vec!["akali".into(), "caitlyn".into(), "ezreal".into(), "jinx".into(), "vi".into()];
     let shop_c_dup = vec!["ahri".into(), "zed".into()]; // 1 token overlaps shop_a, 2 new vs shop_b
-    assert!(detect_real_roll(&shop_c_dup, &shop_b, &shop_a, Some(46), Some(48), 20_000, 10_000, false));
+    assert!(detect_real_roll(&shop_c_dup, &shop_b, &shop_a, gold_dropped(Some(46), Some(48)), 20_000, 10_000, false));
 
     // 4. Gold: Coin-prefixed 16:10 gold beats closer bare streak number
     let gold_lines = vec![
@@ -257,4 +257,106 @@ fn gold_merged_with_streak_and_shop_16_10_y_band() {
         line("3 Lux", 0.56, 0.944),
     ];
     assert_eq!(extract_shop_tokens(&shop_lines), vec!["ahri", "garen", "lux"]);
+}
+
+fn shop(names: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn shop_refresh_under_augment_modal_is_not_counted_as_a_roll() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("3-1".into());
+    st.last_self_gold = Some(40);
+    let old = shop(&["ahri", "garen", "kaisa", "leesin", "yasuo"]);
+    let fresh = shop(&["braum", "jinx", "lux", "nami", "zed"]);
+    let rolled = shop(&["darius", "ekko", "katarina", "poppy", "vi"]);
+
+    // 3-2 starts before the scanner flags the augment modal: baseline is the old shop
+    st.stage_entered_at_ms = 100_000;
+    track_shop_rolls(&mut st, "3-2", true, 100_000, Some(40), Some(40), &old, false, false);
+    // Modal covers the shop for 20s while the round-start refresh happens underneath
+    for t in [101_000, 110_000, 120_000] {
+        track_shop_rolls(&mut st, "3-2", false, t, Some(40), Some(40), &[], true, false);
+    }
+    // Modal closed: the refreshed shop is re-learned, not counted
+    track_shop_rolls(&mut st, "3-2", false, 121_000, Some(40), Some(40), &fresh, false, false);
+    assert_eq!(st.stage_roll_count, 0);
+
+    // A real paid roll afterwards still counts
+    track_shop_rolls(&mut st, "3-2", false, 125_000, Some(38), Some(38), &rolled, false, false);
+    assert_eq!(st.stage_roll_count, 1);
+}
+
+#[test]
+fn paid_roll_counts_when_gold_drop_is_read_one_tick_before_the_new_shop() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("4-1".into());
+    st.stage_entered_at_ms = 0;
+    st.stage_free_refresh_absorbed = true;
+    st.last_self_gold = Some(50);
+    let a = shop(&["ahri", "garen", "kaisa", "leesin", "yasuo"]);
+    // Rolling for 3-stars: only 2 champions differ from the previous shop
+    let b = shop(&["ahri", "garen", "kaisa", "jinx", "lux"]);
+    let c = shop(&["ahri", "garen", "kaisa", "nami", "zed"]);
+    st.last_shop_tokens = a.clone();
+
+    // Tick 1: gold OCR already shows 48, the shop strip still shows the old shop
+    track_shop_rolls(&mut st, "4-1", false, 30_000, Some(48), Some(48), &a, false, false);
+    assert_eq!(st.stage_roll_count, 0);
+    // Tick 2 (250ms later): new shop, gold unchanged since last tick -> still a paid roll
+    track_shop_rolls(&mut st, "4-1", false, 30_250, Some(48), Some(48), &b, false, false);
+    assert_eq!(st.stage_roll_count, 1);
+
+    // The drop was claimed by that roll: a later 2-new-champion change without a new gold drop
+    // is OCR noise (a free roll needs >= 3 new champions)
+    track_shop_rolls(&mut st, "4-1", false, 31_000, Some(48), Some(48), &c, false, false);
+    assert_eq!(st.stage_roll_count, 1);
+}
+
+#[test]
+fn gold_drop_from_the_previous_round_does_not_pay_for_the_round_start_refresh() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("4-1".into());
+    st.last_self_gold = Some(30);
+    st.last_shop_tokens = shop(&["ahri", "garen", "kaisa", "leesin", "yasuo"]);
+    // Bought a 4-cost right before the round ended
+    track_shop_rolls(&mut st, "4-1", false, 59_500, Some(26), Some(26), &shop(&["ahri", "garen", "kaisa", "leesin"]), false, false);
+    // 4-2 begins; its automatic refresh lands 500ms later
+    st.stage_entered_at_ms = 60_000;
+    track_shop_rolls(&mut st, "4-2", true, 60_000, Some(26), Some(26), &shop(&["ahri", "garen", "kaisa", "leesin"]), false, false);
+    track_shop_rolls(&mut st, "4-2", false, 60_500, Some(26), Some(26), &shop(&["braum", "jinx", "lux", "nami", "zed"]), false, false);
+    assert_eq!(st.stage_roll_count, 0);
+    assert!(st.stage_free_refresh_absorbed);
+}
+
+#[test]
+fn shop_flicker_while_a_big_gold_drop_awaits_confirmation_is_not_a_roll() {
+    let mut st = ActiveTrackerState::default();
+    st.last_stage = Some("4-1".into());
+    st.stage_entered_at_ms = 0;
+    st.stage_free_refresh_absorbed = true;
+    st.last_self_gold = Some(60);
+    let a = shop(&["ahri", "garen", "kaisa", "leesin", "yasuo"]);
+    let b = shop(&["braum", "jinx", "lux", "nami", "zed"]);
+    let c = shop(&["darius", "ekko", "katarina", "poppy", "vi"]);
+    st.last_shop_tokens = a.clone();
+    let tick = |st: &mut ActiveTrackerState, t: i64, raw: i64, shop: &[String]| {
+        let eff = sanitize_self_gold(st, "4-1", t, Some(raw));
+        track_shop_rolls(st, "4-1", false, t, Some(raw), eff, shop, false, false);
+    };
+
+    // Roll-down starts: 60 -> 30 is held by the gold sanitizer for 600ms, the roll still counts
+    tick(&mut st, 30_000, 30, &b);
+    assert_eq!(st.stage_roll_count, 1);
+    // `.fast` shop OCR flickers back to the old shop and forward again; gold has not moved
+    tick(&mut st, 30_250, 30, &a);
+    tick(&mut st, 30_500, 30, &b);
+    assert_eq!(st.stage_roll_count, 1, "flicker during the held drop must not count");
+
+    // Next real roll (gold 30 -> 28) still counts
+    tick(&mut st, 31_000, 28, &c);
+    assert_eq!(st.stage_roll_count, 2);
 }

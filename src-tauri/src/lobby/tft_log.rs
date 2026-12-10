@@ -286,3 +286,76 @@ pub fn detect_tft_log_lobby_riot_ids(self_riot_id: Option<&str>) -> (Vec<String>
     (ids, detected_self)
 }
 
+
+/// Marker the macOS standalone client writes when the local player leaves a match early —
+/// only possible after being eliminated (or surrendering). A won match ends server-side and
+/// never logs it (it logs `CD_MatchEnd_TacticianVictory*` and shuts the net driver down instead).
+/// The real line carries an object suffix: `TFTLobbySubsystem_2147482222: Successfully left game`.
+const LEFT_GAME_MARKER: &str = ": Successfully left game";
+
+/// Parse the UTC timestamp prefix of a TFT.log line (`[2026.12.09-05.40.21:060][235]...`) to epoch ms.
+pub(super) fn parse_tft_log_timestamp_ms(line: &str) -> Option<i64> {
+    let ts = line.strip_prefix('[')?.get(..23)?;
+    let dt = chrono::NaiveDateTime::parse_from_str(ts, "%Y.%m.%d-%H.%M.%S:%3f").ok()?;
+    Some(dt.and_utc().timestamp_millis())
+}
+
+/// True when `text` holds a "left game" line logged at or after `since_ms` (epoch ms).
+pub(super) fn text_has_left_game_since(text: &str, since_ms: i64) -> bool {
+    text.lines()
+        .filter(|l| l.contains("TFTLobbySubsystem") && l.contains(LEFT_GAME_MARKER))
+        .filter_map(parse_tft_log_timestamp_ms)
+        .any(|ts| ts >= since_ms)
+}
+
+/// RoundTracker: did the local player leave the current match (i.e. get eliminated) after `since_ms`?
+/// Reads only the tail of the live macOS `TFT.log`, plus any `TFT-backup-*.log` written to since
+/// then: the client renames `TFT.log` to a backup when the next game process starts, which can
+/// happen before the session is closed. `None` when no log is available (Windows).
+pub fn tft_log_left_game_since(since_ms: i64) -> Option<bool> {
+    let dir = dirs::home_dir()?.join("Library/Logs/TFT");
+    let mut paths = vec![dir.join("TFT.log")];
+    paths.extend(backup_logs_modified_since(&dir, since_ms));
+    let mut any_read = false;
+    for path in paths {
+        if let Some(text) = read_log_tail(&path) {
+            any_read = true;
+            if text_has_left_game_since(&text, since_ms) {
+                return Some(true);
+            }
+        }
+    }
+    any_read.then_some(false)
+}
+
+/// `TFT-backup-*.log` files last written at or after `since_ms` (newest first, at most 2).
+pub(super) fn backup_logs_modified_since(dir: &std::path::Path, since_ms: i64) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(i64, std::path::PathBuf)> = entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("TFT-backup-") && name.ends_with(".log")
+        })
+        .filter_map(|e| {
+            let modified = e.metadata().ok()?.modified().ok()?;
+            let ms = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+            (ms >= since_ms).then(|| (ms, e.path()))
+        })
+        .collect();
+    found.sort_by_key(|e| std::cmp::Reverse(e.0));
+    found.into_iter().take(2).map(|(_, p)| p).collect()
+}
+
+fn read_log_tail(path: &std::path::Path) -> Option<String> {
+    const TAIL_BYTES: u64 = 4 * 1024 * 1024;
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut raw = Vec::new();
+    f.read_to_end(&mut raw).ok()?;
+    Some(String::from_utf8_lossy(&raw).into_owned())
+}

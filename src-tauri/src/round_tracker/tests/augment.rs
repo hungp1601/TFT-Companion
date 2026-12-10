@@ -249,3 +249,50 @@ fn real_screenshot_e2e_augment_and_hud_ocr() {
     assert!(rec_status.supported);
     assert!(!rec_status.is_recording);
 }
+
+fn wave(cards: [&str; 3]) -> Vec<crate::augment_scanner::DetectedAugmentSlot> {
+    cards
+        .iter()
+        .enumerate()
+        .map(|(i, api)| mock_slot(i, api, api, "Gold", "A", [0.27, 0.50, 0.73][i]))
+        .collect()
+}
+
+#[test]
+fn merge_augment_drops_single_frame_misread_when_column_reverts() {
+    let mut choice = RoundAugmentChoice::default();
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_B", "DA_C"]));
+    // 1 frame: column 1 misread as an unrelated augment during an animation
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_Phantom", "DA_C"]));
+    assert_eq!(choice.offered.len(), 4);
+    // Next frame the original card is back -> the in-between card was never really offered
+    assert!(merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_B", "DA_C"])));
+    assert_eq!(choice.offered.len(), 3);
+    assert!(choice.offered.iter().all(|o| o.api_name != "DA_Phantom"));
+    assert!(choice.offered.iter().all(|o| !o.rerolled && o.roll_step == 0));
+
+    // A genuine reroll that sticks is kept
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_B2", "DA_C"]));
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_B2", "DA_C"]));
+    let b2 = choice.offered.iter().find(|o| o.api_name == "DA_B2").unwrap();
+    assert!(b2.rerolled);
+    assert_eq!(b2.roll_step, 1);
+}
+
+#[test]
+fn prune_keeps_initial_last_shown_and_picked_per_column() {
+    let mut choice = RoundAugmentChoice::default();
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A", "DA_B", "DA_C"]));
+    // Reroll flip of column 0 misread mid-animation, then the real reroll lands
+    merge_augment_offer_slots(&mut choice, &wave(["DA_Garbled", "DA_B", "DA_C"]));
+    merge_augment_offer_slots(&mut choice, &wave(["DA_A2", "DA_B", "DA_C"]));
+    assert_eq!(choice.offered.iter().filter(|o| o.slot_index == 0).count(), 3);
+
+    assert!(prune_unconfirmed_augment_offers(&mut choice));
+    let col0: Vec<_> = choice.offered.iter().filter(|o| o.slot_index == 0).collect();
+    assert_eq!(col0.len(), 2);
+    assert_eq!(col0.iter().find(|o| o.api_name == "DA_A").unwrap().roll_step, 0);
+    assert_eq!(col0.iter().find(|o| o.api_name == "DA_A2").unwrap().roll_step, 1);
+    // Columns with <= 2 entries are never touched
+    assert!(!prune_unconfirmed_augment_offers(&mut choice));
+}

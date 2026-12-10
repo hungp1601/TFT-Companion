@@ -327,7 +327,11 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
     let cache_idx = ((on_screen_only as usize) << 1) | (game_only as usize);
     if let Ok(guard) = MACOS_RECT_CACHE.lock() {
         if let Some((ts, _, _, cached)) = guard[cache_idx] {
-            if ts.elapsed() < Duration::from_millis(250) {
+            // A found window is reused for > 2x the 300ms focus-tracker poll, so most polls skip the
+            // CGWindowList scan. "Not found" expires fast so the overlay reappears promptly when
+            // you switch back to TFT's Space (leaving it is caught by the focus check, not this cache).
+            let ttl_ms = if cached.is_some() { 700 } else { 250 };
+            if ts.elapsed() < Duration::from_millis(ttl_ms) {
                 return cached;
             }
         }

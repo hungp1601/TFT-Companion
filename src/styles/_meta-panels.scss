@@ -459,11 +459,24 @@
   position: relative;
   margin-top: -6px;
   display: flex;
+  flex-wrap: nowrap;
   justify-content: center;
   gap: 1px;
   z-index: 2;
+  .hex-tooltip-wrap { flex-shrink: 0; }
+}
+// Meta comp rows: items sit on the portrait's bottom edge (absolute) so tiles
+// with and without items keep the same height and names share one baseline.
+.hex-champ-row .hex-champ-items.hex-comp-items {
+  position: absolute;
+  top: 28px; // frame 36px - item 12px + 4px overlap
+  left: 50%;
+  margin-top: 0;
+  transform: translateX(-50%);
 }
 .hex-item-mini {
+  box-sizing: border-box;
+  display: block;
   width: 12px;
   height: 12px;
   border-radius: 2px;

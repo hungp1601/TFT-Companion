@@ -97,6 +97,31 @@ pub fn upsert_round_session(
     Ok(())
 }
 
+/// Stages recorded for a session (any order).
+pub fn list_round_stages(conn: &Connection, session_id: &str) -> Result<Vec<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare("SELECT stage FROM match_rounds WHERE session_id = ?1")?;
+    let rows = stmt.query_map(params![session_id], |r| r.get::<_, String>(0))?;
+    rows.collect()
+}
+
+/// Rounds the local player only spectated after being eliminated: 0 HP, no delta, no result.
+/// A round where your HP dropped was played alive (the death round is pinned too early when your
+/// row went unread for a while): it is left as recorded.
+pub fn mark_rounds_eliminated(
+    conn: &Connection,
+    session_id: &str,
+    stages: &[String],
+) -> Result<(), rusqlite::Error> {
+    for stage in stages {
+        conn.execute(
+            "UPDATE match_rounds SET result = 'ELIMINATED', self_hp = 0, hp_delta = 0
+             WHERE session_id = ?1 AND stage = ?2 AND COALESCE(hp_delta, 0) >= 0",
+            params![session_id, stage],
+        )?;
+    }
+    Ok(())
+}
+
 /// Mark a round-tracking session as ended (with optional final placement).
 pub fn finish_round_session(
     conn: &Connection,
