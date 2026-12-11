@@ -134,12 +134,21 @@ fn no_rows_without_the_meter_on_screen() {
     assert!(p.damage_rows.is_empty(), "{:?}", p.damage_rows);
 }
 
-/// Too small for Vision to read every row (and the sidebar strip is not upscaled at this size):
-/// nothing is recorded, instead of a board with units missing.
+/// At 720p the sidebar strip is not upscaled and Vision often misses rows: then nothing is recorded,
+/// instead of a board with units missing. How much Vision reads here depends on the macOS release
+/// (CI's runner reads more than a local 27.x machine), so a full, correct read is accepted too.
 #[test]
-fn skips_unreadable_meter_at_720p() {
+fn never_records_partial_meter_at_720p() {
     let path = scaled_fixture(1280, 720);
     let p = ocr(&path);
     let _ = std::fs::remove_file(&path);
-    assert!(extract_unit_damage(&p.lines, &p.damage_rows, "Eddy").is_none());
+    if let Some(rows) = extract_unit_damage(&p.lines, &p.damage_rows, "Eddy") {
+        let damage: Vec<i64> = rows.iter().map(|r| r.damage).collect();
+        assert_eq!(
+            damage,
+            EXPECTED_DAMAGE,
+            "720p: partial or wrong board recorded; ocr rows={:?}",
+            p.damage_rows.iter().map(|r| (&r.text, r.y)).collect::<Vec<_>>()
+        );
+    }
 }
