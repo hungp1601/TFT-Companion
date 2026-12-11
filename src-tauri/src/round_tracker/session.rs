@@ -3,6 +3,7 @@
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::hidden_players::{known_roster_len, merge_roster};
 use super::live_client::LiveClientSnapshot;
 use super::ocr::{norm_name, short_name, stage_to_seq};
 use super::sanitize::{looks_eliminated_while_spectating, opponent_presumed_alive, resolve_elimination};
@@ -52,6 +53,8 @@ pub(super) async fn sync_lobby_roster(live_snap: &mut LiveClientSnapshot, now: i
             .map(|g| match g.as_ref() {
                 None => true,
                 Some(st) => {
+                    // Streamer-mode players are never named by the lobby sources: once they are
+                    // adopted from the sidebar the roster is complete.
                     st.lobby_players.len() < 8
                         && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000
                 }
@@ -88,7 +91,7 @@ pub(super) async fn close_on_roster_change(app: &AppHandle, live_snap: &LiveClie
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let switch = guard.as_ref().is_some_and(|st| {
             st.last_stage.is_some()
-                && live_snap.lobby_players.len() > st.lobby_players.len()
+                && live_snap.lobby_players.len() > known_roster_len(&st.hidden_players, &st.lobby_players)
                 && is_different_lobby(&st.lobby_players, &live_snap.lobby_players, &st.self_short_name)
         });
         if switch {
@@ -113,6 +116,16 @@ pub(super) async fn close_on_roster_change(app: &AppHandle, live_snap: &LiveClie
 pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) -> SessionInfo {
     let (session_id, session_started_at, need_session_upsert, self_riot_id, self_short, lobby_players, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            // Rating before this game: the "before" side of its LP change in match history.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<AppState>();
+                if let Err(e) = crate::commands::snapshot_rank(&state).await {
+                    hlog!("RoundTracker: rank lookup at game start failed: {}", e);
+                }
+            });
+        }
         let st = guard.get_or_insert_with(|| ActiveTrackerState {
             session_id: Some(format!("sess_{}", now)),
             started_at: now,
@@ -124,9 +137,12 @@ pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, no
         });
         st.missed_live_ticks = 0;
         let mut dirty = !st.session_persisted;
-        if st.lobby_players.len() < live_snap.lobby_players.len() {
-            st.lobby_players = live_snap.lobby_players.clone();
-            dirty = true;
+        if known_roster_len(&st.hidden_players, &st.lobby_players) < live_snap.lobby_players.len() {
+            let merged = merge_roster(&st.hidden_players, &live_snap.lobby_players);
+            if merged != st.lobby_players {
+                st.lobby_players = merged;
+                dirty = true;
+            }
         }
         // If `live_snap.self_riot_id` is in the lobby while current `st.self_riot_id` is empty or not in the lobby,
         // update `self_riot_id` so the real logged-in account is tracked as `Bạn`.

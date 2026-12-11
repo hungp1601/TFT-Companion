@@ -2,10 +2,8 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { LegalFooter } from "./components/LegalFooter";
 import { useAppUpdater, UpdateBadge } from "./hooks/useAppUpdater";
 import { PinnedWidget } from "./components/PinnedWidget";
-import { MetaCompsPanel } from "./components/MetaCompsPanel";
+import { RankingsTab } from "./components/app/RankingsTab";
 import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
-import { MetaItemsPanel } from "./components/MetaItemsPanel";
-import { MetaAugmentsPanel } from "./components/MetaAugmentsPanel";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useTheme } from "./hooks/useTheme";
 import { isTeamBuilderEnabled } from "./config/features";
@@ -38,7 +36,7 @@ function App() {
   const [apiMode, setApiMode] = useState("---");
   const [dbPath, setDbPath] = useState("---");
   const [showCoffeeModal, setShowCoffeeModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<DashboardTab>("comps");
+  const [activeTab, setActiveTab] = useState<DashboardTab>("rankings");
   const [followedProfile, setFollowedProfile] = useState<FollowedProfile | null>(null);
   const [activePlatform, setActivePlatform] = useState<string>("vn2");
   const [followBusy, setFollowBusy] = useState(false);
@@ -387,27 +385,11 @@ function App() {
       )}
 
       <main className="hex-shell-main" style={pinned ? { paddingTop: 8 } : undefined}>
-        {!pinned && activeTab === "comps" && (
-          <div className="hex-tab-pane">
-            <MetaCompsPanel />
-          </div>
-        )}
+        {!pinned && activeTab === "rankings" && <RankingsTab />}
 
         {!pinned && isTeamBuilderEnabled() && activeTab === "builder" && (
           <div className="hex-tab-pane">
             <TeamBuilderPanel />
-          </div>
-        )}
-
-        {!pinned && activeTab === "items" && (
-          <div className="hex-tab-pane">
-            <MetaItemsPanel />
-          </div>
-        )}
-
-        {!pinned && activeTab === "augments" && (
-          <div className="hex-tab-pane">
-            <MetaAugmentsPanel />
           </div>
         )}
 

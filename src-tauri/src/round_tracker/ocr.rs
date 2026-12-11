@@ -301,7 +301,7 @@ pub(super) fn tokens_similar(a: &str, b: &str) -> bool {
 /// Score how well an OCR'd sidebar name (`nn`) matches an authoritative lobby player (`pn`).
 /// Lower score is better; `None` means no match. Handles exact matches, substrings,
 /// sidebar ellipsis truncation + OCR typos, and Vietnamese/Latin OCR character confusions.
-fn score_lobby_name_match(nn: &str, pn: &str) -> Option<usize> {
+pub(super) fn score_lobby_name_match(nn: &str, pn: &str) -> Option<usize> {
     if nn.is_empty() || pn.is_empty() {
         return None;
     }
@@ -503,6 +503,9 @@ pub(super) fn parse_ocr_hp_token(raw: &str) -> Option<i64> {
     }
     None
 }
+
+/// Largest HP an opponent can regain between two reads (healing augments top out around +30).
+const MAX_OPPONENT_HEAL: i64 = 35;
 
 #[derive(Debug, Clone)]
 struct HpCandidate {
@@ -833,11 +836,14 @@ pub(super) fn extract_lobby_hp_reading(
     //    unused sidebar HP lines when the counts match 1-to-1 (full sidebar visible).
     // Your own row is settled by steps 1 and 3 only: a number step 3 refused (an unnamed
     // opponent's HP after you were eliminated / surrendered) must not come back here as yours.
+    // A player already out (0 HP) has no HP digits left, so they never own a leftover number: the
+    // leftovers then belong to rows outside the roster (streamer-mode players shown by tactician name).
     let mut rem_players: Vec<String> = lobby_players
         .iter()
         .map(|p| short_name(p))
         .filter(|n| !n.is_empty() && !matched.contains_key(n))
         .filter(|n| self_norm.is_empty() || norm_name(n) != self_norm)
+        .filter(|n| is_stage1 || prev_lobby_hp.get(n).copied() != Some(0))
         .collect();
     let mut rem_hps: Vec<(usize, i64, f64)> = hp_lines
         .iter()
@@ -847,20 +853,23 @@ pub(super) fn extract_lobby_hp_reading(
         .collect();
     if !rem_players.is_empty() && rem_players.len() == rem_hps.len() {
         // First pair players who already have a previous HP to their closest sane unused HP line.
+        // Nothing ties these numbers to the player, so one above their last HP is never theirs
+        // (it was another row's, e.g. 22 -> 95), and a player with a previous HP but no sane
+        // number stays unpaired rather than taking whatever is left.
         let mut still_unpaired = Vec::new();
         for name in rem_players.drain(..) {
             if let Some(&prev) = prev_lobby_hp.get(&name) {
                 if let Some((pos, &(idx, hp, _))) = rem_hps
                     .iter()
                     .enumerate()
-                    .filter(|(_, &(_, hp, _))| hp <= prev + 20 && prev - hp <= 45)
+                    .filter(|(_, &(_, hp, _))| hp <= prev && prev - hp <= 45)
                     .min_by_key(|(_, &(_, hp, _))| (prev - hp).abs())
                 {
                     rem_hps.remove(pos);
                     used_hp_indices.insert(idx);
                     matched.insert(name, hp);
-                    continue;
                 }
+                continue;
             }
             still_unpaired.push(name);
         }
@@ -895,9 +904,13 @@ pub(super) fn extract_lobby_hp_reading(
                     // while allowing real eliminations (cur == 0) and missed-round multi-turn HP drops (e.g. 80 -> 25).
                     let is_digit_trunc =
                         prev >= 45 && cur > 0 && cur < 10 && (prev / 10 == cur || prev % 10 == cur);
+                    // The largest heal in the game (Tiny Titans-style augments) is ~30: a bigger rise
+                    // is a neighbouring row's number read next to this name.
+                    let impossible_rise = !is_self && !is_stage1 && prev > 0 && cur > prev + MAX_OPPONENT_HEAL;
                     if (is_stage1 && prev >= 80 && cur < 50)
                         || (prev >= 90 && cur > 0 && cur <= 15)
                         || is_digit_trunc
+                        || impossible_rise
                     {
                         prev
                     } else {

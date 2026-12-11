@@ -31,6 +31,35 @@ function getSharedCanvasCtx(): CanvasRenderingContext2D | null {
   return sharedCtx;
 }
 
+/**
+ * Halve the square crop step by step down to 16px. A single drawImage straight to 8x8 samples only
+ * a few source pixels (close to nearest-neighbor), while the Swift side averages the whole area:
+ * on a real match that alone cut correct portrait picks from 164 to 63 out of 179.
+ */
+function downscaleToNear8(img: HTMLImageElement, sx: number, sy: number, s: number): CanvasImageSource {
+  let size = Math.max(16, Math.round(s / 2));
+  let canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return img;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, sx, sy, s, s, 0, 0, size, size);
+  while (size > 16) {
+    const next = Math.max(16, Math.round(size / 2));
+    const c2 = document.createElement("canvas");
+    c2.width = next;
+    c2.height = next;
+    const x2 = c2.getContext("2d");
+    if (!x2) break;
+    x2.imageSmoothingQuality = "high";
+    x2.drawImage(canvas, 0, 0, size, size, 0, 0, next, next);
+    canvas = c2;
+    size = next;
+  }
+  return canvas;
+}
+
 function loadImageFingerprint(url: string, timeoutMs = 6000): Promise<Uint8Array | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -63,7 +92,7 @@ function loadImageFingerprint(url: string, timeoutMs = 6000): Promise<Uint8Array
         const sx = (img.naturalWidth - s) * 0.5;
         const sy = (img.naturalHeight - s) * 0.5;
         ctx.clearRect(0, 0, 8, 8);
-        ctx.drawImage(img, sx, sy, s, s, 0, 0, 8, 8);
+        ctx.drawImage(downscaleToNear8(img, sx, sy, s), 0, 0, 8, 8);
         const data = ctx.getImageData(0, 0, 8, 8).data;
         const rgb = new Uint8Array(192);
         for (let i = 0; i < 64; i++) {
@@ -180,15 +209,35 @@ export async function matchPortraitPatches(
   return Array.from(matched);
 }
 
-/** Bytes compared per Damage Meter patch: the bottom row holds the star-level badge. */
-const METER_COMPARED_BYTES = 7 * 8 * 3;
+/**
+ * Only the inner 6x6 of a Damage Meter patch is compared: the Swift crop sits a few pixels off the
+ * portrait, so its outer ring holds frame / background (and the bottom row the star badge).
+ * Measured on a 2560x1440 match: 6x6 core 163/179 rows identified, the old 7x8 area 81/179.
+ */
+const METER_CORE_FROM = 1;
+const METER_CORE_TO = 7;
+const METER_COMPARED_PIXELS = (METER_CORE_TO - METER_CORE_FROM) ** 2;
 const METER_MAX_MEAN_DIFF = 40;
 const METER_MIN_MARGIN = 8;
+
+function meterCoreDiff(patch: Uint8Array, ref: Uint8Array): number {
+  let sum = 0;
+  for (let y = METER_CORE_FROM; y < METER_CORE_TO; y++) {
+    for (let x = METER_CORE_FROM; x < METER_CORE_TO; x++) {
+      const i = (y * 8 + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const d = patch[i + c] - ref[i + c];
+        sum += d < 0 ? -d : d;
+      }
+    }
+  }
+  return sum / (METER_COMPARED_PIXELS * 3);
+}
 
 /**
  * Identify each Round Tracker Damage Meter portrait (8x8 RGB, frame trimmed) against the square
  * champion icons. Returns one champion id per patch, in order; null when unsure or blank.
- * Measured at 2560x1440: right picks score 9-26 with a 15+ lead over the runner-up.
+ * Rejects when no champion icon could be loaded.
  */
 export async function matchDamageMeterPortraits(
   patchesBase64: string[],
@@ -196,7 +245,9 @@ export async function matchDamageMeterPortraits(
 ): Promise<(string | null)[]> {
   if (patchesBase64.length === 0) return [];
   const fingerprints = await getFingerprints("icon", champions, (u) => u.iconUrl);
-  if (fingerprints.length === 0) return patchesBase64.map(() => null);
+  // No icon could be read (offline, asset protocol error): say so instead of "matched nothing",
+  // or the caller would remember every unit as unrecognized for the rest of the session.
+  if (fingerprints.length === 0) throw new Error("champion icons unavailable");
 
   return patchesBase64.map((b64) => {
     const patch = b64 ? decodeBase64ToBytes(b64) : null;
@@ -205,12 +256,7 @@ export async function matchDamageMeterPortraits(
     let bestMad = Infinity;
     let secondMad = Infinity;
     for (const fp of fingerprints) {
-      let sum = 0;
-      for (let i = 0; i < METER_COMPARED_BYTES; i++) {
-        const d = patch[i] - fp.rgb[i];
-        sum += d < 0 ? -d : d;
-      }
-      const mad = sum / METER_COMPARED_BYTES;
+      const mad = meterCoreDiff(patch, fp.rgb);
       if (mad < bestMad) {
         secondMad = bestMad;
         bestMad = mad;

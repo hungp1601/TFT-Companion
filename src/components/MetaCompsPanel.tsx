@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
+import { IconClose, IconReset } from "./icons";
 import { MetaCompRow } from "./meta-comps/MetaCompRow";
 import {
   buildTeamPlannerCode,
@@ -48,8 +49,10 @@ export function MetaCompsPanel({
   const [hideSituational, setHideSituational] = useState(true);
   const [sortBy, setSortBy] = useState<"avg" | "games">("avg");
   const [syncing, setSyncing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
   const handleCopyCode = async (comp: MetaComp) => {
@@ -67,8 +70,9 @@ export function MetaCompsPanel({
     try {
       const data = await invokeCmd<MetaComp[]>("get_meta_comps", { limit: compact ? 8 : 100 });
       setComps(data ?? []);
+      setLoadState("ready");
     } catch {
-      // Not in Tauri or empty
+      setLoadState("error");
     }
   };
 
@@ -77,9 +81,11 @@ export function MetaCompsPanel({
     const safeLoadComps = async () => {
       try {
         const data = await invokeCmd<MetaComp[]>("get_meta_comps", { limit: compact ? 8 : 100 });
-        if (alive) setComps(data ?? []);
+        if (!alive) return;
+        setComps(data ?? []);
+        setLoadState("ready");
       } catch {
-        // Not in Tauri or empty
+        if (alive) setLoadState("error");
       }
     };
     void safeLoadComps();
@@ -90,7 +96,11 @@ export function MetaCompsPanel({
       .then(({ listen }) =>
         listen<SyncMetaResult>("meta-data-synced", (e) => {
           if (!alive) return;
-          setStatusMsg(`Auto-synced ${e.payload.comps_synced} comps (${e.payload.tft_set})`);
+          setStatus({
+            text: t("meta.autoSynced")
+              .replace("{comps}", String(e.payload.comps_synced))
+              .replace("{set}", e.payload.tft_set),
+          });
           void safeLoadComps();
         })
       )
@@ -108,15 +118,18 @@ export function MetaCompsPanel({
 
   const handleSync = async () => {
     setSyncing(true);
-    setStatusMsg(null);
+    setStatus(null);
     try {
       const res = await invokeCmd<SyncMetaResult>("sync_meta_data");
-      setStatusMsg(
-        `Synced ${res.comps_synced} comps (${res.tft_set}) • ${res.augments_synced} augments`
-      );
+      setStatus({
+        text: t("meta.synced")
+          .replace("{comps}", String(res.comps_synced))
+          .replace("{augments}", String(res.augments_synced))
+          .replace("{set}", res.tft_set),
+      });
       await loadComps();
     } catch (e) {
-      setStatusMsg(`Sync failed: ${e}`);
+      setStatus({ text: t("meta.syncFailed").replace("{err}", String(e)), error: true });
     } finally {
       setSyncing(false);
     }
@@ -191,7 +204,14 @@ export function MetaCompsPanel({
           <h3 className="hex-meta-title">
             {t("comps.title")} {assets ? `(Patch ${assets.version})` : ""}
           </h3>
-          {statusMsg && !overlayMode && <div className="hex-meta-status">{statusMsg}</div>}
+          {status && !overlayMode && (
+            <div
+              className={`hex-meta-status ${status.error ? "hex-meta-status-error" : ""}`}
+              role={status.error ? "alert" : "status"}
+            >
+              {status.text}
+            </div>
+          )}
         </div>
         <div className="hex-meta-actions">
           {(!compact || overlayMode) && (
@@ -220,9 +240,10 @@ export function MetaCompsPanel({
               type="button"
               className="hex-augment-close"
               onClick={onClose}
-              aria-label="Close Comps Overlay"
+              aria-label={t("action.close")}
+              title={t("action.close")}
             >
-              ✕
+              <IconClose />
             </button>
           )}
         </div>
@@ -230,12 +251,13 @@ export function MetaCompsPanel({
 
       {(!compact || overlayMode) && comps.length > 0 && (
         <div className="hex-comps-filter-bar">
-          <div className="hex-filter-group">
+          <div className="hex-filter-group" role="group" aria-label={t("comps.tierFilterLabel")}>
             {(["ALL", "S", "A", "B", "C"] as const).map((tier) => (
               <button
                 key={tier}
                 type="button"
                 className={`hex-filter-pill ${tierFilter === tier ? "active" : ""}`}
+                aria-pressed={tierFilter === tier}
                 onClick={() => setTierFilter(tier)}
               >
                 {tier === "ALL" ? t("comps.filterAll") : tier}
@@ -247,9 +269,9 @@ export function MetaCompsPanel({
             className="hex-filter-select"
             value={playstyleFilter}
             onChange={(e) => setPlaystyleFilter(e.target.value as typeof playstyleFilter)}
-            aria-label="Playstyle filter"
+            aria-label={t("comps.playstyleLabel")}
           >
-            <option value="ALL">{t("comps.filterAll")}</option>
+            <option value="ALL">{t("comps.playstyleAll")}</option>
             <option value="FAST8">Fast 8</option>
             <option value="FAST9">Fast 9</option>
             <option value="REROLL">{t("comps.playstyleReroll")}</option>
@@ -259,6 +281,7 @@ export function MetaCompsPanel({
           <button
             type="button"
             className={`hex-filter-pill ${hideSituational ? "active" : ""}`}
+            aria-pressed={hideSituational}
             onClick={() => setHideSituational((v) => !v)}
           >
             {t("comps.hideSituational")}
@@ -268,7 +291,7 @@ export function MetaCompsPanel({
             className="hex-filter-select"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            aria-label="Sort comps"
+            aria-label={t("comps.sortLabel")}
           >
             <option value="avg">{t("comps.sortAvg")}</option>
             <option value="games">{t("comps.sortGames")}</option>
@@ -291,14 +314,20 @@ export function MetaCompsPanel({
                 setSortBy("avg");
               }}
             >
-              ↺ {t("comps.resetFilters")}
+              <IconReset size={12} /> {t("comps.resetFilters")}
             </button>
           )}
         </div>
       )}
 
       {comps.length === 0 ? (
-        <div className="hex-meta-empty">{t("comps.empty")}</div>
+        <div className="hex-meta-empty" role="status">
+          {loadState === "loading"
+            ? t("meta.loading")
+            : loadState === "error"
+              ? t("comps.loadFailed").replace("{action}", t("action.syncMeta"))
+              : t("comps.empty")}
+        </div>
       ) : visibleComps.length === 0 ? (
         <div className="hex-meta-empty">{t("comps.noMatches")}</div>
       ) : (
@@ -311,6 +340,11 @@ export function MetaCompsPanel({
               compact={compact}
               copied={copiedId === comp.cluster_id}
               onCopyCode={handleCopyCode}
+              overlay={overlayMode}
+              expanded={expandedId === comp.cluster_id}
+              onToggleExpand={(c) =>
+                setExpandedId((cur) => (cur === c.cluster_id ? null : c.cluster_id))
+              }
             />
           ))}
         </div>

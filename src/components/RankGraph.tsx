@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { tauriInvoke } from "./app/appUtils";
 import { useI18n } from "../i18n";
 import { placementColor, rankTierColor } from "../styles/colorTokens";
 
@@ -16,6 +17,9 @@ interface DetailedMatch {
   queue_id: number;
   lp_delta?: number | null;
 }
+
+const GAME_COUNTS = [20, 50, 100] as const;
+type GameCount = (typeof GAME_COUNTS)[number];
 
 interface RankGraphProps {
   ranks?: RankInfo[] | null;
@@ -113,18 +117,46 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
   const { t } = useI18n();
   const [mode, setMode] = useState<"lp" | "placement">("lp");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [gameCount, setGameCount] = useState<GameCount>(20);
+  const [history, setHistory] = useState<Partial<Record<GameCount, DetailedMatch[]>>>({});
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  // 20 games come with the profile; 50 / 100 are loaded (and older games fetched) on demand.
+  // A refresh of the profile's matches drops what was loaded, so a new game shows up here too.
+  useEffect(() => {
+    setHistory({});
+  }, [matches]);
+  useEffect(() => {
+    if (gameCount === 20 || history[gameCount]) return;
+    let cancelled = false;
+    setHistoryLoading(true);
+    tauriInvoke<DetailedMatch[]>("get_rank_history", { count: gameCount })
+      .then((rows) => {
+        if (!cancelled) setHistory((h) => ({ ...h, [gameCount]: rows ?? [] }));
+      })
+      .catch(() => {
+        if (!cancelled) setHistory((h) => ({ ...h, [gameCount]: [] }));
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [gameCount, history]);
+  const shownMatches = gameCount === 20 ? matches : history[gameCount] ?? matches;
 
   const tftRank = (ranks ?? []).find(
     (r) => r.queue_type === "RANKED_TFT" || r.queue_type === "RANKED_TFT_TURBO"
   );
 
   const { points, hasExactLp, netDelta } = useMemo(() => {
-    const all = matches ?? [];
+    const all = shownMatches ?? [];
     if (all.length === 0) {
       return { points: [] as GraphPoint[], hasExactLp: false, netDelta: 0 };
     }
     const rankedOnly = all.filter((m) => m.queue_id === 1100);
-    const source = (rankedOnly.length >= 2 ? rankedOnly : all).slice(0, 20);
+    const source = (rankedOnly.length >= 2 ? rankedOnly : all).slice(0, gameCount);
     // source is newest-first; walk backwards from current rank score
     const currentScore = rankToScore(tftRank?.tier, tftRank?.rank, tftRank?.league_points ?? 0);
     const hasExact = source.some((m) => typeof m.lp_delta === "number");
@@ -149,7 +181,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     const chronological = reversed.reverse();
     const totalDelta = chronological.reduce((sum, p) => sum + p.delta, 0);
     return { points: chronological, hasExactLp: hasExact, netDelta: totalDelta };
-  }, [matches, tftRank]);
+  }, [shownMatches, tftRank, gameCount]);
 
   if (points.length < 2 || (mode === "lp" && ranksLoading && !tftRank)) {
     return null;
@@ -277,6 +309,19 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
               {hovered.delta >= 0 ? `+${hovered.delta}` : hovered.delta})
             </span>
           )}
+          <div className="hex-tier-filters" style={{ margin: 0 }}>
+            {GAME_COUNTS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={`hex-tier-filter-btn ${gameCount === n ? "hex-tier-filter-active" : ""}`}
+                onClick={() => setGameCount(n)}
+                disabled={historyLoading && gameCount !== n}
+              >
+                {historyLoading && gameCount === n ? "…" : n}
+              </button>
+            ))}
+          </div>
           <div className="hex-tier-filters" style={{ margin: 0 }}>
             <button
               type="button"

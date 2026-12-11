@@ -5,6 +5,7 @@ import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
+import { IconClose } from "./icons";
 
 export interface MetaItem {
   item_name: string;
@@ -54,14 +55,17 @@ export function MetaItemsPanel({
   const [selectedType, setSelectedType] = useState<string>("All");
   const [search, setSearch] = useState(() => (overlayMode ? savedOverlayItemsSearch : ""));
   const [syncing, setSyncing] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [syncError, setSyncError] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
   const loadItems = async () => {
     try {
       const data = await invokeCmd<MetaItem[]>("get_meta_items", { limit: 200 });
       setItems(data ?? []);
+      setLoadState("ready");
     } catch {
-      // Not in Tauri or empty
+      setLoadState("error");
     }
   };
 
@@ -70,9 +74,11 @@ export function MetaItemsPanel({
     const safeLoadItems = async () => {
       try {
         const data = await invokeCmd<MetaItem[]>("get_meta_items", { limit: 200 });
-        if (alive) setItems(data ?? []);
+        if (!alive) return;
+        setItems(data ?? []);
+        setLoadState("ready");
       } catch {
-        // Not in Tauri or empty
+        if (alive) setLoadState("error");
       }
     };
     void safeLoadItems();
@@ -99,11 +105,12 @@ export function MetaItemsPanel({
 
   const handleSync = async () => {
     setSyncing(true);
+    setSyncError(null);
     try {
       await invokeCmd("sync_meta_data");
       await loadItems();
-    } catch {
-      // Ignore in browser preview or transient network failure
+    } catch (e) {
+      setSyncError(t("meta.syncFailed").replace("{err}", String(e)));
     } finally {
       setSyncing(false);
     }
@@ -158,6 +165,11 @@ export function MetaItemsPanel({
           <h3 className="hex-meta-title">
             {t("items.title")} {assets ? `(Patch ${assets.version})` : ""}
           </h3>
+          {syncError && !overlayMode && (
+            <div className="hex-meta-status hex-meta-status-error" role="alert">
+              {syncError}
+            </div>
+          )}
         </div>
         <div className="hex-meta-actions">
           <input
@@ -177,24 +189,31 @@ export function MetaItemsPanel({
             style={overlayMode ? { width: 140 } : undefined}
           />
           {!overlayMode && (
-            <button className="hex-small-btn" onClick={handleSync} disabled={syncing}>
+            <button type="button" className="hex-small-btn" onClick={handleSync} disabled={syncing}>
               {syncing ? t("action.syncing") : t("action.refresh")}
             </button>
           )}
           {overlayMode && onClose && (
-            <button className="hex-augment-close" onClick={onClose}>
-              ✕
+            <button
+              type="button"
+              className="hex-augment-close"
+              onClick={onClose}
+              aria-label={t("action.close")}
+              title={t("action.close")}
+            >
+              <IconClose />
             </button>
           )}
         </div>
       </div>
 
-      <div className="hex-item-type-tabs">
+      <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
         {ITEM_TYPES.map((typeKey) => (
           <button
             key={typeKey}
             type="button"
             className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
+            aria-pressed={selectedType === typeKey}
             onClick={() => setSelectedType(typeKey)}
           >
             {t(`items.type${typeKey}`)}
@@ -203,7 +222,15 @@ export function MetaItemsPanel({
       </div>
 
       {items.length === 0 ? (
-        <div className="hex-meta-empty">{t("items.empty")}</div>
+        <div className="hex-meta-empty" role="status">
+          {loadState === "loading"
+            ? t("meta.loading")
+            : loadState === "error"
+              ? t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")
+              : t("items.empty")}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="hex-meta-empty" role="status">{t("items.noMatches")}</div>
       ) : (
         <div className={`hex-items-table-wrap ${overlayMode ? "hex-items-overlay-scroll" : ""}`}>
           <table className="hex-items-table">

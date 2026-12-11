@@ -1,7 +1,9 @@
+mod rank;
 mod rounds;
 
 use rusqlite::{params, Connection};
 
+pub use rank::*;
 pub use rounds::*;
 
 /// Initialize the HexForge SQLite database with WAL mode.
@@ -153,6 +155,15 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
 
         CREATE INDEX IF NOT EXISTS idx_match_rounds_session
             ON match_rounds(session_id, recorded_at ASC);
+
+        CREATE TABLE IF NOT EXISTS rank_snapshots (
+            puuid TEXT NOT NULL,
+            taken_at INTEGER NOT NULL,
+            rating INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_rank_snapshots_puuid
+            ON rank_snapshots(puuid, taken_at);
     ")?;
 
     // Safe migration for existing DBs created before name_en/name_vi or round roll/xp/augment columns
@@ -291,6 +302,7 @@ pub fn match_exists(conn: &Connection, match_id: &str, puuid: &str) -> Result<bo
 pub fn purge_player(conn: &Connection, puuid: &str) -> Result<(), rusqlite::Error> {
     conn.execute("PRAGMA foreign_keys = ON", [])?;
     conn.execute("DELETE FROM players WHERE puuid = ?1", params![puuid])?;
+    conn.execute("DELETE FROM rank_snapshots WHERE puuid = ?1", params![puuid])?;
     Ok(())
 }
 

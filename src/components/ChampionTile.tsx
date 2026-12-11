@@ -1,6 +1,7 @@
 import { GameTooltip } from "./GameTooltip";
 import { IconClose } from "./icons";
 import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
+import { useDDragonAssets } from "./meta-comps/metaCompsUtils";
 
 export { CHAMPION_COST_COLORS };
 
@@ -11,6 +12,8 @@ export interface ChampionTileItem {
 
 export interface ChampionTileProps {
   name: string;
+  /** MetaTFT/DDragon apiName (e.g. "DA_Jhin19"); enables the ability section of the tooltip. */
+  apiName?: string;
   cost?: number;
   imageUrl?: string | null;
   stars?: number;
@@ -26,6 +29,7 @@ export interface ChampionTileProps {
 
 export function ChampionTile({
   name,
+  apiName,
   cost = 1,
   imageUrl,
   stars,
@@ -38,6 +42,8 @@ export function ChampionTile({
   onRemove,
   onClick,
 }: ChampionTileProps) {
+  const assets = useDDragonAssets();
+  const ability = apiName ? assets?.abilities[apiName] : undefined;
   const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
   const framePx = size === "sm" ? 30 : 36;
   const tileTitle = stars ? `${name} (${stars}★)` : name;
@@ -95,6 +101,7 @@ export function ChampionTile({
           icon: imageUrl ?? null,
           tags,
           items: items && items.length > 0 ? items : undefined,
+          ability,
         }}
       >
         {frame}

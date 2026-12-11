@@ -365,6 +365,7 @@ export function MatchUnitsRow({
           <ChampionTile
             key={`${keyPrefix ? `${keyPrefix}-` : ""}${u.character_id}-${idx}`}
             name={champName}
+            apiName={u.character_id}
             cost={cost}
             imageUrl={portraitUrl}
             stars={u.tier}

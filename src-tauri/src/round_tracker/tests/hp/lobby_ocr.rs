@@ -213,3 +213,99 @@ fn low_hp_self_never_adopts_a_lower_unnamed_opponent_hp() {
     let (_, self_read_same, _) = extract_lobby_hp_reading(&lines_alive, &lobby, "bear1", &prev, Some("5-2"));
     assert!(self_read_same, "an unchanged reading is still yours");
 }
+
+fn streamer_lobby() -> Vec<String> {
+    ["Influencer#2411", "M0neSSy#tft", "DL Immortal God#126", "bear1#6969", "Tanior06#1401", "Louchtus#94543"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Match sess_1796966322455, 5-7: Tanior06 (17) and Louchtus (0) are out, their rows have no HP
+/// digits. Two streamer-mode rows ("Dango", "Pengu") are not in the roster. Their 99 and 58 were
+/// paired top-to-bottom with the dead players, reviving Louchtus at 58 and lifting Tanior06 to 99.
+#[test]
+fn streamer_rows_are_not_given_to_players_whose_rows_went_blank() {
+    let lines = vec![
+        line_h("Dango", 0.86, 0.20, 0.014),
+        line_h("99", 0.95, 0.20, 0.014),
+        line_h("Influencer", 0.86, 0.28, 0.014),
+        line_h("58", 0.95, 0.28, 0.014),
+        line_h("Pengu", 0.86, 0.36, 0.014),
+        line_h("58", 0.95, 0.36, 0.014),
+        line_h("DL Immortal God", 0.86, 0.44, 0.014),
+        line_h("30", 0.95, 0.44, 0.014),
+        line_h("11", 0.935, 0.52, 0.028), // you
+        line_h("M0neSSy", 0.86, 0.60, 0.014),
+        line_h("0", 0.95, 0.60, 0.014),
+        line_h("Tanior06", 0.86, 0.68, 0.014),
+        line_h("Louchtus", 0.86, 0.76, 0.014),
+    ];
+    let prev: HashMap<String, i64> = [
+        ("Influencer", 65),
+        ("DL Immortal God", 30),
+        ("bear1", 29),
+        ("Tanior06", 17),
+        ("M0neSSy", 14),
+        ("Louchtus", 0),
+    ]
+    .iter()
+    .map(|(n, hp)| (n.to_string(), *hp))
+    .collect();
+
+    let snaps = extract_lobby_hp_for_stage(&lines, &streamer_lobby(), "bear1", &prev, Some("5-7"));
+    let hp = |n: &str| snaps.iter().find(|s| s.name == n).map(|s| s.hp);
+    assert_eq!(hp("Tanior06"), Some(17));
+    assert_eq!(hp("Louchtus"), Some(0));
+    assert_eq!(hp("Influencer"), Some(58));
+    assert_eq!(hp("bear1"), Some(11));
+}
+
+/// Same match, 4-4: Louchtus (22) and M0neSSy (40) were not read this frame, and the two leftover
+/// numbers (streamer rows at 95 and 50) were handed to them: +73 and +10.
+#[test]
+fn leftover_numbers_never_raise_an_unread_players_hp() {
+    let lines = vec![
+        line_h("95", 0.95, 0.20, 0.014),
+        line_h("11", 0.935, 0.28, 0.028), // you
+        line_h("Influencer", 0.86, 0.36, 0.014),
+        line_h("65", 0.95, 0.36, 0.014),
+        line_h("DL Immortal God", 0.86, 0.44, 0.014),
+        line_h("59", 0.95, 0.44, 0.014),
+        line_h("50", 0.95, 0.52, 0.014),
+        line_h("Tanior06", 0.86, 0.60, 0.014),
+        line_h("17", 0.95, 0.60, 0.014),
+    ];
+    let prev: HashMap<String, i64> = [
+        ("Influencer", 79),
+        ("DL Immortal God", 59),
+        ("bear1", 11),
+        ("Tanior06", 45),
+        ("M0neSSy", 40),
+        ("Louchtus", 22),
+    ]
+    .iter()
+    .map(|(n, hp)| (n.to_string(), *hp))
+    .collect();
+
+    let snaps = extract_lobby_hp_for_stage(&lines, &streamer_lobby(), "bear1", &prev, Some("4-4"));
+    let hp = |n: &str| snaps.iter().find(|s| s.name == n).map(|s| s.hp);
+    assert_eq!(hp("Louchtus"), Some(22));
+    assert_eq!(hp("M0neSSy"), Some(40));
+    assert_eq!(hp("Tanior06"), Some(17));
+}
+
+/// A name read next to a number far above the player's last HP (no augment heals that much) is a
+/// neighbouring row's number, not theirs.
+#[test]
+fn named_read_cannot_jump_far_above_last_hp() {
+    let lines = vec![
+        line_h("Louchtus", 0.86, 0.20, 0.014),
+        line_h("95", 0.95, 0.20, 0.014),
+        line_h("40", 0.935, 0.40, 0.028), // you
+    ];
+    let prev: HashMap<String, i64> =
+        [("Louchtus", 22), ("bear1", 40)].iter().map(|(n, hp)| (n.to_string(), *hp)).collect();
+    let snaps = extract_lobby_hp_for_stage(&lines, &streamer_lobby(), "bear1", &prev, Some("4-4"));
+    assert_eq!(snaps.iter().find(|s| s.name == "Louchtus").map(|s| s.hp), Some(22));
+}

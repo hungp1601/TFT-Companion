@@ -32,6 +32,10 @@ interface MatchHistoryProps {
   onInspectPlayer?: (gameName: string, tagLine: string) => void;
   onRefresh?: () => void;
   refreshLoading?: boolean;
+  /** Load older games; called when the end of the list scrolls into view. */
+  onLoadMore?: () => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
 }
 
 export function MatchHistory({
@@ -40,11 +44,31 @@ export function MatchHistory({
   onInspectPlayer,
   onRefresh,
   refreshLoading = false,
+  onLoadMore,
+  hasMore = false,
+  loadingMore = false,
 }: MatchHistoryProps = {}) {
   const { t } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("ALL");
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  // "Today" never grows with older games, so scrolling it must not page through history.
+  const canLoadMore = Boolean(onLoadMore) && hasMore && !loadingMore && queueFilter !== "TODAY";
+
+  // Infinite scroll: ask for older games once the end of the list is near the viewport.
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !canLoadMore || !onLoadMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) onLoadMore();
+      },
+      { rootMargin: "300px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [canLoadMore, onLoadMore]);
   const [roundSessions, setRoundSessions] = useState<MatchRoundSession[]>([]);
   const [expandedScoreboardId, setExpandedScoreboardId] = useState<string | null>(null);
   const [detailTabByMatch, setDetailTabByMatch] = useState<Record<string, "scoreboard" | "rounds">>({});
@@ -561,6 +585,11 @@ export function MatchHistory({
             </div>
           );
         })}
+        {((hasMore && queueFilter !== "TODAY") || loadingMore) && (
+          <div ref={loadMoreRef} className="hex-match-load-more">
+            {loadingMore ? <div className="hex-loading-pulse" /> : null}
+          </div>
+        )}
       </div>
     </div>
   );

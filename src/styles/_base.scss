@@ -254,6 +254,48 @@ body {
   color: var(--text-secondary);
   border-top: 1px solid var(--border-subtle);
   padding-top: 4px;
+  white-space: pre-line;
+}
+.hex-tooltip-wide { width: 300px; }
+.hex-tooltip-ability {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.hex-tooltip-ability-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hex-tooltip-ability-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid var(--border-accent);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.hex-tooltip-ability-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent);
+}
+.hex-tooltip-ability-mana {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--status-info);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.hex-tooltip-ability-desc {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  white-space: pre-line;
 }
 .hex-tier-filters {
   display: inline-flex;
@@ -414,4 +456,9 @@ body {
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-muted);
+}
+
+// Infinite-scroll sentinel at the end of the match list (also holds the loading bar).
+.hex-match-load-more {
+  min-height: 24px;
 }

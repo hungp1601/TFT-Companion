@@ -225,6 +225,9 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  // Reserve the scrollbar's width so content does not shift sideways when a tab is short
+  // enough to lose its scrollbar (e.g. Ghép bài → Flex ấn before results load).
+  scrollbar-gutter: stable;
   padding: var(--space-3) var(--space-4) var(--space-6);
 }
 .hex-tab-pane {

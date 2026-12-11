@@ -8,14 +8,12 @@ use super::{
     PlayerInfo, RankInfo, FOLLOWED_PROFILE_KEY,
 };
 
-/// Fetch live player profile, rank, and recent match history from MetaTFT's public profile endpoint
-/// (works on all Riot servers including VN2 without requiring a 24h Riot Dev API key).
-pub(super) async fn fetch_metatft_profile(
-    state: &State<'_, AppState>,
+/// Raw MetaTFT public profile of a Riot ID.
+async fn fetch_metatft_profile_json(
     game_name: &str,
     tag_line: &str,
     platform: &str,
-) -> Result<(PlayerInfo, usize), String> {
+) -> Result<serde_json::Value, String> {
     let url = format!(
         "https://api.metatft.com/public/profile/lookup_by_riotid/{}/{}/{}",
         platform.to_uppercase(),
@@ -44,6 +42,28 @@ pub(super) async fn fetch_metatft_profile(
         .json()
         .await
         .map_err(|e| format!("Invalid profile JSON: {}", e))?;
+    Ok(root)
+}
+
+/// LP change per ranked match id, from MetaTFT's profile of a Riot ID.
+pub(super) async fn fetch_metatft_lp_deltas(
+    game_name: &str,
+    tag_line: &str,
+    platform: &str,
+) -> Result<std::collections::HashMap<String, i64>, String> {
+    let root = fetch_metatft_profile_json(game_name, tag_line, platform).await?;
+    Ok(metatft_lp_deltas(&root))
+}
+
+/// Fetch live player profile, rank, and recent match history from MetaTFT's public profile endpoint
+/// (works on all Riot servers including VN2 without requiring a 24h Riot Dev API key).
+pub(super) async fn fetch_metatft_profile(
+    state: &State<'_, AppState>,
+    game_name: &str,
+    tag_line: &str,
+    platform: &str,
+) -> Result<(PlayerInfo, usize), String> {
+    let root = fetch_metatft_profile_json(game_name, tag_line, platform).await?;
 
     let summoner = root
         .get("summoner")
@@ -135,6 +155,7 @@ pub(super) async fn fetch_metatft_profile(
         )
         .map_err(|e| format!("DB insert player failed: {}", e))?;
 
+        let lp_by_match = metatft_lp_deltas(&root);
         if let Some(matches) = root.get("matches").and_then(|v| v.as_array()) {
             let slice_len = matches.len().min(30);
             for idx in 0..slice_len {
@@ -160,29 +181,7 @@ pub(super) async fn fetch_metatft_profile(
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0);
 
-                // MetaTFT's `summary.player_rating_numeric` is the player's rating BEFORE the match.
-                // Therefore the LP gained/lost FROM match `idx` is `after_rating - before_rating`,
-                // where `after_rating` is the pre-match rating of the next newer ranked match
-                // (or the player's current ranked rating for the most recent ranked match).
-                let before_rating = m.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64());
-                let after_rating = matches[..idx]
-                    .iter()
-                    .rev()
-                    .find(|nm| nm.get("queue_id").and_then(|v| v.as_i64()) == Some(1100))
-                    .and_then(|nm| nm.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64()))
-                    .or_else(|| {
-                        root.pointer("/ranked/rating_numeric")
-                            .and_then(|v| v.as_i64())
-                            .filter(|&r| r > 0)
-                    });
-                let lp_delta = if queue_id == 1100 {
-                    match (after_rating, before_rating) {
-                        (Some(a), Some(b)) if (a - b).abs() <= 150 => Some(a - b),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+                let lp_delta = lp_by_match.get(match_id).copied();
 
                 let units: Vec<MatchUnit> = m
                     .pointer("/summary/units")
@@ -466,16 +465,25 @@ pub async fn get_player_rank(
         }
     }
 
-    let (puuid, api_mode, platform) = {
-        let puuid = state.active_puuid.lock()
-            .map_err(|e| e.to_string())?
-            .clone()
-            .ok_or("No player linked")?;
-        let platform = current_platform(&state);
-        (puuid, state.api_mode.clone(), platform)
-    };
+    read_riot_rank(&state).await
+}
 
-    let client = RiotApiClient::new(api_mode);
+/// Look up the linked player's ranks on Riot, cache the TFT one, and record its rating in the
+/// LP ledger (`rank_snapshots`). Mock mode has no live rank, so nothing is recorded there.
+pub(crate) async fn read_riot_rank(state: &AppState) -> Result<Vec<RankInfo>, String> {
+    let puuid = state
+        .active_puuid
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or("No player linked")?;
+    let platform = state
+        .active_platform
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "vn2".into());
+
+    let client = RiotApiClient::new(state.api_mode.clone());
     let entries = client.get_league_entries_by_puuid(&platform, &puuid)
         .await
         .map_err(|e| format!("League lookup failed: {}", e))?;
@@ -510,9 +518,65 @@ pub async fn get_player_rank(
         }
     }
 
+    let ranked_tft = ranks
+        .iter()
+        .find(|r| r.queue_type == "RANKED_TFT" && r.tier != "UNRANKED");
+    if let (Some(r), false) = (ranked_tft, state.api_mode == crate::api::ApiMode::Mock) {
+        if let Ok(conn) = state.db.lock() {
+            if let Err(e) = db::insert_rank_snapshot(&conn, &puuid, chrono_now_ms(), r.rating_numeric) {
+                hlog!("Rank snapshot not saved: {}", e);
+            }
+        }
+    }
+
     Ok(ranks)
 }
 
+/// Record the linked player's current rating in the LP ledger, from Riot (not in mock mode).
+pub(crate) async fn snapshot_rank(state: &AppState) -> Result<(), String> {
+    if state.api_mode == crate::api::ApiMode::Mock {
+        return Ok(());
+    }
+    read_riot_rank(state).await.map(|_| ())
+}
+
+/// LP gained or lost in each ranked match of a MetaTFT profile, keyed by Riot match id.
+///
+/// MetaTFT's `summary.player_rating_numeric` is the player's rating BEFORE the match, so the LP
+/// from match `idx` is the pre-match rating of the next newer ranked match (or the current rating
+/// for the newest one) minus its own.
+pub(super) fn metatft_lp_deltas(root: &serde_json::Value) -> std::collections::HashMap<String, i64> {
+    let mut out = std::collections::HashMap::new();
+    let Some(matches) = root.get("matches").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    let is_ranked = |m: &serde_json::Value| m.get("queue_id").and_then(|v| v.as_i64()).unwrap_or(1100) == 1100;
+    for (idx, m) in matches.iter().enumerate() {
+        let Some(match_id) = m.get("riot_match_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if !is_ranked(m) {
+            continue;
+        }
+        let before_rating = m.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64());
+        let after_rating = matches[..idx]
+            .iter()
+            .rev()
+            .find(|nm| is_ranked(nm))
+            .and_then(|nm| nm.pointer("/summary/player_rating_numeric").and_then(|v| v.as_i64()))
+            .or_else(|| {
+                root.pointer("/ranked/rating_numeric")
+                    .and_then(|v| v.as_i64())
+                    .filter(|&r| r > 0)
+            });
+        if let (Some(a), Some(b)) = (after_rating, before_rating) {
+            if (a - b).abs() <= 150 {
+                out.insert(match_id.to_string(), a - b);
+            }
+        }
+    }
+    out
+}
 
 /// Get the active region for the linked player in TFT.
 #[tauri::command]
@@ -679,3 +743,10 @@ pub fn get_active_player(
     result
 }
 
+
+fn chrono_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}

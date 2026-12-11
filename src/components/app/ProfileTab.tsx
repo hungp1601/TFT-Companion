@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "../../hooks/useApi";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
 import { useI18n } from "../../i18n";
@@ -11,6 +11,11 @@ import { PlayerStats } from "../PlayerStats";
 import { RankDisplay, type RankDisplayRankInfo } from "../RankDisplay";
 import { RankGraph } from "../RankGraph";
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
+
+/** Games shown before scrolling, games added per scroll to the end, and the most ever listed. */
+const FIRST_PAGE = 30;
+const PAGE_SIZE = 20;
+const MAX_GAMES = 200;
 
 interface ProfileTabProps {
   player: PlayerInfo | null;
@@ -206,9 +211,49 @@ function ProfileWidgets({
   );
   const { data: matches, loading: matchesLoading } = useApi<DetailedMatch[]>(
     "get_detailed_matches",
-    { limit: 30 },
+    { limit: FIRST_PAGE },
     [refreshKey]
   );
+
+  // Older games, loaded page by page as the list is scrolled to its end.
+  const [limit, setLimit] = useState(FIRST_PAGE);
+  const [extended, setExtended] = useState<DetailedMatch[] | null>(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const limitRef = useRef(limit);
+  limitRef.current = limit;
+
+  useEffect(() => {
+    setLimit(FIRST_PAGE);
+    setExtended(null);
+    setHasMore(true);
+  }, [playerPuuid]);
+  // After a refresh (e.g. a game just ended) keep the pages already loaded, with the new game on top.
+  useEffect(() => {
+    if (limitRef.current <= FIRST_PAGE) return;
+    tauriInvoke<DetailedMatch[]>("get_detailed_matches", { limit: limitRef.current })
+      .then((rows) => setExtended(rows ?? null))
+      .catch(() => {});
+  }, [refreshKey]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore) return;
+    const next = limitRef.current + PAGE_SIZE;
+    setLoadingMore(true);
+    try {
+      const available = await tauriInvoke<number>("load_more_matches", { total: next });
+      const rows = await tauriInvoke<DetailedMatch[]>("get_detailed_matches", { limit: next });
+      setExtended(rows ?? null);
+      setLimit(next);
+      setHasMore(available >= next && next < MAX_GAMES);
+    } catch {
+      setHasMore(false);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore]);
+
+  const listedMatches = extended ?? matches;
 
   return (
     <>
@@ -218,8 +263,11 @@ function ProfileWidgets({
       <PlayerStats refreshKey={refreshKey} />
       <MatchHistory
         key={playerPuuid}
-        matches={matches}
-        loading={matchesLoading}
+        matches={listedMatches}
+        loading={matchesLoading && !extended}
+        onLoadMore={handleLoadMore}
+        hasMore={hasMore && (matches?.length ?? 0) >= FIRST_PAGE / 2}
+        loadingMore={loadingMore}
         onRefresh={onRefreshMatches}
         refreshLoading={refreshLoading}
         onInspectPlayer={onInspectPlayer}

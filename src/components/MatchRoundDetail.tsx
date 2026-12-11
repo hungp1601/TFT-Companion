@@ -57,9 +57,6 @@ export function MatchRoundDetail({
   );
   const [selectedIdx, setSelectedIdx] = useState<number>(() => Math.max(0, rounds.length - 1));
   const [chartMode, setChartMode] = useState<ChartMode>("combined");
-  const [manualPickOverride, setManualPickOverride] = useState<
-    Record<string, { api_name: string | null; name_vi: string | null; name_en: string | null; source: string | null }>
-  >({});
   const [augmentIconMap, setAugmentIconMap] = useState<Record<string, string>>({});
   const reconciledKeysRef = useRef<Set<string>>(new Set());
 
@@ -77,7 +74,6 @@ export function MatchRoundDetail({
 
   useEffect(() => {
     setSelectedIdx(Math.max(0, rounds.length - 1));
-    setManualPickOverride({});
   }, [session.session_id]);
 
   // Resolve augment view per stage, reconciling Riot API confirmed augments when available
@@ -90,19 +86,19 @@ export function MatchRoundDetail({
       ((opt.name_en ?? "").length >= 3 && normAugKey(opt.name_en) === key);
 
     for (const r of rounds) {
-      const override = manualPickOverride[r.stage];
       const base = r.augment_choice;
       const offered = base?.offered ?? [];
 
-      let pickedApiName = override !== undefined ? override.api_name : (base?.picked_api_name ?? null);
-      let pickedNameVi = override !== undefined ? override.name_vi : (base?.picked_name_vi ?? null);
-      let pickedNameEn = override !== undefined ? override.name_en : (base?.picked_name_en ?? null);
-      let pickedSource = override !== undefined ? override.source : (base?.picked_source ?? null);
+      let pickedApiName = base?.picked_api_name ?? null;
+      let pickedNameVi = base?.picked_name_vi ?? null;
+      let pickedNameEn = base?.picked_name_en ?? null;
+      let pickedSource = base?.picked_source ?? null;
 
-      // Reconcile against confirmed Riot API augments unless user explicitly overrode manually.
+      // Reconcile against confirmed Riot API augments: match history is authoritative, over the
+      // scanner's guess and over manual marks left by older versions (picks are read-only now).
       // Riot lists picks in order (2-1, 3-2, 4-2): prefer this stage's own pick, then any
       // confirmed pick that was among the cards seen here.
-      if (confirmedList.length > 0 && pickedSource !== "manual") {
+      if (confirmedList.length > 0) {
         const stdIdx = STANDARD_AUGMENT_STAGES.indexOf(r.stage);
         const positional = stdIdx >= 0 ? confirmedList[stdIdx] : undefined;
         const positionalKey = positional ? augmentMatchKey(positional) : "";
@@ -159,7 +155,7 @@ export function MatchRoundDetail({
     }
 
     return map;
-  }, [rounds, confirmedAugments, manualPickOverride, augmentIconMap]);
+  }, [rounds, confirmedAugments, augmentIconMap]);
 
   // Persist Riot API reconciled picks once per (session, stage) into SQLite
   useEffect(() => {
@@ -192,39 +188,6 @@ export function MatchRoundDetail({
         .catch(() => {});
     }
   }, [augmentByStage, rounds, session.session_id]);
-
-  const handleTogglePickedAugment = async (stage: string, opt: RoundAugmentOption) => {
-    const existing = augmentByStage[stage];
-    const isAlreadyPicked =
-      existing?.pickedApiName &&
-      existing.pickedApiName.toLowerCase() === opt.api_name.toLowerCase();
-
-    const nextPick = isAlreadyPicked
-      ? { api_name: null, name_vi: null, name_en: null, source: "manual" }
-      : {
-          api_name: opt.api_name,
-          name_vi: opt.name_vi || opt.name_en,
-          name_en: opt.name_en || opt.name_vi,
-          source: "manual",
-        };
-
-    setManualPickOverride((prev) => ({ ...prev, [stage]: nextPick }));
-
-    try {
-      if (!(window as any).__TAURI_INTERNALS__) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("set_round_picked_augment", {
-        sessionId: session.session_id,
-        stage,
-        pickedApiName: nextPick.api_name,
-        pickedNameVi: nextPick.name_vi,
-        pickedNameEn: nextPick.name_en,
-        pickedSource: nextPick.source,
-      });
-    } catch {
-      // Ignore outside Tauri
-    }
-  };
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, rounds.length - 1));
   const current = rounds[safeIdx];
@@ -457,7 +420,6 @@ export function MatchRoundDetail({
               stage={current.stage}
               augment={currentAugment}
               augmentIconMap={augmentIconMap}
-              onTogglePicked={(st, opt) => void handleTogglePickedAugment(st, opt)}
             />
           )}
 

@@ -2,6 +2,7 @@ import { GameTooltip, type TooltipData } from "../GameTooltip";
 import { TeamBuilderDataset } from "../../data/teamBuilderData";
 import {
   BuilderMode,
+  RemovalSuggestion,
   RoadmapStep,
   SolvedTeam,
   SortMode,
@@ -9,6 +10,7 @@ import {
 } from "../../utils/teamBuilderSolver";
 import { IconCheck, IconCopy, IconRoute, roleLabel } from "./teamBuilderControls";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
+import { TraitChip, traitTooltipData, useTraitMeta } from "../TraitChip";
 
 interface TeamBuilderResultsProps {
   dataset: TeamBuilderDataset;
@@ -19,6 +21,10 @@ interface TeamBuilderResultsProps {
   solving: boolean;
   sortedResults: SolvedTeam[] | null;
   swaps: SwapSuggestion[];
+  /** Owned units to drop when no board reaches the target; null when not computed. */
+  removals: RemovalSuggestion[] | null;
+  removalsLoading: boolean;
+  targetTraits: number;
   sortMode: SortMode;
   copiedId: string | null;
   roadmaps: Record<string, RoadmapStep[]>;
@@ -28,6 +34,7 @@ interface TeamBuilderResultsProps {
   collabSet: Set<string>;
   onSortModeChange: (mode: SortMode) => void;
   onApplySwap: (sw: SwapSuggestion) => void;
+  onApplyRemoval: (r: RemovalSuggestion) => void;
   onToggleRoadmap: (team: SolvedTeam) => void;
   onCopyTeam: (team: SolvedTeam) => void;
 }
@@ -41,6 +48,9 @@ export function TeamBuilderResults({
   solving,
   sortedResults,
   swaps,
+  removals,
+  removalsLoading,
+  targetTraits,
   sortMode,
   copiedId,
   roadmaps,
@@ -50,10 +60,16 @@ export function TeamBuilderResults({
   collabSet,
   onSortModeChange,
   onApplySwap,
+  onApplyRemoval,
   onToggleRoadmap,
   onCopyTeam,
 }: TeamBuilderResultsProps) {
+  const traitMeta = useTraitMeta();
   const goalMetCount = sortedResults?.filter((t) => t.meetsGoal).length ?? 0;
+  const traitGoal = mode !== "collab";
+  const bestTraits = sortedResults?.reduce((m, t) => Math.max(m, t.activeTraitCount), 0) ?? 0;
+  const noTeamFits =
+    traitGoal && !solving && sortedResults !== null && sortedResults.length > 0 && goalMetCount === 0;
 
   return (
     <div className="tb-main-stage">
@@ -89,6 +105,55 @@ export function TeamBuilderResults({
             ))}
           </div>
         </div>
+      )}
+
+      {noTeamFits && (
+        <div className="tb-goal-warning" role="status">
+          <p className="tb-goal-warning-title">
+            Không phù hợp: không có đội hình nào đạt {targetTraits} tộc hệ
+          </p>
+          <span>
+            Với các điều kiện hiện tại, đội tốt nhất chỉ bật được {bestTraits}/{targetTraits} tộc hệ. Các đội
+            bên dưới chưa đạt yêu cầu. Thử bỏ bớt tướng đã bắt, giảm mốc tộc, thêm Ấn hoặc nới điều kiện
+            nâng cao.
+          </span>
+        </div>
+      )}
+
+      {noTeamFits && (removalsLoading || (removals && removals.length > 0)) && (
+        <div className="tb-swap-panel">
+          <h3 className="tb-swap-title">Gợi ý loại bỏ tướng đã bắt</h3>
+          {removalsLoading ? (
+            <span className="tb-hint-text">Đang thử bỏ từng tướng đã bắt…</span>
+          ) : (
+            <div className="tb-swap-grid">
+              {removals!.map((r) => (
+                <div key={r.remove.map((u) => u.id).join("|")} className="tb-swap-card">
+                  <div className="tb-swap-pair">
+                    {r.remove.map((u) => (
+                      <span key={u.id} style={{ color: "var(--status-danger)" }}>
+                        −{u.name}
+                      </span>
+                    ))}
+                    <span className="tb-hint-text">→</span>
+                    <span className={`tb-pill ${r.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
+                      {r.reachableTraits}/{targetTraits} tộc{r.meetsGoal ? " · Đạt mốc" : ""}
+                    </span>
+                  </div>
+                  <button type="button" className="tb-btn tb-btn-sm" onClick={() => onApplyRemoval(r)}>
+                    Bỏ & ghép lại
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {noTeamFits && !removalsLoading && removals !== null && removals.length === 0 && (
+        <span className="tb-hint-text">
+          Bỏ bớt tướng đã bắt cũng không giúp đạt thêm tộc hệ: hãy giảm mốc tộc hoặc thêm Ấn.
+        </span>
       )}
 
       {/* Results Header & List */}
@@ -176,13 +241,11 @@ export function TeamBuilderResults({
                           <span className={`tb-pill ${team.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
                             {mode === "collab"
                               ? `${team.collabCount} Collab · ${team.activeTraitCount} tộc`
-                              : `${team.activeTraitCount} tộc${
-                                  mode === "smeech" && team.activeTraitCount >= 9
-                                    ? " · Mở Smeech"
-                                    : team.meetsGoal
-                                    ? " · Đạt mốc"
-                                    : ""
-                                }`}
+                              : team.meetsGoal
+                              ? `${team.activeTraitCount} tộc${
+                                  mode === "smeech" && team.activeTraitCount >= 9 ? " · Mở Smeech" : " · Đạt mốc"
+                                }`
+                              : `${team.activeTraitCount}/${targetTraits} tộc · Không phù hợp`}
                           </span>
                           <span
                             className="tb-tier-summary"
@@ -289,21 +352,23 @@ export function TeamBuilderResults({
 
                       <div className="tb-traits-row">
                         {team.activeTraits.map((at) => (
-                          <span
+                          <TraitChip
                             key={at.trait.id}
-                            className={`tb-trait-chip tb-trait-style-${Math.min(5, Math.max(1, at.style))}`}
-                            title={
-                              at.nextBreakpoint
-                                ? `${at.trait.name}: ${at.count} (mốc tiếp theo: ${at.nextBreakpoint})`
-                                : `${at.trait.name}: ${at.count} (mốc tối đa)`
-                            }
-                          >
-                            {at.trait.imageUrl && (
-                              <img src={at.trait.imageUrl} alt="" className="tb-trait-icon" loading="lazy" />
-                            )}
-                            <span>{at.count}</span>
-                            <span>{at.trait.name}</span>
-                          </span>
+                            iconUrl={at.trait.imageUrl}
+                            count={at.count}
+                            name={at.trait.name}
+                            style={Math.min(5, Math.max(1, at.style))}
+                            tooltip={traitTooltipData({
+                              name: at.trait.name,
+                              iconUrl: at.trait.imageUrl,
+                              count: at.count,
+                              breakpoints: at.trait.breakpoints,
+                              meta: traitMeta?.[at.trait.id],
+                              extra: at.nextBreakpoint
+                                ? `Mốc tiếp theo: ${at.nextBreakpoint}`
+                                : undefined,
+                            })}
+                          />
                         ))}
                       </div>
 

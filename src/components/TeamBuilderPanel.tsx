@@ -20,11 +20,9 @@ import {
   UnlockFilter,
 } from "../utils/teamBuilderSolver";
 import "../styles/team-builder.scss";
-import {
-  ChampionPicker,
-  DEFAULT_COST_BOUNDS,
-  type ResolvedCombatBoard,
-} from "./team-builder/teamBuilderControls";
+import { DEFAULT_COST_BOUNDS, type ResolvedCombatBoard } from "./team-builder/teamBuilderControls";
+import { TeamBuilderPickers } from "./team-builder/TeamBuilderPickers";
+import { FlexEmblemWorkbench } from "./team-builder/FlexEmblemWorkbench";
 import { TeamBuilderCollabPicker } from "./team-builder/TeamBuilderCollabPicker";
 import { TeamBuilderAdvancedFilters } from "./team-builder/TeamBuilderAdvancedFilters";
 import { TeamBuilderResults } from "./team-builder/TeamBuilderResults";
@@ -34,6 +32,7 @@ import { useTeamBuilderSolve } from "./team-builder/useTeamBuilderSolve";
 import {
   TeamBuilderActionBar,
   TeamBuilderOverlayHeader,
+  type WorkspaceMode,
 } from "./team-builder/TeamBuilderWorkbenchHeader";
 import { TeamBuilderCaptureBar } from "./team-builder/TeamBuilderCaptureBar";
 import { TeamBuilderEmblemBar } from "./team-builder/TeamBuilderEmblemBar";
@@ -62,6 +61,7 @@ export function TeamBuilderPanel({
   const initialMode: BuilderMode = enabledModes[0] ?? "smeech";
 
   const [mode, setMode] = useState<BuilderMode>(initialMode);
+  const [flexActive, setFlexActive] = useState(false);
   const [level, setLevel] = useState<number>(initialMode === "smeech" ? 9 : 8);
   const [tacticianSlot, setTacticianSlot] = useState<boolean>(false);
   const [targetTraits, setTargetTraits] = useState<number>(
@@ -107,6 +107,15 @@ export function TeamBuilderPanel({
   }, []);
 
   const currentSlots = level + (mode === "ladder" && tacticianSlot ? 1 : 0);
+
+  const handleSwitchWorkspace = (next: WorkspaceMode) => {
+    if (next === "flex") {
+      setFlexActive(true);
+      return;
+    }
+    setFlexActive(false);
+    if (next !== mode) handleSwitchMode(next);
+  };
 
   const handleSwitchMode = (nextMode: BuilderMode) => {
     setMode(nextMode);
@@ -213,8 +222,23 @@ export function TeamBuilderPanel({
     ...overrides,
   });
 
-  const { solving, results, swaps, roadmaps, openRoadmapId, runSolve, resetSolve, toggleRoadmap } =
-    useTeamBuilderSolve(dataset, buildSolverInput);
+  const {
+    solving,
+    results,
+    swaps,
+    removals,
+    removalsLoading,
+    roadmaps,
+    openRoadmapId,
+    runSolve: runBuilderSolve,
+    resetSolve,
+    toggleRoadmap,
+  } = useTeamBuilderSolve(dataset, buildSolverInput);
+
+  // The flex tab re-solves on its own whenever the filters change.
+  const runSolve: typeof runBuilderSolve = (overrides) => {
+    if (!flexActive) runBuilderSolve(overrides);
+  };
 
   const applyPlannerCode = (raw: string) => {
     if (!dataset) return;
@@ -305,16 +329,16 @@ export function TeamBuilderPanel({
     handleSwitchMode(mode);
   };
 
-  const handleCopyTeam = async (team: SolvedTeam) => {
-    if (!dataset) return;
-    const code = encodeTeamPlannerCode(
-      team.units.map((u) => u.id),
-      dataset.championById
-    );
-    if (!code) return;
+  const copyUnits = async (unitIds: string[]): Promise<boolean> => {
+    if (!dataset) return false;
+    const code = encodeTeamPlannerCode(unitIds, dataset.championById);
+    if (!code) return false;
     lastSelfCopiedRef.current = code;
-    const ok = await copyTextToClipboard(code);
-    if (!ok) return;
+    return copyTextToClipboard(code);
+  };
+
+  const handleCopyTeam = async (team: SolvedTeam) => {
+    if (!(await copyUnits(team.units.map((u) => u.id)))) return;
     setCopiedId(team.id);
     window.setTimeout(() => {
       setCopiedId((cur) => (cur === team.id ? null : cur));
@@ -348,6 +372,11 @@ export function TeamBuilderPanel({
   const sortedResults = useMemo(() => {
     if (!results) return null;
     const copy = results.slice();
+    // Smeech / ladder: boards closest to the trait target come first (every board that meets it
+    // ties), so with no fitting board the one with the most traits leads.
+    const closeness = (t: SolvedTeam) =>
+      mode === "collab" ? Number(t.meetsGoal) : Math.min(t.activeTraitCount, targetTraits);
+    const goalFirst = (a: SolvedTeam, b: SolvedTeam) => closeness(b) - closeness(a);
     if (sortMode === "tier") {
       copy.sort((a, b) => b.tierScore - a.tierScore || b.totalScore - a.totalScore);
     } else if (sortMode === "traits") {
@@ -355,8 +384,10 @@ export function TeamBuilderPanel({
     } else {
       copy.sort((a, b) => b.totalScore - a.totalScore || b.activeTraitCount - a.activeTraitCount);
     }
+    // Stable sort: the chosen order holds within each closeness group.
+    copy.sort(goalFirst);
     return copy;
-  }, [results, sortMode]);
+  }, [results, sortMode, mode, targetTraits]);
 
   const carrySet = useMemo(() => new Set(carryIds), [carryIds]);
   const includeSet = useMemo(() => new Set(includeIds), [includeIds]);
@@ -395,6 +426,61 @@ export function TeamBuilderPanel({
     );
   }
 
+  const captureBar = (
+    <TeamBuilderCaptureBar
+      dataset={dataset}
+      capturing={capturing}
+      plannerInput={plannerInput}
+      plannerFeedback={plannerFeedback}
+      clipboardOffer={clipboardOffer}
+      combatBoard={combatBoard}
+      captureMsg={captureMsg}
+      captureResult={captureResult}
+      includeSet={includeSet}
+      carrySet={carrySet}
+      onCaptureBoard={() => void handleCaptureBoard()}
+      onPasteFromClipboard={() => void handlePasteFromClipboard()}
+      onPlannerInputChange={(v) => {
+        setPlannerInput(v);
+        setPlannerFeedback(null);
+      }}
+      onApplyPlannerCode={applyPlannerCode}
+      onAcceptClipboardOffer={(code) => {
+        setClipboardOffer(null);
+        setPlannerInput(code);
+        applyPlannerCode(code);
+      }}
+      onDismissClipboardOffer={() => setClipboardOffer(null)}
+      onApplyCombatBoard={handleApplyCombatBoard}
+      onAddInclude={addInclude}
+      onApplyAllInferred={(unitIds) => {
+        const nextInc = Array.from(new Set([...includeIds, ...unitIds])).filter(
+          (id) => !carrySet.has(id)
+        );
+        const incSet = new Set(nextInc);
+        const nextEx = excludeIds.filter((id) => !incSet.has(id));
+        setIncludeIds(nextInc);
+        setExcludeIds(nextEx);
+        runSolve({ includeIds: nextInc, excludeIds: nextEx });
+      }}
+    />
+  );
+
+  const pickers = (
+    <TeamBuilderPickers
+      dataset={dataset}
+      includeIds={includeIds}
+      carryIds={carryIds}
+      excludeIds={excludeIds}
+      onAddInclude={addInclude}
+      onAddCarry={addCarry}
+      onAddExclude={addExclude}
+      onSetInclude={setIncludeIds}
+      onSetCarry={setCarryIds}
+      onSetExclude={setExcludeIds}
+    />
+  );
+
   const mainContent = (
     <section
       className={`tb-root ${overlayMode ? "tb-root-overlay" : "tb-root-desktop"}`}
@@ -403,14 +489,44 @@ export function TeamBuilderPanel({
       {overlayMode && (
         <TeamBuilderOverlayHeader
           enabledModes={enabledModes}
-          mode={mode}
+          mode={flexActive ? "flex" : mode}
           dragging={drag.dragging}
           onPointerDown={drag.onPointerDown}
-          onSwitchMode={handleSwitchMode}
+          onSwitchMode={handleSwitchWorkspace}
           onClose={onClose}
         />
       )}
 
+      {flexActive ? (
+        <FlexEmblemWorkbench
+          dataset={dataset}
+          overlayMode={overlayMode}
+          enabledModes={enabledModes}
+          onSwitchMode={handleSwitchWorkspace}
+          emblemTraitIds={emblemTraitIds}
+          onAddEmblem={handleAddEmblem}
+          onRemoveEmblem={handleRemoveEmblem}
+          onClearEmblems={() => setEmblemTraitIds([])}
+          onCopyUnits={copyUnits}
+          includeIds={includeIds}
+          carryIds={carryIds}
+          excludeIds={excludeIds}
+          filters={
+            <>
+              {captureBar}
+              {pickers}
+            </>
+          }
+          onResetFilters={() => {
+            setCarryIds([]);
+            setIncludeIds([]);
+            setExcludeIds(dataset.defaultExcludedIds);
+            setPlannerInput("");
+            setPlannerFeedback(null);
+            resetCapture();
+          }}
+        />
+      ) : (
       <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
         <section
           className={overlayMode ? "tb-rail-overlay" : "tb-workbench"}
@@ -428,7 +544,7 @@ export function TeamBuilderPanel({
             currentSlots={currentSlots}
             solving={solving}
             canSolve={canSolve}
-            onSwitchMode={handleSwitchMode}
+            onSwitchMode={handleSwitchWorkspace}
             onLevelChange={handleLevelChange}
             onTargetTraitsChange={setTargetTraits}
             onToggleTactician={handleToggleTactician}
@@ -436,43 +552,7 @@ export function TeamBuilderPanel({
             onSolve={() => runSolve()}
           />
 
-          <TeamBuilderCaptureBar
-            dataset={dataset}
-            capturing={capturing}
-            plannerInput={plannerInput}
-            plannerFeedback={plannerFeedback}
-            clipboardOffer={clipboardOffer}
-            combatBoard={combatBoard}
-            captureMsg={captureMsg}
-            captureResult={captureResult}
-            includeSet={includeSet}
-            carrySet={carrySet}
-            onCaptureBoard={() => void handleCaptureBoard()}
-            onPasteFromClipboard={() => void handlePasteFromClipboard()}
-            onPlannerInputChange={(v) => {
-              setPlannerInput(v);
-              setPlannerFeedback(null);
-            }}
-            onApplyPlannerCode={applyPlannerCode}
-            onAcceptClipboardOffer={(code) => {
-              setClipboardOffer(null);
-              setPlannerInput(code);
-              applyPlannerCode(code);
-            }}
-            onDismissClipboardOffer={() => setClipboardOffer(null)}
-            onApplyCombatBoard={handleApplyCombatBoard}
-            onAddInclude={addInclude}
-            onApplyAllInferred={(unitIds) => {
-              const nextInc = Array.from(new Set([...includeIds, ...unitIds])).filter(
-                (id) => !carrySet.has(id)
-              );
-              const incSet = new Set(nextInc);
-              const nextEx = excludeIds.filter((id) => !incSet.has(id));
-              setIncludeIds(nextInc);
-              setExcludeIds(nextEx);
-              runSolve({ includeIds: nextInc, excludeIds: nextEx });
-            }}
-          />
+          {captureBar}
 
           {mode === "collab" && (
             <TeamBuilderCollabPicker
@@ -492,57 +572,7 @@ export function TeamBuilderPanel({
             />
           )}
 
-          <div className="tb-pickers-grid">
-            <ChampionPicker
-              id="tb-pick-include"
-              label="Có sẵn trên sân"
-              labelClass="tb-picker-label-include"
-              placeholder="Tìm tướng đã có trên sân..."
-              selectedIds={includeIds}
-              dataset={dataset}
-              onAdd={addInclude}
-              onRemove={(id) => setIncludeIds((prev) => prev.filter((x) => x !== id))}
-            />
-            <ChampionPicker
-              id="tb-pick-carry"
-              label="Tướng gánh (Carry)"
-              labelClass="tb-picker-label-carry"
-              placeholder="Tìm tướng muốn gánh team..."
-              selectedIds={carryIds}
-              dataset={dataset}
-              onAdd={addCarry}
-              onRemove={(id) => setCarryIds((prev) => prev.filter((x) => x !== id))}
-            />
-            <ChampionPicker
-              id="tb-pick-exclude"
-              label="Không dùng"
-              labelClass="tb-picker-label-exclude"
-              placeholder="Loại tướng không muốn dùng..."
-              selectedIds={excludeIds}
-              dataset={dataset}
-              onAdd={addExclude}
-              onRemove={(id) => setExcludeIds((prev) => prev.filter((x) => x !== id))}
-              extraAction={
-                excludeIds.length > 0 ? (
-                  <button
-                    type="button"
-                    className="tb-btn tb-btn-ghost tb-btn-sm"
-                    onClick={() => setExcludeIds([])}
-                  >
-                    Xóa hết
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="tb-btn tb-btn-ghost tb-btn-sm"
-                    onClick={() => setExcludeIds(dataset.defaultExcludedIds)}
-                  >
-                    Mặc định 7
-                  </button>
-                )
-              }
-            />
-          </div>
+          {pickers}
 
           <TeamBuilderEmblemBar
             dataset={dataset}
@@ -577,6 +607,9 @@ export function TeamBuilderPanel({
           solving={solving}
           sortedResults={sortedResults}
           swaps={swaps}
+          removals={removals}
+          removalsLoading={removalsLoading}
+          targetTraits={targetTraits}
           sortMode={sortMode}
           copiedId={copiedId}
           roadmaps={roadmaps}
@@ -590,10 +623,15 @@ export function TeamBuilderPanel({
             setIncludeIds(nextInc);
             runSolve({ includeIds: nextInc });
           }}
+          onApplyRemoval={(r) => {
+            setIncludeIds(r.resultingIncludeIds);
+            runSolve({ includeIds: r.resultingIncludeIds });
+          }}
           onToggleRoadmap={toggleRoadmap}
           onCopyTeam={(team) => void handleCopyTeam(team)}
         />
       </div>
+      )}
     </section>
   );
 

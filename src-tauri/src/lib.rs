@@ -351,6 +351,10 @@ pub fn run() {
                         .status(200)
                         .header("Content-Type", content_type)
                         .header("Cache-Control", "public, max-age=31536000, immutable")
+                        // The page (tauri://localhost) is another origin: without this, an <img
+                        // crossOrigin="anonymous"> fails to load, so the Damage Meter portrait
+                        // matcher could not read any champion icon and recognized nothing.
+                        .header("Access-Control-Allow-Origin", "*")
                         .body(bytes)
                         .unwrap();
                     responder.respond(resp);
@@ -500,6 +504,8 @@ pub fn run() {
             commands::detect_client_player,
             commands::get_match_history,
             commands::get_detailed_matches,
+            commands::get_rank_history,
+            commands::load_more_matches,
             commands::get_match_scoreboard,
             commands::get_server_cutoffs,
             commands::get_player_stats,

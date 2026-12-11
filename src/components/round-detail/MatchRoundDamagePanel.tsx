@@ -13,13 +13,15 @@ interface ChampInfo {
 interface DamageRow {
   key: string;
   champ: ChampInfo | null;
-  /** Fallback art for an unrecognized unit: its own 8x8 fingerprint, pixelated. */
+  /** 8x8 fingerprint from the Damage Meter, matched against champion icons. */
   portrait: string;
   damage: number;
   /** Match view only: rounds this unit dealt damage in. */
   rounds?: number;
   /** Portrait match not finished yet. */
   pending?: boolean;
+  /** Round view only: 2 for the second copy of the same champion on the board, 3 for the third. */
+  copy?: number;
 }
 
 type DamageScope = "round" | "match";
@@ -97,51 +99,29 @@ function useDamageMeterChampions(rounds: MatchRoundRecord[]) {
   }, [byId, version]);
 }
 
-const patchUrlCache = new Map<string, string>();
-
-/** Render a base64 8x8 RGB fingerprint as a data URL (shown pixelated for unknown units). */
-function patchToDataUrl(b64: string): string {
-  const cached = patchUrlCache.get(b64);
-  if (cached !== undefined) return cached;
-  let url = "";
-  try {
-    const bin = atob(b64);
-    if (bin.length === 192) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 8;
-      canvas.height = 8;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        const img = ctx.createImageData(8, 8);
-        for (let i = 0; i < 64; i++) {
-          img.data[i * 4] = bin.charCodeAt(i * 3);
-          img.data[i * 4 + 1] = bin.charCodeAt(i * 3 + 1);
-          img.data[i * 4 + 2] = bin.charCodeAt(i * 3 + 2);
-          img.data[i * 4 + 3] = 255;
-        }
-        ctx.putImageData(img, 0, 0);
-        url = canvas.toDataURL();
-      }
-    }
-  } catch {
-    url = "";
-  }
-  patchUrlCache.set(b64, url);
-  return url;
-}
-
 const fmt = (n: number) => n.toLocaleString("vi-VN");
 
 type Matcher = { champOf: (p: string) => ChampInfo | null; isPending: (p: string) => boolean };
 
 function roundRows(entries: UnitDamageEntry[], { champOf, isPending }: Matcher): DamageRow[] {
-  return entries.map((e, i) => ({
-    key: `${i}-${e.portrait.slice(0, 12)}`,
-    champ: champOf(e.portrait),
-    portrait: e.portrait,
-    damage: e.damage,
-    pending: isPending(e.portrait),
-  }));
+  const seen = new Map<string, number>();
+  return entries.map((e, i) => {
+    const champ = champOf(e.portrait);
+    let copy: number | undefined;
+    if (champ) {
+      const n = (seen.get(champ.id) ?? 0) + 1;
+      seen.set(champ.id, n);
+      if (n > 1) copy = n;
+    }
+    return {
+      key: `${i}-${e.portrait.slice(0, 12)}`,
+      champ,
+      portrait: e.portrait,
+      damage: e.damage,
+      pending: isPending(e.portrait),
+      copy,
+    };
+  });
 }
 
 function matchRows(rounds: MatchRoundRecord[], { champOf, isPending }: Matcher): DamageRow[] {
@@ -184,11 +164,11 @@ function ChampIcon({ row }: { row: DamageRow }) {
       />
     );
   }
-  const url = row.portrait ? patchToDataUrl(row.portrait) : "";
-  return url ? (
-    <img className="rh-dmg-icon rh-dmg-icon-unknown rh-dmg-icon-pixel" src={url} alt="Tướng chưa nhận diện" />
-  ) : (
-    <span className="rh-dmg-icon rh-dmg-icon-unknown" aria-hidden="true">?</span>
+  // The stored 8x8 fingerprint is only good for matching: blown up it is an unreadable blur.
+  return (
+    <span className="rh-dmg-icon rh-dmg-icon-unknown" aria-hidden="true">
+      ?
+    </span>
   );
 }
 
@@ -248,7 +228,8 @@ export function MatchRoundDamagePanel({
         <ol className="rh-dmg-list">
           {rows.map((r, i) => {
             const share = total > 0 ? Math.round((r.damage / total) * 100) : 0;
-            const name = r.champ?.name ?? (r.pending ? "Đang nhận diện…" : "Chưa nhận diện");
+            const baseName = r.champ?.name ?? (r.pending ? "Đang nhận diện…" : "Chưa nhận diện");
+            const name = r.copy ? `${baseName} (${r.copy})` : baseName;
             return (
               <li key={r.key} className={`rh-dmg-row ${i === 0 && r.champ ? "rh-dmg-row-top" : ""}`}>
                 <ChampIcon row={r} />

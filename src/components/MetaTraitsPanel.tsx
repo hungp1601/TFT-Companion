@@ -1,0 +1,363 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { useI18n } from "../i18n";
+import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
+import { normalizeViSearch } from "../utils/vietnameseSearch";
+import { GameTooltip } from "./GameTooltip";
+import { TraitChip, traitTooltipData } from "./TraitChip";
+import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./meta-comps/metaCompsUtils";
+
+const TRAIT_STATS_URL = "https://api-hc.metatft.com/tft-stat-api/traits?queue=1100";
+
+interface TraitTierRow {
+  key: string;
+  traitId: string;
+  tierIdx: number;
+  minUnits: number;
+  style: number;
+  games: number;
+  avg: number;
+  top4: number;
+  win: number;
+  playRate: number;
+}
+
+type TypeFilter = "all" | "origin" | "class" | "unique";
+type SortKey = "avg" | "top4" | "win" | "play";
+
+function avgColor(avg: number): string {
+  if (avg <= 4.15) return "var(--status-ok)";
+  if (avg <= 4.5) return "var(--status-warn)";
+  return "var(--status-danger)";
+}
+
+function pct(v: number): string {
+  return `${(v * 100).toFixed(1)}%`;
+}
+
+interface RawTraitStats {
+  results?: Array<{ trait?: string; places?: number[] }>;
+  games?: Array<{ count?: number }>;
+}
+
+let cachedStats: Promise<RawTraitStats> | null = null;
+
+function loadTraitStats(force = false): Promise<RawTraitStats> {
+  if (!cachedStats || force) {
+    cachedStats = fetch(TRAIT_STATS_URL)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json() as Promise<RawTraitStats>;
+      })
+      .catch((e) => {
+        cachedStats = null;
+        throw e;
+      });
+  }
+  return cachedStats;
+}
+
+export function MetaTraitsPanel() {
+  const { t } = useI18n();
+  const [assets, setAssets] = useState<DDragonAssets | null>(null);
+  const [stats, setStats] = useState<RawTraitStats | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [sortBy, setSortBy] = useState<SortKey>("avg");
+  const [minPlay, setMinPlay] = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  const load = (force = false) => {
+    setLoadState("loading");
+    loadTraitStats(force)
+      .then((s) => {
+        setStats(s);
+        setLoadState("ready");
+      })
+      .catch(() => setLoadState("error"));
+  };
+
+  useEffect(() => {
+    let alive = true;
+    loadDDragonAssets()
+      .then((a) => {
+        if (alive) setAssets(a);
+      })
+      .catch(() => {});
+    loadTraitStats()
+      .then((s) => {
+        if (!alive) return;
+        setStats(s);
+        setLoadState("ready");
+      })
+      .catch(() => {
+        if (alive) setLoadState("error");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const rows = useMemo<TraitTierRow[]>(() => {
+    if (!stats || !assets) return [];
+    const totalGames = (stats.games ?? []).reduce((s, g) => s + (Number(g.count) || 0), 0);
+    const out: TraitTierRow[] = [];
+    for (const r of stats.results ?? []) {
+      const raw = String(r.trait ?? "");
+      const cut = raw.lastIndexOf("_");
+      if (cut <= 0) continue;
+      const traitId = raw.slice(0, cut);
+      const tierNo = Number(raw.slice(cut + 1));
+      const meta = assets.traitMeta[traitId];
+      if (!meta || !Number.isFinite(tierNo) || tierNo < 1) continue;
+      const eff = meta.effects[tierNo - 1];
+      if (!eff) continue;
+      const places = Array.isArray(r.places) ? r.places : [];
+      let games = 0;
+      let sum = 0;
+      for (let i = 0; i < 8; i++) {
+        const c = Number(places[i]) || 0;
+        games += c;
+        sum += c * (i + 1);
+      }
+      if (games === 0) continue;
+      out.push({
+        key: raw,
+        traitId,
+        tierIdx: tierNo - 1,
+        minUnits: eff.minUnits,
+        style: eff.style,
+        games,
+        avg: sum / games,
+        top4: ((places[0] || 0) + (places[1] || 0) + (places[2] || 0) + (places[3] || 0)) / games,
+        win: (places[0] || 0) / games,
+        playRate: totalGames > 0 ? games / totalGames : 0,
+      });
+    }
+    return out;
+  }, [stats, assets]);
+
+  // Per-trait display data, built once per asset load rather than per row render / keystroke.
+  const traitInfo = useMemo(() => {
+    const out = new Map<string, { name: string; icon: string | null; units: string[]; search: string }>();
+    if (!assets) return out;
+    for (const [id, meta] of Object.entries(assets.traitMeta)) {
+      const name = assets.traits[id]?.name ?? meta.name ?? id;
+      const units = Array.from(new Set(meta.units ?? []));
+      const img = assets.traits[id]?.image?.full;
+      out.set(id, {
+        name,
+        icon: img ? hexAssetUrl(assets.version, "tft-trait", img) : null,
+        units,
+        search: normalizeViSearch(
+          `${name} ${meta.name} ${id} ${units.map((u) => assets.champions[u]?.name ?? u).join(" ")}`
+        ),
+      });
+    }
+    return out;
+  }, [assets]);
+
+  const visible = useMemo(() => {
+    if (!assets) return [];
+    const q = normalizeViSearch(search);
+    const filtered = rows.filter((r) => {
+      const type = assets.traitMeta[r.traitId]?.type ?? "";
+      if (typeFilter === "unique" && type !== "unique") return false;
+      if (typeFilter === "origin" && (type === "class" || type === "unique")) return false;
+      if (typeFilter === "class" && type !== "class") return false;
+      if (minPlay && r.playRate < 0.002) return false;
+      if (q && !(traitInfo.get(r.traitId)?.search ?? "").includes(q)) return false;
+      return true;
+    });
+    const sorters: Record<SortKey, (a: TraitTierRow, b: TraitTierRow) => number> = {
+      avg: (a, b) => a.avg - b.avg,
+      top4: (a, b) => b.top4 - a.top4,
+      win: (a, b) => b.win - a.win,
+      play: (a, b) => b.playRate - a.playRate,
+    };
+    return filtered.sort(sorters[sortBy]);
+  }, [rows, assets, traitInfo, search, typeFilter, sortBy, minPlay]);
+
+  return (
+    <section className="hex-meta-card">
+      <div className="hex-meta-header">
+        <div>
+          <h3 className="hex-meta-title">
+            {t("traits.title")} {assets ? `(Patch ${assets.version})` : ""}
+          </h3>
+        </div>
+        <div className="hex-meta-actions">
+          <input
+            type="text"
+            aria-label={t("traits.searchPlaceholder")}
+            className="hex-meta-filter"
+            placeholder={t("traits.searchPlaceholder")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <button type="button" className="hex-small-btn" onClick={() => load(true)}>
+            {t("action.refresh")}
+          </button>
+        </div>
+      </div>
+
+      <div className="hex-comps-filter-bar">
+        <div className="hex-filter-group" role="group" aria-label={t("traits.typeLabel")}>
+          {(
+            [
+              ["all", t("comps.filterAll")],
+              ["origin", t("traits.typeOrigin")],
+              ["class", t("traits.typeClass")],
+              ["unique", t("traits.typeUnique")],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              className={`hex-filter-pill ${typeFilter === v ? "active" : ""}`}
+              aria-pressed={typeFilter === v}
+              onClick={() => setTypeFilter(v)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <select
+          className="hex-filter-select"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as SortKey)}
+          aria-label={t("comps.sortLabel")}
+        >
+          <option value="avg">{t("traits.sortAvg")}</option>
+          <option value="top4">{t("traits.sortTop4")}</option>
+          <option value="win">{t("traits.sortWin")}</option>
+          <option value="play">{t("traits.sortPlay")}</option>
+        </select>
+        <button
+          type="button"
+          className={`hex-filter-pill ${minPlay ? "active" : ""}`}
+          aria-pressed={minPlay}
+          onClick={() => setMinPlay((v) => !v)}
+        >
+          {t("traits.hideRare")}
+        </button>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="hex-meta-empty" role="status">
+          {loadState === "error" ? t("traits.loadFailed") : t("meta.loading")}
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="hex-meta-empty">{t("traits.noMatches")}</div>
+      ) : (
+        <div className="hex-items-table-wrap hex-traits-table-wrap">
+          <table className="hex-items-table">
+            <thead>
+              <tr>
+                <th>{t("traits.colTrait")}</th>
+                <th>{t("items.colAvg")}</th>
+                <th>Top 4</th>
+                <th>Top 1</th>
+                <th>{t("traits.colPlay")}</th>
+                <th>{t("traits.colUnits")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((r) => {
+                const meta = assets?.traitMeta[r.traitId];
+                const info = traitInfo.get(r.traitId);
+                const name = info?.name ?? r.traitId;
+                const open = expanded === r.key;
+                const units = info?.units ?? [];
+                return (
+                  <Fragment key={r.key}>
+                    <tr
+                      className="hex-trait-row"
+                      onClick={() => setExpanded((cur) => (cur === r.key ? null : r.key))}
+                      aria-expanded={open}
+                    >
+                      <td>
+                        <div className="hex-item-cell">
+                          <TraitChip
+                            iconUrl={info?.icon}
+                            count={r.minUnits}
+                            style={r.style}
+                            tooltip={traitTooltipData({
+                              name,
+                              iconUrl: info?.icon,
+                              count: r.minUnits,
+                              meta,
+                            })}
+                          />
+                          <span className="hex-item-name">{name}</span>
+                        </div>
+                      </td>
+                      <td className="hex-num-cell" style={{ color: avgColor(r.avg) }}>
+                        {r.avg.toFixed(2)}
+                      </td>
+                      <td className="hex-num-cell">{pct(r.top4)}</td>
+                      <td className="hex-num-cell">{pct(r.win)}</td>
+                      <td className="hex-num-cell hex-muted-cell">{pct(r.playRate)}</td>
+                      <td>
+                        <div className="hex-pop-units">
+                          {units.slice(0, 10).map((uId) => {
+                            const c = assets?.champions[uId];
+                            const cost = assets?.championMeta[uId]?.cost ?? c?.tier ?? 1;
+                            const color = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
+                            const cName = c?.name ?? uId;
+                            const url =
+                              assets && c?.image?.full
+                                ? hexAssetUrl(assets.version, "tft-champion", c.image.full)
+                                : null;
+                            return (
+                              <GameTooltip
+                                key={uId}
+                                data={{
+                                  title: cName,
+                                  badge: `${cost}g`,
+                                  badgeColor: color,
+                                  icon: url,
+                                  tags: assets?.championMeta[uId]?.traits,
+                                }}
+                              >
+                                <div className="hex-pop-unit-circle" style={{ borderColor: color }}>
+                                  {url ? (
+                                    <img src={url} alt={cName} className="hex-champ-img" loading="lazy" />
+                                  ) : (
+                                    <span className="hex-champ-fallback">{cName.slice(0, 1)}</span>
+                                  )}
+                                </div>
+                              </GameTooltip>
+                            );
+                          })}
+                        </div>
+                      </td>
+                    </tr>
+                    {open && meta && (
+                      <tr className="hex-trait-detail-row">
+                        <td colSpan={6}>
+                          {meta.desc && <p className="hex-trait-desc">{meta.desc}</p>}
+                          <ul className="hex-trait-tier-list">
+                            {meta.effects.map((eff, i) => (
+                              <li
+                                key={`${eff.minUnits}-${i}`}
+                                className={i === r.tierIdx ? "hex-trait-tier-current" : undefined}
+                              >
+                                <TraitChip iconUrl={info?.icon} count={eff.minUnits} style={eff.style} />
+                                <span>{eff.desc?.replace(/^\(\d+\)\s*/, "") || "—"}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}

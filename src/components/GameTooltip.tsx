@@ -5,6 +5,14 @@ export interface TooltipItem {
   icon: string | null;
 }
 
+export interface TooltipAbility {
+  name: string;
+  desc: string;
+  icon: string | null;
+  mana?: number;
+  initialMana?: number;
+}
+
 export interface TooltipData {
   title: string;
   subtitle?: string;
@@ -14,6 +22,7 @@ export interface TooltipData {
   tags?: string[];
   items?: TooltipItem[];
   description?: string;
+  ability?: TooltipAbility;
 }
 
 export function GameTooltip({
@@ -37,7 +46,7 @@ export function GameTooltip({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const tooltipW = 240;
+    const tooltipW = data.ability ? 300 : 240;
     const halfW = tooltipW / 2;
     const centerX = Math.max(halfW + 10, Math.min(window.innerWidth - halfW - 10, rect.left + rect.width / 2));
     const above = rect.top > 200 || rect.top > window.innerHeight - rect.bottom;
@@ -59,7 +68,9 @@ export function GameTooltip({
       {children}
       {pos && (
         <div
-          className={`hex-tooltip-box ${pos.above ? "hex-tooltip-above" : "hex-tooltip-below"}`}
+          className={`hex-tooltip-box ${pos.above ? "hex-tooltip-above" : "hex-tooltip-below"} ${
+            data.ability ? "hex-tooltip-wide" : ""
+          }`}
           style={{ left: pos.x, top: pos.y }}
           role="tooltip"
         >
@@ -114,6 +125,23 @@ export function GameTooltip({
                   </span>
                 )
               )}
+            </div>
+          )}
+
+          {data.ability && (
+            <div className="hex-tooltip-ability">
+              <div className="hex-tooltip-ability-head">
+                {data.ability.icon && (
+                  <img src={data.ability.icon} alt="" className="hex-tooltip-ability-icon" />
+                )}
+                <span className="hex-tooltip-ability-name">{data.ability.name}</span>
+                {typeof data.ability.mana === "number" && data.ability.mana > 0 && (
+                  <span className="hex-tooltip-ability-mana">
+                    {data.ability.initialMana ?? 0}/{data.ability.mana}
+                  </span>
+                )}
+              </div>
+              <div className="hex-tooltip-ability-desc">{data.ability.desc}</div>
             </div>
           )}
 

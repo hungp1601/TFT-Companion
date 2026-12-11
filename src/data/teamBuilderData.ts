@@ -1,6 +1,9 @@
 import { hexAssetUrl, loadDDragonAssets } from "../components/MetaCompsPanel";
+import { fetchMetatftLookup, stripTags } from "../components/meta-comps/metaCompsUtils";
 
 export type UnitRole = "tank" | "dame" | "fighter";
+/** Damage profile from MetaTFT's role id: DA_Role_Attack* = AD, DA_Role_Magic* = AP. */
+export type DamageType = "ad" | "ap" | "hybrid";
 export type UnitTier = "S" | "A" | "B" | "C" | "D";
 
 export interface BuilderChampion {
@@ -9,6 +12,7 @@ export interface BuilderChampion {
   enName: string; // English name for search
   cost: number;
   role: UnitRole;
+  damageType: DamageType;
   traits: string[]; // Non-unique, non-MysticInstrument trait apiNames
   allTraits: string[]; // All trait apiNames for tooltips
   unlockable: boolean;
@@ -31,6 +35,12 @@ export interface BuilderTrait {
   styles: number[]; // style index per breakpoint (1 bronze, 3 silver, 4 gold, 5 chromatic)
   isUnique: boolean;
   imageUrl: string;
+  /**
+   * Trait whose power keeps growing with every extra carrier (e.g. Beach Pop: one more
+   * instrument per champion). Its breakpoints mark effect levels, not a cap: solvers keep
+   * crediting champions past the last one.
+   */
+  scaling?: boolean;
 }
 
 export interface BuilderEmblem {
@@ -38,6 +48,8 @@ export interface BuilderEmblem {
   name: string; // Localized VI name, e.g. "Ấn Pháp Sư"
   traitId: string; // Matching BuilderTrait.id
   imageUrl: string;
+  /** Item effect text, when DDragon / MetaTFT has one. */
+  description?: string;
 }
 
 export interface CollabPreset {
@@ -209,6 +221,13 @@ function classifyRole(rawRole?: string): UnitRole {
   return "dame";
 }
 
+function classifyDamage(rawRole?: string): DamageType {
+  const r = (rawRole ?? "").toLowerCase();
+  if (r.includes("_attack")) return "ad";
+  if (r.includes("_magic")) return "ap";
+  return "hybrid";
+}
+
 function cleanUnlockText(unlock: any): string {
   if (!unlock) return "";
   const lvl = typeof unlock.levelRequired === "number" ? `Lv.${unlock.levelRequired} · ` : "";
@@ -250,12 +269,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
   cachedDatasetPromise = (async () => {
     const [dd, lookupRes, unitStatsRes] = await Promise.all([
       loadDDragonAssets(),
-      fetch("https://data.metatft.com/lookups/TFTSet19_latest_en_us.json")
-        .then((r) => {
-          if (!r.ok) throw new Error(`Lookup HTTP ${r.status}`);
-          return r.json();
-        })
-        .catch(() => ({ units: [], traits: [], items: [] })),
+      fetchMetatftLookup("en_us").catch(() => ({ units: [], traits: [], items: [] })),
       fetch("https://api-hc.metatft.com/tft-stat-api/units?queue=1100")
         .then((r) => {
           if (!r.ok) throw new Error(`Stats HTTP ${r.status}`);
@@ -320,13 +334,13 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
         styles,
         isUnique,
         imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-trait", imgFile) : "",
+        scaling: tr.scaling === true,
       };
       traitIdByLower[apiName.toLowerCase()] = apiName;
     }
 
-    // 3. Build emblems (20 Set 19 emblems from DDragon + remaining non-unique traits with breakpoints)
+    // 3. Build emblems: only traits that have a real Set 19 emblem item in DDragon.
     const emblems: BuilderEmblem[] = [];
-    const emblemTraitSet = new Set<string>();
     for (const [itemId, ddItem] of Object.entries(dd.items)) {
       if (!itemId.includes("Emblem") || !itemId.includes("19")) continue;
       const rawTraitId = itemId.replace(/_Emblem$/i, "");
@@ -338,23 +352,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
         name: ddItem.name || `Ấn ${traits[matchedTraitId].name}`,
         traitId: matchedTraitId,
         imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-item", imgFile) : "",
-      });
-      emblemTraitSet.add(matchedTraitId);
-    }
-    for (const tr of Object.values(traits)) {
-      if (
-        tr.isUnique ||
-        tr.breakpoints.length === 0 ||
-        tr.id === TRAIT_ID_MYSTIC ||
-        emblemTraitSet.has(tr.id)
-      ) {
-        continue;
-      }
-      emblems.push({
-        id: `${tr.id}_Crest`,
-        name: `+1 ${tr.name}`,
-        traitId: tr.id,
-        imageUrl: tr.imageUrl,
+        description: dd.itemDescs?.[itemId] || (ddItem.description ? stripTags(ddItem.description) : undefined),
       });
     }
     emblems.sort((a, b) => a.name.localeCompare(b.name, "vi"));
@@ -398,6 +396,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
         enName: String(lu?.name || displayName),
         cost,
         role: classifyRole(lu?.role),
+        damageType: classifyDamage(lu?.role),
         traits: activeTraits,
         allTraits,
         unlockable: Boolean(lu?.unlock),
