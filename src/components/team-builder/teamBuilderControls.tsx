@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { tNow, useI18n } from "../../i18n";
 import { ChampionTile } from "../ChampionTile";
 import { BuilderChampion, TeamBuilderDataset } from "../../data/teamBuilderData";
 import { CostBounds } from "../../utils/teamBuilderSolver";
@@ -98,10 +99,10 @@ export function roleLabel(
   role: BuilderChampion["role"],
   isCarry: boolean
 ): { short: string; cls: string; name: string } {
-  if (isCarry) return { short: "C", cls: "tb-role-carry", name: "Tướng gánh (Carry)" };
-  if (role === "tank") return { short: "T", cls: "tb-role-tank", name: "Chống chịu (Tank)" };
-  if (role === "fighter") return { short: "F", cls: "tb-role-fighter", name: "Đấu sĩ (Fighter)" };
-  return { short: "D", cls: "tb-role-dame", name: "Sát thương (Dame)" };
+  if (isCarry) return { short: "C", cls: "tb-role-carry", name: tNow("tb.roleCarry") };
+  if (role === "tank") return { short: "T", cls: "tb-role-tank", name: tNow("tb.roleTank") };
+  if (role === "fighter") return { short: "F", cls: "tb-role-fighter", name: tNow("tb.roleFighter") };
+  return { short: "D", cls: "tb-role-dame", name: tNow("tb.roleDame") };
 }
 
 interface ChampPickerProps {
@@ -258,12 +259,13 @@ interface StepperProps {
 }
 
 export function Stepper({ label, value, min, max, onChange }: StepperProps) {
+  const { t } = useI18n();
   return (
     <div className="tb-stepper" role="group" aria-label={label}>
       <button
         type="button"
         className="tb-step-btn"
-        aria-label={`Giảm ${label}`}
+        aria-label={t("tb.decrease", { label })}
         disabled={value <= min}
         onClick={() => onChange(Math.max(min, value - 1))}
       >
@@ -273,7 +275,7 @@ export function Stepper({ label, value, min, max, onChange }: StepperProps) {
       <button
         type="button"
         className="tb-step-btn"
-        aria-label={`Tăng ${label}`}
+        aria-label={t("tb.increase", { label })}
         disabled={value >= max}
         onClick={() => onChange(Math.min(max, value + 1))}
       >

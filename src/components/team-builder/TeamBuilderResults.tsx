@@ -11,6 +11,7 @@ import {
 import { IconCheck, IconCopy, IconRoute, roleLabel } from "./teamBuilderControls";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
 import { TraitChip, traitTooltipData, useTraitMeta } from "../TraitChip";
+import { useI18n } from "../../i18n";
 
 interface TeamBuilderResultsProps {
   dataset: TeamBuilderDataset;
@@ -65,6 +66,7 @@ export function TeamBuilderResults({
   onCopyTeam,
 }: TeamBuilderResultsProps) {
   const traitMeta = useTraitMeta();
+  const { t } = useI18n();
   const goalMetCount = sortedResults?.filter((t) => t.meetsGoal).length ?? 0;
   const traitGoal = mode !== "collab";
   const bestTraits = sortedResults?.reduce((m, t) => Math.max(m, t.activeTraitCount), 0) ?? 0;
@@ -76,7 +78,7 @@ export function TeamBuilderResults({
       {/* Swap Suggestions */}
       {swaps.length > 0 && (
         <div className="tb-swap-panel">
-          <h3 className="tb-swap-title">Gợi ý đổi 1 tướng nhanh từ sân hiện tại</h3>
+          <h3 className="tb-swap-title">{t("tbr.quickOneUnitSwaps")}</h3>
           <div className="tb-swap-grid">
             {swaps.map((sw, idx) => (
               <div key={idx} className="tb-swap-card">
@@ -92,14 +94,14 @@ export function TeamBuilderResults({
                       +{u.name}
                     </span>
                   ))}
-                  <span className="tb-count-pill">{sw.resultingTraits} tộc</span>
+                  <span className="tb-count-pill">{sw.resultingTraits} {t("tbr.traits")}</span>
                 </div>
                 <button
                   type="button"
                   className="tb-btn tb-btn-sm"
                   onClick={() => onApplySwap(sw)}
                 >
-                  Dùng đội này
+                  {t("tbr.useThisTeam")}
                 </button>
               </div>
             ))}
@@ -110,21 +112,19 @@ export function TeamBuilderResults({
       {noTeamFits && (
         <div className="tb-goal-warning" role="status">
           <p className="tb-goal-warning-title">
-            Không phù hợp: không có đội hình nào đạt {targetTraits} tộc hệ
+            {t("tbr.noFitNoTeam", { targetTraits })}
           </p>
           <span>
-            Với các điều kiện hiện tại, đội tốt nhất chỉ bật được {bestTraits}/{targetTraits} tộc hệ. Các đội
-            bên dưới chưa đạt yêu cầu. Thử bỏ bớt tướng đã bắt, giảm mốc tộc, thêm Ấn hoặc nới điều kiện
-            nâng cao.
+            {t("tbr.withTheCurrentSettings", { bestTraits, targetTraits })}
           </span>
         </div>
       )}
 
       {noTeamFits && (removalsLoading || (removals && removals.length > 0)) && (
         <div className="tb-swap-panel">
-          <h3 className="tb-swap-title">Gợi ý loại bỏ tướng đã bắt</h3>
+          <h3 className="tb-swap-title">{t("tbr.capturedUnitsToDrop")}</h3>
           {removalsLoading ? (
-            <span className="tb-hint-text">Đang thử bỏ từng tướng đã bắt…</span>
+            <span className="tb-hint-text">{t("tbr.tryingWithoutEachCaptured")}</span>
           ) : (
             <div className="tb-swap-grid">
               {removals!.map((r) => (
@@ -137,11 +137,11 @@ export function TeamBuilderResults({
                     ))}
                     <span className="tb-hint-text">→</span>
                     <span className={`tb-pill ${r.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
-                      {r.reachableTraits}/{targetTraits} tộc{r.meetsGoal ? " · Đạt mốc" : ""}
+                      {r.reachableTraits}/{targetTraits} {t("tbr.traits")}{r.meetsGoal ? t("tbr.targetMet") : ""}
                     </span>
                   </div>
                   <button type="button" className="tb-btn tb-btn-sm" onClick={() => onApplyRemoval(r)}>
-                    Bỏ & ghép lại
+                    {t("tbr.dropRebuild")}
                   </button>
                 </div>
               ))}
@@ -152,7 +152,7 @@ export function TeamBuilderResults({
 
       {noTeamFits && !removalsLoading && removals !== null && removals.length === 0 && (
         <span className="tb-hint-text">
-          Bỏ bớt tướng đã bắt cũng không giúp đạt thêm tộc hệ: hãy giảm mốc tộc hoặc thêm Ấn.
+          {t("tbr.droppingCapturedUnitsDoes")}
         </span>
       )}
 
@@ -161,35 +161,39 @@ export function TeamBuilderResults({
         <>
           <div className="tb-results-bar">
             <div className="tb-results-meta">
-              <strong>{sortedResults.length} đội hình</strong>
+              <strong>{sortedResults.length} {t("tbr.teams")}</strong>
               <span>·</span>
               <span>
-                {mode === "smeech" ? "Mở khóa Smeech" : mode === "ladder" ? "Thứ Hạng Tộc Hệ" : "Ghép Collab"}
+                {mode === "smeech"
+                  ? t("tbr.unlockSmeech")
+                  : mode === "ladder"
+                  ? t("tbr.traitLadder")
+                  : t("tbr.collabBuilder")}
               </span>
               <span>·</span>
               <span>
                 Lv.{level}
-                {mode === "ladder" && tacticianSlot ? ` (+1 ô = ${currentSlots})` : ""}
+                {mode === "ladder" && tacticianSlot ? t("tbr.1Slot", { currentSlots }) : ""}
               </span>
               <span>·</span>
               <span>
-                {goalMetCount}/{sortedResults.length} đội đạt mục tiêu
+                {goalMetCount}/{sortedResults.length} {t("tbr.teamsMeetTheGoal")}
               </span>
               {dataset.hasLiveTiers && (
                 <>
                   <span>·</span>
-                  <span>Chấm điểm theo Tier MetaTFT Ranked</span>
+                  <span>{t("tbr.scoredByMetatftRanked")}</span>
                 </>
               )}
             </div>
 
-            <div className="tb-seg-group" role="group" aria-label="Sắp xếp kết quả">
+            <div className="tb-seg-group" role="group" aria-label={t("tbr.sortResults")}>
               {(
                 [
-                  ["total", "Điểm tổng"],
-                  ["tier", "Tier tướng"],
-                  ["traits", "Số tộc"],
-                ] as const
+                  ["total", t("tbr.totalScore")],
+                  ["tier", t("tbr.unitTier")],
+                  ["traits", t("tbr.traits2")],
+                ] as [SortMode, string][]
               ).map(([val, lbl]) => (
                 <button
                   key={val}
@@ -205,9 +209,9 @@ export function TeamBuilderResults({
 
           {sortedResults.length === 0 ? (
             <div className="tb-state-box">
-              <p className="tb-state-title">Không tìm thấy đội hình thỏa mãn toàn bộ điều kiện</p>
+              <p className="tb-state-title">{t("tbr.noTeamSatisfiesEvery")}</p>
               <span>
-                Thử giảm yêu cầu Tank/Dame, nới lỏng giới hạn giá tướng hoặc bỏ bớt tướng trong danh sách Không dùng.
+                {t("tbr.tryFewerTankDamage")}
               </span>
             </div>
           ) : (
@@ -229,7 +233,7 @@ export function TeamBuilderResults({
                       <span className="tb-score-num">{team.totalScore}</span>
                       <span
                         className="tb-score-sub"
-                        title={`Điểm Tier MetaTFT: ${team.tierScore} (${breakdownParts})`}
+                        title={`${t("tbr.metatftTierScore")}: ${team.tierScore} (${breakdownParts})`}
                       >
                         Tier {team.tierScore}
                       </span>
@@ -240,16 +244,18 @@ export function TeamBuilderResults({
                         <div className="tb-card-metrics">
                           <span className={`tb-pill ${team.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
                             {mode === "collab"
-                              ? `${team.collabCount} Collab · ${team.activeTraitCount} tộc`
+                              ? `${team.collabCount} Collab · ${team.activeTraitCount} ${t("tbr.traits")}`
                               : team.meetsGoal
-                              ? `${team.activeTraitCount} tộc${
-                                  mode === "smeech" && team.activeTraitCount >= 9 ? " · Mở Smeech" : " · Đạt mốc"
+                              ? `${team.activeTraitCount} ${t("tbr.traits")}${
+                                  mode === "smeech" && team.activeTraitCount >= 9
+                                    ? t("tbr.smeechUnlocked")
+                                    : t("tbr.targetMet")
                                 }`
-                              : `${team.activeTraitCount}/${targetTraits} tộc · Không phù hợp`}
+                              : `${team.activeTraitCount}/${targetTraits} ${t("tbr.traitsNoFit")}`}
                           </span>
                           <span
                             className="tb-tier-summary"
-                            title="Phân bố Tier Ranked MetaTFT của từng tướng trong đội hình"
+                            title={t("tbr.metatftRankedTierOf")}
                           >
                             {breakdownParts}
                           </span>
@@ -258,12 +264,12 @@ export function TeamBuilderResults({
                           </span>
                           {mode === "collab" && level >= 8 && (
                             <span className={`tb-pill ${team.hasMainTank4Plus ? "tb-pill-gold" : "tb-pill-warn"}`}>
-                              {team.hasMainTank4Plus ? "Tank 4+g" : "Thiếu Tank 4+g"}
+                              {team.hasMainTank4Plus ? "Tank 4+g" : t("tbr.no4GTank")}
                             </span>
                           )}
                           <span className="tb-pill">{team.totalGold}g</span>
                           {team.unlockCount > 0 && (
-                            <span className="tb-pill tb-pill-warn">{team.unlockCount} khóa</span>
+                            <span className="tb-pill tb-pill-warn">{team.unlockCount} {t("tbr.locked")}</span>
                           )}
                         </div>
 
@@ -275,7 +281,7 @@ export function TeamBuilderResults({
                               onClick={() => onToggleRoadmap(team)}
                             >
                               <IconRoute />
-                              <span>{isRoadmapOpen ? "Ẩn lộ trình" : "Lộ trình Lv.3 → 10"}</span>
+                              <span>{isRoadmapOpen ? t("tbr.hideRoadmap") : t("tbr.roadmapLv310")}</span>
                             </button>
                           )}
                           <button
@@ -284,7 +290,7 @@ export function TeamBuilderResults({
                             onClick={() => onCopyTeam(team)}
                           >
                             {copiedId === team.id ? <IconCheck /> : <IconCopy />}
-                            <span>{copiedId === team.id ? "Đã sao chép!" : "Copy mã"}</span>
+                            <span>{copiedId === team.id ? t("tbr.copied") : t("tbr.copyCode")}</span>
                           </button>
                         </div>
                       </div>
@@ -300,18 +306,18 @@ export function TeamBuilderResults({
                             .filter((x): x is string => Boolean(x));
 
                           const descParts = [
-                            `Vai trò: ${r.name}`,
-                            `Điểm Tier: ${u.tierScore}/100${
-                              u.avgPlace != null ? ` · Hạng TB ${u.avgPlace.toFixed(2)}` : ""
+                            `${t("tbr.role")}: ${r.name}`,
+                            `${t("tbr.tierScore")}: ${u.tierScore}/100${
+                              u.avgPlace != null ? ` · ${t("tbr.avgPlace")} ${u.avgPlace.toFixed(2)}` : ""
                             }${u.top4Rate != null ? ` · Top4 ${(u.top4Rate * 100).toFixed(0)}%` : ""}`,
                           ];
                           if (u.unlockable && u.unlockCondition) {
-                            descParts.push(`Mở khóa: ${u.unlockCondition}`);
+                            descParts.push(`${t("tbr.unlock")}: ${u.unlockCondition}`);
                           }
 
                           const tooltipData: TooltipData = {
                             title: u.name,
-                            subtitle: `${u.cost} vàng`,
+                            subtitle: `${u.cost} ${t("tbr.gold")}`,
                             badge: `Tier ${u.tier}`,
                             badgeColor: META_TIER_COLORS[u.tier] ?? "var(--meta-d)",
                             icon: u.imageUrl || null,
@@ -330,7 +336,7 @@ export function TeamBuilderResults({
                                   {u.imageUrl && (
                                     <img
                                       src={u.imageUrl}
-                                      alt={`${u.name} (${u.cost} vàng, Tier ${u.tier})`}
+                                      alt={`${u.name} (${u.cost} ${t("tbr.gold")}, Tier ${u.tier})`}
                                       className="tb-unit-img"
                                       loading="lazy"
                                     />
@@ -338,7 +344,7 @@ export function TeamBuilderResults({
                                   <span className={`tb-unit-tier tb-utier-${u.tier}`}>{u.tier}</span>
                                   <span className={`tb-unit-role ${r.cls}`}>{r.short}</span>
                                   {u.unlockable && (
-                                    <span className="tb-unit-flag" aria-label="Tướng cần mở khóa">
+                                    <span className="tb-unit-flag" aria-label={t("tbr.unitMustBeUnlocked")}>
                                       🔒
                                     </span>
                                   )}
@@ -365,7 +371,7 @@ export function TeamBuilderResults({
                               breakpoints: at.trait.breakpoints,
                               meta: traitMeta?.[at.trait.id],
                               extra: at.nextBreakpoint
-                                ? `Mốc tiếp theo: ${at.nextBreakpoint}`
+                                ? `${t("tbr.nextBreakpoint")}: ${at.nextBreakpoint}`
                                 : undefined,
                             })}
                           />
@@ -382,7 +388,7 @@ export function TeamBuilderResults({
                               }`}
                             >
                               <div className="tb-roadmap-lv">
-                                Lv.{step.level} · {step.activeTraitCount} tộc
+                                Lv.{step.level} · {step.activeTraitCount} {t("tbr.traits")}
                               </div>
                               <div className="tb-roadmap-units">
                                 {step.units.map((u) => (
@@ -392,7 +398,7 @@ export function TeamBuilderResults({
                                       step.addedIds.has(u.id) ? "tb-roadmap-unit-add" : ""
                                     } ${step.tempIds.has(u.id) ? "tb-roadmap-unit-temp" : ""}`}
                                     title={`${u.name} (${u.cost}g · Tier ${u.tier})${
-                                      step.tempIds.has(u.id) ? " — Tướng giữ bài tạm" : ""
+                                      step.tempIds.has(u.id) ? t("tbr.temporaryHolder") : ""
                                     }`}
                                   >
                                     {u.imageUrl && (
@@ -421,9 +427,13 @@ export function TeamBuilderResults({
 
       {sortedResults === null && !solving && (
         <div className="tb-state-box">
-          <p className="tb-state-title">Sẵn sàng ghép đội hình</p>
+          <p className="tb-state-title">{t("tbr.readyToBuildTeams")}</p>
           <span>
-            Chọn chế độ bên trái, bấm <strong>Bắt đội hình</strong> hoặc dán mã đội hình rồi bấm <strong>Ghép đội hình</strong> để xem top 12 đội hình được chấm điểm theo Tier tướng.
+            {t("tbr.pickAModeOn")}
+            <strong>{t("tbr.captureBoard")}</strong>
+            {t("tbr.orPasteATeam")}
+            <strong>{t("tbr.buildTeams")}</strong>
+            {t("tbr.toSeeTheTop")}
           </span>
         </div>
       )}

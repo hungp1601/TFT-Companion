@@ -1,4 +1,5 @@
 import type { BuilderEmblem, TeamBuilderDataset } from "../../data/teamBuilderData";
+import { tNow, useI18n } from "../../i18n";
 import { GameTooltip, type TooltipData } from "../GameTooltip";
 
 function emblemTooltip(emb: BuilderEmblem, dataset: TeamBuilderDataset, count: number): TooltipData {
@@ -8,14 +9,14 @@ function emblemTooltip(emb: BuilderEmblem, dataset: TeamBuilderDataset, count: n
     .filter((u) => (u.allTraits ?? u.traits).includes(emb.traitId))
     .sort((a, b) => a.cost - b.cost)
     .map((u) => u.name);
-  const hint = "Chuột trái: +1 · Chuột phải: −1";
+  const hint = tNow("tb.emblemHint");
   return {
     title: emb.name,
     subtitle: trait
       ? `${trait.name} · ${
           trait.breakpoints.length
-            ? `Mốc ${[...new Set(trait.breakpoints)].join("/")}`
-            : "Không có mốc, mạnh dần theo số tướng"
+            ? tNow("tb.emblemBreakpoints", { list: [...new Set(trait.breakpoints)].join("/") })
+            : tNow("tb.emblemScaling")
         }`
       : undefined,
     icon: emb.imageUrl || null,
@@ -40,13 +41,14 @@ export function TeamBuilderEmblemBar({
   onRemoveEmblem,
   onClearEmblems,
 }: TeamBuilderEmblemBarProps) {
+  const { t } = useI18n();
   return (
     <div className="tb-emblem-bar">
       <div className="tb-adv-group-title" style={{ marginBottom: 0 }}>
-        <span>Ấn / Lõi tộc hệ đang cầm ({emblemTraitIds.length})</span>
+        <span>{t("tb.emblemsHeld", { count: emblemTraitIds.length })}</span>
         {emblemTraitIds.length > 0 && (
           <button type="button" className="tb-btn tb-btn-ghost tb-btn-sm" onClick={onClearEmblems}>
-            Bỏ chọn
+            {t("tb.clearSelection")}
           </button>
         )}
       </div>
@@ -54,7 +56,10 @@ export function TeamBuilderEmblemBar({
         {dataset.emblems.map((emb) => {
           const count = emblemTraitIds.filter((t) => t === emb.traitId).length;
           const active = count > 0;
-          const tip = `${emb.name}${count > 0 ? ` (×${count})` : ""} — Chuột trái: +1 · Chuột phải: -1`;
+          const tip = t("tb.emblemChipTip", {
+            name: emb.name,
+            count: count > 0 ? ` (×${count})` : "",
+          });
           return (
             <GameTooltip key={emb.id} data={emblemTooltip(emb, dataset, count)}>
             <button

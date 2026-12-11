@@ -1,5 +1,6 @@
 import { hexAssetUrl, loadDDragonAssets } from "../components/MetaCompsPanel";
 import { fetchMetatftLookup, stripTags } from "../components/meta-comps/metaCompsUtils";
+import { resolveLocale, tNow } from "../i18n";
 
 export type UnitRole = "tank" | "dame" | "fighter";
 /** Damage profile from MetaTFT's role id: DA_Role_Attack* = AD, DA_Role_Magic* = AP. */
@@ -263,9 +264,13 @@ function costFallbackTier(cost: number): { tier: UnitTier; score: number } {
 }
 
 let cachedDatasetPromise: Promise<TeamBuilderDataset> | null = null;
+let cachedDatasetLocale: string | null = null;
 
+/** Cached per UI locale: champion, trait and emblem names come from localized DDragon data. */
 export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
-  if (cachedDatasetPromise) return cachedDatasetPromise;
+  const locale = resolveLocale();
+  if (cachedDatasetPromise && cachedDatasetLocale === locale) return cachedDatasetPromise;
+  cachedDatasetLocale = locale;
   cachedDatasetPromise = (async () => {
     const [dd, lookupRes, unitStatsRes] = await Promise.all([
       loadDDragonAssets(),
@@ -349,13 +354,13 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       const imgFile = ddItem?.image?.full ?? "";
       emblems.push({
         id: itemId,
-        name: ddItem.name || `Ấn ${traits[matchedTraitId].name}`,
+        name: ddItem.name || tNow("tb.emblemName", { trait: traits[matchedTraitId].name }),
         traitId: matchedTraitId,
         imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-item", imgFile) : "",
         description: dd.itemDescs?.[itemId] || (ddItem.description ? stripTags(ddItem.description) : undefined),
       });
     }
-    emblems.sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    emblems.sort((a, b) => a.name.localeCompare(b.name, locale));
 
     // 4. Build playable champions (cost 1..5, excluding 7-cost units Baron/Rakan/Smeech/Sona)
     const lookupUnitsById: Record<string, any> = {};
@@ -421,7 +426,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       slugToId[normalizeSlug(champ.enName)] = apiName;
     }
 
-    champions.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, "vi"));
+    champions.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, locale));
 
     const resolveSlug = (slug: string): string | null => {
       const key = normalizeSlug(slug);

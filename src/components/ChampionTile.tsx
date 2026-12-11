@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { GameTooltip } from "./GameTooltip";
 import { IconClose } from "./icons";
 import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
@@ -42,6 +43,7 @@ export function ChampionTile({
   onRemove,
   onClick,
 }: ChampionTileProps) {
+  const { t } = useI18n();
   const assets = useDDragonAssets();
   const ability = apiName ? assets?.abilities[apiName] : undefined;
   const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
@@ -111,8 +113,8 @@ export function ChampionTile({
         <button
           type="button"
           className="hex-champ-remove-btn"
-          aria-label={`Bỏ ${name}`}
-          title={`Bỏ ${name}`}
+          aria-label={t("champ.remove", { name })}
+          title={t("champ.remove", { name })}
           onClick={(e) => {
             e.stopPropagation();
             onRemove();

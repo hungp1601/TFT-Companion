@@ -6,15 +6,15 @@ interface CoffeeModalProps {
 }
 
 export function CoffeeModal({ onClose }: CoffeeModalProps) {
-  const { locale } = useI18n();
-  const closeLabel = locale === "vi" ? "Đóng" : "Close";
+  const { t } = useI18n();
+  const closeLabel = t("coffee.close");
 
   return (
     <dialog
       open
       className="hex-coffee-backdrop"
       aria-modal="true"
-      aria-label={locale === "vi" ? "Mời ly cà phê" : "Buy Me a Coffee"}
+      aria-label={t("coffee.title")}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -28,7 +28,7 @@ export function CoffeeModal({ onClose }: CoffeeModalProps) {
     >
       <div className="hex-coffee-modal">
         <div className="hex-coffee-head">
-          <strong>{locale === "vi" ? "Mời mình ly cà phê" : "Buy Me a Coffee"}</strong>
+          <strong>{t("coffee.title")}</strong>
           <button
             type="button"
             className="hex-coffee-close"
@@ -39,11 +39,7 @@ export function CoffeeModal({ onClose }: CoffeeModalProps) {
             <IconClose size={14} />
           </button>
         </div>
-        <p className="hex-coffee-desc">
-          {locale === "vi"
-            ? "Cảm ơn bạn đã sử dụng HexForge Companion! Ủng hộ mình qua PayPal (quốc tế) hoặc quét mã MoMo / VietQR bên dưới nhé."
-            : "Thanks for using HexForge Companion! Support development via PayPal (international) or scan the MoMo / VietQR code below."}
-        </p>
+        <p className="hex-coffee-desc">{t("coffee.message")}</p>
         <a
           className="hex-coffee-paypal"
           href="https://paypal.me/eddypahm"

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CollabPreset, TeamBuilderDataset } from "../../data/teamBuilderData";
+import { useI18n } from "../../i18n";
 import { normalizeSearch } from "./teamBuilderControls";
 
 interface TeamBuilderCollabPickerProps {
@@ -25,6 +26,7 @@ export function TeamBuilderCollabPicker({
   onSelectPreset,
   onClearCollab,
 }: TeamBuilderCollabPickerProps) {
+  const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
 
@@ -55,7 +57,7 @@ export function TeamBuilderCollabPicker({
   return (
     <div className="tb-collab-panel" ref={boxRef}>
       <div className="tb-adv-row">
-        <span className="tb-field-label">Mốc Collab</span>
+        <span className="tb-field-label">{t("tb.collabTier")}</span>
         <div className="tb-seg-group">
           {([3, 5] as const).map((m) => (
             <button
@@ -72,11 +74,11 @@ export function TeamBuilderCollabPicker({
         <div className="tb-collab-select-wrap">
           <input
             id="tb-collab-search"
-            aria-label="Tìm tướng Collab"
+            aria-label={t("tb.collabSearchAria")}
             type="text"
             className="tb-input"
             value={collabSearch}
-            placeholder="Chọn hoặc gõ tên tướng Collab (vd: jinx gnar)..."
+            placeholder={t("tb.collabSearchPlaceholder")}
             onFocus={() => setDropdownOpen(true)}
             onClick={() => setDropdownOpen(true)}
             onChange={(e) => {
@@ -93,10 +95,10 @@ export function TeamBuilderCollabPicker({
             }}
           />
           {dropdownOpen && (
-            <div className="tb-collab-dropdown" role="listbox" aria-label="Danh sách 40 bộ Collab mùa 19">
+            <div className="tb-collab-dropdown" role="listbox" aria-label={t("tb.collabListAria")}>
               {filteredCollabSets.length === 0 ? (
                 <div className="tb-hint-text" style={{ padding: "8px 10px" }}>
-                  Không tìm thấy bộ Collab phù hợp.
+                  {t("tb.collabEmpty")}
                 </div>
               ) : (
                 filteredCollabSets.map((preset) => {
@@ -145,9 +147,9 @@ export function TeamBuilderCollabPicker({
         </div>
 
         {collabIds.length >= minCollab ? (
-          <span className="tb-pill tb-pill-ok">Đã chọn {collabIds.length} tướng</span>
+          <span className="tb-pill tb-pill-ok">{t("tb.collabSelected", { count: collabIds.length })}</span>
         ) : (
-          <span className="tb-warn-text">Chọn 1 bộ Collab</span>
+          <span className="tb-warn-text">{t("tb.collabPickOne")}</span>
         )}
       </div>
 
@@ -178,7 +180,7 @@ export function TeamBuilderCollabPicker({
             style={{ marginLeft: "auto" }}
             onClick={onClearCollab}
           >
-            Đổi bộ
+            {t("tb.collabChange")}
           </button>
         </div>
       )}

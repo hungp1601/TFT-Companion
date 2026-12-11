@@ -1,4 +1,5 @@
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
+import { useI18n } from "../../i18n";
 import { ChampionPicker } from "./teamBuilderControls";
 
 interface TeamBuilderPickersProps {
@@ -27,13 +28,14 @@ export function TeamBuilderPickers({
   onSetCarry,
   onSetExclude,
 }: TeamBuilderPickersProps) {
+  const { t } = useI18n();
   return (
     <div className="tb-pickers-grid">
       <ChampionPicker
         id="tb-pick-include"
-        label="Có sẵn trên sân"
+        label={t("tb.pickerInclude")}
         labelClass="tb-picker-label-include"
-        placeholder="Tìm tướng đã có trên sân..."
+        placeholder={t("tb.pickerIncludePlaceholder")}
         selectedIds={includeIds}
         dataset={dataset}
         onAdd={onAddInclude}
@@ -41,9 +43,9 @@ export function TeamBuilderPickers({
       />
       <ChampionPicker
         id="tb-pick-carry"
-        label="Tướng gánh (Carry)"
+        label={t("tb.pickerCarry")}
         labelClass="tb-picker-label-carry"
-        placeholder="Tìm tướng muốn gánh team..."
+        placeholder={t("tb.pickerCarryPlaceholder")}
         selectedIds={carryIds}
         dataset={dataset}
         onAdd={onAddCarry}
@@ -51,9 +53,9 @@ export function TeamBuilderPickers({
       />
       <ChampionPicker
         id="tb-pick-exclude"
-        label="Không dùng"
+        label={t("tb.pickerExclude")}
         labelClass="tb-picker-label-exclude"
-        placeholder="Loại tướng không muốn dùng..."
+        placeholder={t("tb.pickerExcludePlaceholder")}
         selectedIds={excludeIds}
         dataset={dataset}
         onAdd={onAddExclude}
@@ -65,7 +67,7 @@ export function TeamBuilderPickers({
               className="tb-btn tb-btn-ghost tb-btn-sm"
               onClick={() => onSetExclude([])}
             >
-              Xóa hết
+              {t("tb.clearAll")}
             </button>
           ) : (
             <button
@@ -73,7 +75,7 @@ export function TeamBuilderPickers({
               className="tb-btn tb-btn-ghost tb-btn-sm"
               onClick={() => onSetExclude(dataset.defaultExcludedIds)}
             >
-              Mặc định 7
+              {t("tb.default7")}
             </button>
           )
         }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GameTooltip } from "../GameTooltip";
 import { loadDDragonAssets } from "../meta-comps/metaCompsUtils";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
+import { useI18n } from "../../i18n";
 import {
   cleanAugmentToken,
   IconArrowDown,
@@ -61,13 +62,14 @@ export function MatchRoundAugmentOverview({
   safeIdx,
   onSelectIdx,
 }: MatchRoundAugmentOverviewProps) {
+  const { t } = useI18n();
   if (items.length === 0) return null;
 
   return (
-    <div className="rh-aug-overview" role="group" aria-label="Các vòng chọn lõi công nghệ">
+    <div className="rh-aug-overview" role="group" aria-label={t("aug.augmentRounds")}>
       <span className="rh-aug-overview-label">
         <IconAugment size={12} />
-        <span>Lõi đã chọn:</span>
+        <span>{t("aug.augmentsPicked")}</span>
       </span>
       {items.map(({ stage, idx, aug }) => {
         const isSelected = idx === safeIdx;
@@ -80,9 +82,11 @@ export function MatchRoundAugmentOverview({
             className={`rh-aug-jump-btn ${isSelected ? "rh-aug-jump-active" : ""}`}
             onClick={() => onSelectIdx(idx)}
             title={`Round ${stage}: ${
-              aug.pickedDisplayName ? `Chọn ${aug.pickedDisplayName}` : "Chưa đánh dấu lõi chọn"
-            }${totalSeen > 0 ? ` · Đã thấy ${totalSeen} lõi` : ""}${
-              aug.rerollCount > 0 ? ` (${aug.rerollCount} lần roll lõi)` : ""
+              aug.pickedDisplayName
+                ? `${t("aug.picked")} ${aug.pickedDisplayName}`
+                : t("aug.noAugmentMarkedAs")
+            }${totalSeen > 0 ? t("aug.augmentsSeen", { totalSeen }) : ""}${
+              aug.rerollCount > 0 ? t("aug.augmentRerolls", { rerollCount: aug.rerollCount }) : ""
             }`}
           >
             <span className="rh-aug-jump-stage">{stage}</span>
@@ -93,7 +97,7 @@ export function MatchRoundAugmentOverview({
               alt={aug.pickedDisplayName ?? ""}
             />
             <span className={aug.pickedDisplayName ? "rh-aug-jump-name" : "rh-aug-jump-unpicked"}>
-              {aug.pickedDisplayName ?? `${totalSeen} lõi (chưa chọn)`}
+              {aug.pickedDisplayName ?? t("aug.augmentsNonePicked", { totalSeen })}
             </span>
             {aug.rerollCount > 0 && <span className="rh-aug-jump-rolls">+{aug.rerollCount}R</span>}
           </button>
@@ -131,6 +135,7 @@ export function MatchRoundAugmentPanel({
   augment,
   augmentIconMap,
 }: MatchRoundAugmentPanelProps) {
+  const { t, locale } = useI18n();
   const augmentDescs = useAugmentDescs();
   const slotColumns = useMemo(() => {
     if (augment.offered.length === 0) return [];
@@ -162,17 +167,19 @@ export function MatchRoundAugmentPanel({
           <span className={rarityClass(augment.rarity)}>
             <IconAugment size={13} />
           </span>
-          <span>Lõi công nghệ — Round {stage}</span>
+          <span>{t("aug.augments")} — Round {stage}</span>
         </span>
         <span className="rh-aug-panel-meta">
           {augment.offered.length > 0 ? (
             <>
-              {augment.offered.length} lõi xuất hiện
-              {augment.rerollCount > 0 ? ` · ${augment.rerollCount} lần roll` : ""}
-              {confirmed ? " · Đã xác nhận từ lịch sử trận" : " · Rê chuột vào lõi để xem chi tiết"}
+              {augment.offered.length} {t("aug.augmentsOffered")}
+              {augment.rerollCount > 0 ? ` · ${augment.rerollCount} ${t("aug.rerolls")}` : ""}
+              {confirmed
+                ? t("aug.confirmedFromMatchHistory")
+                : t("aug.hoverAnAugmentFor")}
             </>
           ) : (
-            "Xác nhận từ lịch sử trận"
+            t("aug.confirmedFromMatchHistory2")
           )}
         </span>
       </div>
@@ -181,7 +188,7 @@ export function MatchRoundAugmentPanel({
         <div className="rh-aug-slots">
           {slotColumns.map((col, colIdx) => (
             <div key={colIdx} className="rh-aug-slot-col">
-              <span className="rh-aug-slot-label">Ô {colIdx + 1}</span>
+              <span className="rh-aug-slot-label">{t("aug.slot")} {colIdx + 1}</span>
               {col.length === 0 ? (
                 <span className="rh-empty-msg">—</span>
               ) : (
@@ -189,7 +196,9 @@ export function MatchRoundAugmentPanel({
                   const isPicked =
                     Boolean(augment.pickedApiName) &&
                     augment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
-                  const displayName = opt.name_vi || opt.name_en || cleanAugmentToken(opt.api_name);
+                  const displayName =
+                    (locale === "en" ? opt.name_en || opt.name_vi : opt.name_vi || opt.name_en) ||
+                    cleanAugmentToken(opt.api_name);
                   const srcNote = isPicked ? sourceLabelVi(augment.pickedSource) : "";
                   const optIconUrl = resolveAugmentIconUrl(
                     opt.icon,
@@ -209,20 +218,22 @@ export function MatchRoundAugmentPanel({
                         data={{
                           title: displayName,
                           subtitle:
-                            opt.name_en && opt.name_en !== displayName ? opt.name_en : undefined,
+                            locale === "vi" && opt.name_en && opt.name_en !== displayName
+                              ? opt.name_en
+                              : undefined,
                           badge: opt.tier && opt.tier !== "?" ? `Tier ${opt.tier}` : undefined,
                           badgeColor: opt.tier ? META_TIER_COLORS[opt.tier] : undefined,
                           icon: optIconUrl,
                           tags: [
                             ...(opt.rarity && opt.rarity !== "Unknown" ? [opt.rarity] : []),
-                            ...(isPicked ? [srcNote ? `Đã chọn (${srcNote})` : "Đã chọn"] : []),
+                            ...(isPicked ? [srcNote ? `${t("aug.picked2")} (${srcNote})` : t("aug.picked2")] : []),
                           ],
                           description: augmentDescs[opt.api_name] || undefined,
                         }}
                       >
                         <div
                           className={`rh-aug-option-btn rh-aug-option-locked ${isPicked ? "rh-aug-option-picked" : ""}`}
-                          aria-label={isPicked ? `${displayName} (đã chọn)` : displayName}
+                          aria-label={isPicked ? `${displayName} (${t("aug.picked3")})` : displayName}
                         >
                           <span className="rh-aug-option-main">
                             <AugmentIconBadge
@@ -240,7 +251,7 @@ export function MatchRoundAugmentPanel({
                               </span>
                             )}
                             {isPicked && (
-                              <span className="rh-aug-picked-check" aria-label="Đã chọn">
+                              <span className="rh-aug-picked-check" aria-label={t("aug.picked2")}>
                                 <IconCheck />
                               </span>
                             )}
@@ -265,7 +276,7 @@ export function MatchRoundAugmentPanel({
             <strong>{augment.pickedDisplayName}</strong>
           </span>
           <span className="rh-aug-panel-meta">
-            Lõi đã chọn theo lịch sử trận — không có trong các lõi đã quét
+            {t("aug.pickFromMatchHistory")}
           </span>
         </div>
       )}
@@ -281,12 +292,12 @@ export function MatchRoundAugmentPanel({
                 alt={augment.pickedDisplayName}
               />
               <strong>{augment.pickedDisplayName}</strong>
-              <span className="rh-aug-picked-check" aria-label="Đã chọn">
+              <span className="rh-aug-picked-check" aria-label={t("aug.picked2")}>
                 <IconCheck />
               </span>
             </span>
             <span className="rh-aug-panel-meta">
-              Chưa ghi được các lõi roll (bật Tự quét lõi khi đang chơi để ghi đủ 3 ô &amp; các lần roll)
+              {t("aug.offeredAugmentsWereNot")}
             </span>
           </div>
         )

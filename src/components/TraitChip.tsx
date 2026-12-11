@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { tNow } from "../i18n";
 import { GameTooltip, type TooltipData } from "./GameTooltip";
 import { loadDDragonAssets, type TraitLookupMeta } from "./meta-comps/metaCompsUtils";
 import "../styles/team-builder.scss";
@@ -70,14 +71,14 @@ export function traitTooltipData({
     .filter(Boolean);
   if (tierLines.length) parts.push(tierLines.join("\n"));
   if (meta?.scaling) {
-    parts.push("Tộc mạnh dần theo số tướng: mỗi tướng thêm vẫn tăng sức mạnh sau mốc cuối.");
+    parts.push(tNow("trait.scalingNote"));
   }
   if (extra) parts.push(extra);
 
   return {
     title: name,
     subtitle: bps.length
-      ? `Mốc ${bps.map((b, i) => (i === reached ? `[${b}]` : String(b))).join(" / ")}`
+      ? tNow("trait.breakpoints", { list: bps.map((b, i) => (i === reached ? `[${b}]` : String(b))).join(" / ") })
       : undefined,
     icon: iconUrl ?? null,
     badge: count !== undefined ? String(count) : undefined,

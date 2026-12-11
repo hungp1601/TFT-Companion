@@ -6,6 +6,7 @@ import {
   type BoardOcrPayload,
   type ParsedBoardCapture,
 } from "../../utils/boardCaptureParser";
+import { tNow } from "../../i18n";
 import { matchPortraitPatches } from "../../utils/portraitMatcher";
 import type { BuilderMode, SolverInput } from "../../utils/teamBuilderSolver";
 import { isTauriRuntime } from "./teamBuilderControls";
@@ -106,14 +107,14 @@ export function useTeamBuilderCapture({
       if (!clipText || !clipText.trim()) {
         setCaptureMsg({
           ok: false,
-          text: "Clipboard đang trống. Hãy sao chép mã đội hình (02...TFTSet19) trong TFT.",
+          text: tNow("tb.captureClipboardEmpty"),
         });
         return;
       }
       onSetPlannerInput(clipText.trim());
       onApplyPlannerCode(clipText);
     } catch (err) {
-      setCaptureMsg({ ok: false, text: `Không đọc được Clipboard: ${String(err)}` });
+      setCaptureMsg({ ok: false, text: tNow("tb.captureClipboardErr", { err: String(err) }) });
     }
   };
 
@@ -128,7 +129,7 @@ export function useTeamBuilderCapture({
       if (!isTauriRuntime()) {
         setCaptureMsg({
           ok: false,
-          text: "Capture màn hình TFT hoạt động trong ứng dụng Desktop (Tauri). Ở chế độ trình duyệt, dùng Dán từ Clipboard.",
+          text: tNow("tb.captureDesktopOnly"),
         });
         return;
       }
@@ -143,8 +144,7 @@ export function useTeamBuilderCapture({
         setCaptureMsg({
           ok: false,
           text:
-            payload.error ||
-            "Không chụp được cửa sổ TFT. Kiểm tra quyền Ghi màn hình trong Cài đặt.",
+            payload.error || tNow("tb.captureWindowErr"),
         });
         return;
       }
@@ -188,13 +188,13 @@ export function useTeamBuilderCapture({
       if (detectedUnits.length === 0) {
         const extra =
           parsed.shopUnitIds.length > 0
-            ? ` Nhận diện được ${parsed.shopUnitIds.length} tướng trong Shop bên dưới.`
+            ? tNow("tb.captureShopFound", { count: parsed.shopUnitIds.length })
             : parsed.detectedTraitIds.length > 0
-            ? ` Nhận diện được ${parsed.detectedTraitIds.length} tộc hệ.`
+            ? tNow("tb.captureTraitsFound", { count: parsed.detectedTraitIds.length })
             : "";
         setCaptureMsg({
           ok: false,
-          text: `Chưa thấy tên tướng trên sân (${parsed.elapsedMs}ms).${extra} Mở Kế Hoạch Đội Hình hoặc bảng Sát Thương trong TFT rồi bấm lại, hoặc dùng Dán từ Clipboard.`,
+          text: tNow("tb.captureNoUnits", { ms: parsed.elapsedMs, extra }),
         });
         if (nextLevel !== cur.level || matchedPresetId) {
           cur.onUpdateState({
@@ -224,11 +224,16 @@ export function useTeamBuilderCapture({
 
       setCaptureMsg({
         ok: true,
-        text: `Đã bắt ${detectedUnits.length} tướng${
-          parsed.detectedLevel ? ` · Lv.${parsed.detectedLevel}` : ""
-        }${
-          parsed.detectedTraitIds.length > 0 ? ` · ${parsed.detectedTraitIds.length} tộc` : ""
-        }${matchedPresetId ? " · tự chọn bộ Collab" : ""} (${parsed.elapsedMs}ms).`,
+        text: tNow("tb.captureSuccess", {
+          units: detectedUnits.length,
+          traits:
+            (parsed.detectedLevel ? ` · Lv.${parsed.detectedLevel}` : "") +
+            (parsed.detectedTraitIds.length > 0
+              ? tNow("tb.captureTraitsSuffix", { count: parsed.detectedTraitIds.length })
+              : ""),
+          collab: matchedPresetId ? tNow("tb.captureCollabSuffix") : "",
+          ms: parsed.elapsedMs,
+        }),
       });
 
       cur.onRunSolve({
@@ -240,7 +245,7 @@ export function useTeamBuilderCapture({
       });
     } catch (err) {
       if (gen === captureGenRef.current) {
-        setCaptureMsg({ ok: false, text: `Lỗi capture: ${String(err)}` });
+        setCaptureMsg({ ok: false, text: tNow("tb.captureErr", { err: String(err) }) });
       }
     } finally {
       if (gen === captureGenRef.current) {

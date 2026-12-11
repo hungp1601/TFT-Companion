@@ -44,7 +44,7 @@ export function TeamBuilderPanel({
   overlayMode?: boolean;
   onClose?: () => void;
 }) {
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
   const [dataset, setDataset] = useState<TeamBuilderDataset | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -89,13 +89,18 @@ export function TeamBuilderPanel({
   const [sortMode, setSortMode] = useState<SortMode>("total");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const defaultsAppliedRef = useRef(false);
   useEffect(() => {
     let alive = true;
     loadTeamBuilderDataset()
       .then((ds) => {
         if (!alive) return;
+        // A language switch reloads names only; keep the user's exclusions.
+        if (!defaultsAppliedRef.current) {
+          defaultsAppliedRef.current = true;
+          setExcludeIds(ds.defaultExcludedIds);
+        }
         setDataset(ds);
-        setExcludeIds(ds.defaultExcludedIds);
       })
       .catch((err) => {
         if (!alive) return;
@@ -104,7 +109,7 @@ export function TeamBuilderPanel({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [locale]);
 
   const currentSlots = level + (mode === "ladder" && tacticianSlot ? 1 : 0);
 
@@ -244,13 +249,13 @@ export function TeamBuilderPanel({
     if (!dataset) return;
     const parsed = decodeTeamPlannerCode(raw, dataset.codeToChampionId);
     if (parsed.error === "wrong_set") {
-      setPlannerFeedback({ ok: false, msg: "Mã này không thuộc Mùa 19 (TFTSet19)." });
+      setPlannerFeedback({ ok: false, msg: t("tb.wrongSet") });
       return;
     }
     if (parsed.error || parsed.unitIds.length === 0) {
       setPlannerFeedback({
         ok: false,
-        msg: "Không nhận diện được mã đội hình hợp lệ (bắt đầu bằng 02...TFTSet19).",
+        msg: t("tb.invalidCode"),
       });
       return;
     }
@@ -268,7 +273,7 @@ export function TeamBuilderPanel({
     setExcludeIds(nextExclude);
     setLevel(nextLevel);
     setTargetTraits(nextTarget);
-    setPlannerFeedback({ ok: true, msg: `Đã nhập ${ids.length} tướng vào Bắt buộc có.` });
+    setPlannerFeedback({ ok: true, msg: t("tb.importedUnits", { count: ids.length }) });
     runSolve({
       includeIds: nextInclude,
       excludeIds: nextExclude,
@@ -398,20 +403,24 @@ export function TeamBuilderPanel({
 
   const modeSubtitle =
     mode === "smeech"
-      ? `Cấp ${level} · bật từ ${targetTraits} tộc hệ không độc nhất (điều kiện mở khóa Smeech), chấm điểm theo Tier tướng MetaTFT.`
+      ? t("tb.subtitleSmeech", { level, traits: targetTraits })
       : mode === "ladder"
-      ? `Thứ Hạng Tộc Hệ · ${currentSlots} ô (${tacticianSlot ? "kèm +1 Chiến Thuật" : `Lv.${level}`}), đạt mốc ${targetTraits} tộc kèm lộ trình Lv.3 → 10.`
-      : `Chọn bộ Collab của trận (${minCollab} mốc) · tối ưu sức mạnh đội hình, Tank 4+ vàng và Tier tướng.`;
+      ? t("tb.subtitleLadder", {
+          slots: currentSlots,
+          slotDesc: tacticianSlot ? t("tb.subtitleLadderTactician") : `Lv.${level}`,
+          traits: targetTraits,
+        })
+      : t("tb.subtitleCollab", { minCollab });
 
   const levelChoices = mode === "ladder" ? [4, 5, 6, 7, 8, 9, 10] : [5, 6, 7, 8, 9, 10];
 
   if (loadError) {
     return (
       <div className="tb-state-box">
-        <p className="tb-state-title">Không tải được dữ liệu tướng Mùa 19</p>
+        <p className="tb-state-title">{t("tb.loadErrorTitle")}</p>
         <span>{loadError}</span>
         <button type="button" className="tb-btn" onClick={() => window.location.reload()}>
-          Thử tải lại
+          {t("tb.retryLoad")}
         </button>
       </div>
     );
@@ -421,7 +430,7 @@ export function TeamBuilderPanel({
     return (
       <div className="tb-state-box">
         <span className="hex-spinner" />
-        <p className="tb-state-title">Đang tải dữ liệu tướng, tộc hệ và Tier Mùa 19...</p>
+        <p className="tb-state-title">{t("tb.loadingData")}</p>
       </div>
     );
   }
@@ -484,7 +493,7 @@ export function TeamBuilderPanel({
   const mainContent = (
     <section
       className={`tb-root ${overlayMode ? "tb-root-overlay" : "tb-root-desktop"}`}
-      aria-label="Ghép đội hình đa tộc hệ Mùa 19"
+      aria-label={t("tb.rootAria")}
     >
       {overlayMode && (
         <TeamBuilderOverlayHeader
@@ -530,7 +539,7 @@ export function TeamBuilderPanel({
       <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
         <section
           className={overlayMode ? "tb-rail-overlay" : "tb-workbench"}
-          aria-label="Bảng điều khiển Xưởng Ghép Bài"
+          aria-label={t("tb.workbenchAria")}
         >
           <TeamBuilderActionBar
             overlayMode={overlayMode}

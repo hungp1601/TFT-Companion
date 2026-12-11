@@ -243,7 +243,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
       const y = PAD_T + (1 - (v - minY) / span) * plotH;
       ticks.push({
         y,
-        label: `${scoreToLabel(v)}đ`,
+        label: `${scoreToLabel(v)}${t("match.lpSuffix")}`,
         color: rankTierColor(scoreToTier(v), "var(--accent)"),
       });
     }
