@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useI18n } from "../../i18n";
 import {
   computeMaxHpAxis,
   IconCoin,
@@ -25,6 +26,7 @@ export function MatchRoundChart({
   onChartModeChange,
   onSelectIdx,
 }: MatchRoundChartProps) {
+  const { t } = useI18n();
   const chart = useMemo(() => {
     const w = 680;
     const h = 160;
@@ -149,69 +151,69 @@ export function MatchRoundChart({
             <>
               <span className="rh-legend-item">
                 <span className="rh-legend-swatch rh-swatch-hp" />
-                Máu (HP)
+                {t("chart.hp")}
               </span>
               <span className="rh-legend-item">
                 <span className="rh-legend-swatch rh-swatch-avg" />
-                TB Lobby
+                {t("chart.lobbyAvg")}
               </span>
             </>
           )}
           {(chartMode === "combined" || chartMode === "gold") && (
             <span className="rh-legend-item">
               <span className="rh-legend-swatch rh-swatch-gold" />
-              Vàng (g)
+              {t("chart.goldG")}
             </span>
           )}
           {chartMode === "rolls" && (
             <span className="rh-legend-item">
               <span className="rh-legend-swatch rh-swatch-roll" />
-              Số lần Roll
+              {t("chart.rolls")}
             </span>
           )}
         </div>
 
-        <div className="hex-tier-filters rh-chart-filters" role="group" aria-label="Chế độ biểu đồ">
+        <div className="hex-tier-filters rh-chart-filters" role="group" aria-label={t("chart.chartMode")}>
           <button
             type="button"
             aria-pressed={chartMode === "combined"}
             className={`hex-tier-filter-btn ${chartMode === "combined" ? "hex-tier-filter-active" : ""}`}
             onClick={() => onChartModeChange("combined")}
-            title="Biểu đồ tổng hợp Máu & Vàng"
+            title={t("chart.hpGoldCombined")}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <line x1="18" y1="20" x2="18" y2="10" />
               <line x1="12" y1="20" x2="12" y2="4" />
               <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
-            <span>Tổng hợp</span>
+            <span>{t("chart.combined")}</span>
           </button>
           <button
             type="button"
             aria-pressed={chartMode === "hp"}
             className={`hex-tier-filter-btn ${chartMode === "hp" ? "hex-tier-filter-active" : ""}`}
             onClick={() => onChartModeChange("hp")}
-            title="Chỉ xem đường Máu (HP) so với TB Lobby"
+            title={t("chart.hpOnlyAgainstThe")}
           >
             <IconHeart />
-            <span>Máu</span>
+            <span>{t("chart.hp2")}</span>
           </button>
           <button
             type="button"
             aria-pressed={chartMode === "gold"}
             className={`hex-tier-filter-btn ${chartMode === "gold" ? "hex-tier-filter-active" : ""}`}
             onClick={() => onChartModeChange("gold")}
-            title="Chỉ xem biểu đồ Vàng (g) mỗi round"
+            title={t("chart.goldPerRoundOnly")}
           >
             <IconCoin />
-            <span>Vàng</span>
+            <span>{t("chart.gold")}</span>
           </button>
           <button
             type="button"
             aria-pressed={chartMode === "rolls"}
             className={`hex-tier-filter-btn ${chartMode === "rolls" ? "hex-tier-filter-active" : ""}`}
             onClick={() => onChartModeChange("rolls")}
-            title="Chỉ xem biểu đồ số lần Roll mỗi round"
+            title={t("chart.rollsPerRoundOnly")}
           >
             <IconRoll />
             <span>Roll</span>
@@ -223,7 +225,7 @@ export function MatchRoundChart({
         viewBox={`0 0 ${chart.w} ${chart.h}`}
         className="rh-chart-svg"
         role="img"
-        aria-label="Biểu đồ Máu, Vàng và Roll theo từng round"
+        aria-label={t("chart.hpGoldAndRolls")}
       >
         {[0, 0.5, 1].map((frac, idx) => {
           const y = chart.padT + frac * chart.plotH;
@@ -301,7 +303,7 @@ export function MatchRoundChart({
                 className="rh-svg-interactive"
                 role="button"
                 tabIndex={0}
-                aria-label={`Chọn round ${b.stage}: ${b.count} lần Roll`}
+                aria-label={t("chart.selectRoundRolls", { stage: b.stage, count: b.count })}
                 onClick={() => onSelectIdx(b.idx)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -399,7 +401,7 @@ export function MatchRoundChart({
                 className="rh-svg-interactive"
                 role="button"
                 tabIndex={0}
-                aria-label={`Chọn round ${summary}`}
+                aria-label={`${t("chart.selectRound")} ${summary}`}
                 onClick={() => onSelectIdx(pt.idx)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {

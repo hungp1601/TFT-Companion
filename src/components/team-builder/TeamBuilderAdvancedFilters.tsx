@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { CostBounds, UnlockFilter } from "../../utils/teamBuilderSolver";
 import { Stepper } from "./teamBuilderControls";
 
@@ -30,11 +31,12 @@ export function TeamBuilderAdvancedFilters({
   onForceJazzChange,
   onCostBoundsChange,
 }: TeamBuilderAdvancedFiltersProps) {
+  const { t } = useI18n();
   return (
     <details className="tb-advanced">
       <summary className="tb-advanced-summary">
         <span>
-          Tùy chỉnh nâng cao · Tank/Dame ({minTank}/{minDame}) · K/DA {kdaStars}★
+          {t("tb.advSummary", { tank: minTank, dmg: minDame, kda: kdaStars })}
         </span>
         <span className="tb-hint-text">▾</span>
       </summary>
@@ -42,16 +44,16 @@ export function TeamBuilderAdvancedFilters({
       <div className="tb-advanced-body">
         <div className="tb-adv-col">
           <div className="tb-adv-group-title">
-            <span>Khung đội hình</span>
+            <span>{t("tb.advBoardShape")}</span>
           </div>
           <div className="tb-adv-rows">
             <div className="tb-adv-row">
               <span className="tb-field-label">Tank ≥</span>
-              <Stepper label="Tank tối thiểu" value={minTank} min={0} max={6} onChange={onMinTankChange} />
+              <Stepper label={t("tb.advMinTank")} value={minTank} min={0} max={6} onChange={onMinTankChange} />
             </div>
             <div className="tb-adv-row">
               <span className="tb-field-label">Dame ≥</span>
-              <Stepper label="Dame tối thiểu" value={minDame} min={0} max={6} onChange={onMinDameChange} />
+              <Stepper label={t("tb.advMinDame")} value={minDame} min={0} max={6} onChange={onMinDameChange} />
             </div>
             <div className="tb-adv-row">
               <span className="tb-field-label">K/DA</span>
@@ -69,13 +71,13 @@ export function TeamBuilderAdvancedFilters({
               </div>
             </div>
             <div className="tb-adv-row">
-              <span className="tb-field-label">Tướng khóa</span>
+              <span className="tb-field-label">{t("tb.advLockedUnits")}</span>
               <div className="tb-seg-group">
                 {(
                   [
-                    ["all", "Tất cả"],
-                    ["available", "Có sẵn"],
-                    ["unlock_only", "Cần mở"],
+                    ["all", t("tb.advLockedAll")],
+                    ["available", t("tb.advLockedAvailable")],
+                    ["unlock_only", t("tb.advLockedOnly")],
                   ] as const
                 ).map(([val, lbl]) => (
                   <button
@@ -90,7 +92,7 @@ export function TeamBuilderAdvancedFilters({
               </div>
             </div>
             <div className="tb-adv-row">
-              <span className="tb-field-label">Ép Jazz</span>
+              <span className="tb-field-label">{t("tb.advForceJazz")}</span>
               <div className="tb-seg-group">
                 {([0, 2, 3, 4] as const).map((j) => (
                   <button
@@ -99,7 +101,7 @@ export function TeamBuilderAdvancedFilters({
                     className={`tb-seg-btn ${forceJazz === j ? "tb-seg-btn-active" : ""}`}
                     onClick={() => onForceJazzChange(j)}
                   >
-                    {j === 0 ? "Tắt" : `${j}`}
+                    {j === 0 ? t("tb.advOff") : `${j}`}
                   </button>
                 ))}
               </div>
@@ -109,21 +111,21 @@ export function TeamBuilderAdvancedFilters({
 
         <div className="tb-adv-col">
           <div className="tb-adv-group-title">
-            <span>Giới hạn số lượng theo giá</span>
+            <span>{t("tb.advCostLimits")}</span>
           </div>
           <div className="tb-adv-rows">
             {(
               [
-                ["c3", "3 vàng"],
-                ["c4", "4 vàng"],
-                ["c5", "5 vàng"],
+                ["c3", t("tb.advCost3")],
+                ["c4", t("tb.advCost4")],
+                ["c5", t("tb.advCost5")],
               ] as const
             ).map(([key, label]) => (
               <div key={key} className="tb-adv-row">
                 <span className="tb-field-label">{label}</span>
                 <div className="tb-cost-range">
                   <Stepper
-                    label={`Tối thiểu ${label}`}
+                    label={t("tb.advMinCost", { label })}
                     value={costBounds[key][0]}
                     min={0}
                     max={costBounds[key][1]}
@@ -133,7 +135,7 @@ export function TeamBuilderAdvancedFilters({
                   />
                   <span className="tb-hint-text">→</span>
                   <Stepper
-                    label={`Tối đa ${label}`}
+                    label={t("tb.advMaxCost", { label })}
                     value={costBounds[key][1]}
                     min={costBounds[key][0]}
                     max={9}

@@ -36,10 +36,7 @@ export function DashboardHeader({
     { id: "settings", label: t("nav.settings") },
   ];
 
-  const coffeeTip =
-    locale === "vi"
-      ? "Mời ly cà phê (PayPal / MoMo / VietQR)"
-      : "Buy Me a Coffee (PayPal / MoMo / VietQR)";
+  const coffeeTip = t("header.coffeeTip");
 
   return (
     <header className="hex-shell-header">
@@ -65,7 +62,7 @@ export function DashboardHeader({
         </span>
       </div>
 
-      <nav className="hex-shell-tabs" role="tablist" aria-label="Main sections">
+      <nav className="hex-shell-tabs" role="tablist" aria-label={t("header.mainNav")}>
         {tabs.map((tItem) => (
           <button
             key={tItem.id}
@@ -81,13 +78,13 @@ export function DashboardHeader({
       </nav>
 
       <div className="hex-shell-actions">
-        <div className="hex-theme-switcher" role="group" aria-label="Theme">
+        <div className="hex-theme-switcher" role="group" aria-label={t("header.themeGroup")}>
           <button
             type="button"
             className={`hex-theme-btn ${themeMode === "system" ? "hex-theme-btn-active" : ""}`}
             onClick={() => onSelectTheme("system")}
-            aria-label="Theo hệ thống (Auto)"
-            title="Theo hệ thống (Auto)"
+            aria-label={t("header.themeSystem")}
+            title={t("header.themeSystem")}
           >
             <IconMonitor size={14} />
           </button>
@@ -95,8 +92,8 @@ export function DashboardHeader({
             type="button"
             className={`hex-theme-btn ${themeMode === "light" ? "hex-theme-btn-active" : ""}`}
             onClick={() => onSelectTheme("light")}
-            aria-label="Chế độ sáng (Light)"
-            title="Chế độ sáng (Light)"
+            aria-label={t("header.themeLight")}
+            title={t("header.themeLight")}
           >
             <IconSun size={14} />
           </button>
@@ -104,8 +101,8 @@ export function DashboardHeader({
             type="button"
             className={`hex-theme-btn ${themeMode === "dark" ? "hex-theme-btn-active" : ""}`}
             onClick={() => onSelectTheme("dark")}
-            aria-label="Chế độ tối (Dark)"
-            title="Chế độ tối (Dark)"
+            aria-label={t("header.themeDark")}
+            title={t("header.themeDark")}
           >
             <IconMoon size={14} />
           </button>

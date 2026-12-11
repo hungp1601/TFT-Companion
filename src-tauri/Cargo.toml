@@ -1,6 +1,6 @@
 [package]
 name = "hexforge-companion"
-version = "1.1.10"
+version = "1.1.11"
 description = "TFT desktop companion overlay — HexForge Companion"
 authors = ["HexForge Team"]
 edition = "2021"

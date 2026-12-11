@@ -1,4 +1,5 @@
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
+import { useI18n } from "../../i18n";
 import type { ParsedBoardCapture } from "../../utils/boardCaptureParser";
 import { ChampionTile } from "../ChampionTile";
 import { IconCapture, IconClipboard, type ResolvedCombatBoard } from "./teamBuilderControls";
@@ -47,6 +48,7 @@ export function TeamBuilderCaptureBar({
   onAddInclude,
   onApplyAllInferred,
 }: TeamBuilderCaptureBarProps) {
+  const { t } = useI18n();
   return (
     <div className="tb-capture-bar">
       <div className="tb-wb-capture-row">
@@ -58,7 +60,7 @@ export function TeamBuilderCaptureBar({
             onClick={onCaptureBoard}
           >
             <IconCapture />
-            <span>{capturing ? "Đang quét..." : "Bắt đội hình"}</span>
+            <span>{capturing ? t("tb.captureScanning") : t("tb.captureBoard")}</span>
           </button>
           <button type="button" className="tb-btn tb-btn-sm" onClick={onPasteFromClipboard}>
             <IconClipboard />
@@ -68,14 +70,14 @@ export function TeamBuilderCaptureBar({
 
         <div className="tb-code-input-wrap" style={{ flex: "1 1 240px" }}>
           <label htmlFor="tb-planner-code" className="tb-sr-only">
-            Dán mã đội hình Team Planner
+            {t("tb.pasteCode")}
           </label>
           <input
             id="tb-planner-code"
             type="text"
             className="tb-input tb-input-mono"
             value={plannerInput}
-            placeholder="Dán mã 02...TFTSet19"
+            placeholder={t("tb.pastePlaceholder")}
             onChange={(e) => onPlannerInputChange(e.target.value)}
             onPaste={(e) => {
               const text = e.clipboardData.getData("text");
@@ -97,7 +99,7 @@ export function TeamBuilderCaptureBar({
             disabled={!plannerInput.trim()}
             onClick={() => onApplyPlannerCode(plannerInput)}
           >
-            Dùng
+            {t("tb.useCode")}
           </button>
         </div>
       </div>
@@ -116,21 +118,21 @@ export function TeamBuilderCaptureBar({
         <div className="tb-capture-shop">
           <span className="tb-pill tb-pill-gold">
             <IconClipboard />
-            <span>Mã mới ({clipboardOffer.unitIds.length} tướng)</span>
+            <span>{t("tb.newCodeFound", { count: clipboardOffer.unitIds.length })}</span>
           </span>
           <button
             type="button"
             className="tb-btn tb-btn-sm tb-btn-capture"
             onClick={() => onAcceptClipboardOffer(clipboardOffer.code)}
           >
-            Nhập & Ghép
+            {t("tb.importAndBuild")}
           </button>
           <button
             type="button"
             className="tb-btn tb-btn-sm tb-btn-ghost"
             onClick={onDismissClipboardOffer}
           >
-            Bỏ
+            {t("tb.dismiss")}
           </button>
         </div>
       )}
@@ -138,7 +140,7 @@ export function TeamBuilderCaptureBar({
       {combatBoard && combatBoard.unitIds.length > 0 && (
         <div className="tb-capture-shop">
           <span className="tb-hint-text">
-            Vừa giao tranh (Round {combatBoard.stage} · {combatBoard.unitIds.length} tướng):
+            {t("tb.combatBoard", { stage: combatBoard.stage, count: combatBoard.unitIds.length })}
           </span>
           <div className="tb-chip-list">
             {combatBoard.unitIds.map((uid) => {
@@ -162,7 +164,7 @@ export function TeamBuilderCaptureBar({
               className="tb-btn tb-btn-sm tb-btn-capture"
               onClick={() => onApplyCombatBoard(combatBoard)}
             >
-              Nạp & Ghép
+              {t("tb.loadAndBuild")}
             </button>
           </div>
         </div>
@@ -181,7 +183,7 @@ export function TeamBuilderCaptureBar({
       {captureResult && captureResult.inferredBoardUnitIds.length > 0 && (
         <div className="tb-capture-shop">
           <span className="tb-hint-text">
-            Suy luận từ Tộc Hệ ({captureResult.detectedTraitIds.length} tộc):
+            {t("tb.inferredTraits", { count: captureResult.detectedTraitIds.length })}
           </span>
           <div className="tb-chip-list">
             {captureResult.inferredBoardUnitIds.map((uid) => {
@@ -208,7 +210,7 @@ export function TeamBuilderCaptureBar({
               className="tb-btn tb-btn-sm"
               onClick={() => onApplyAllInferred(captureResult.inferredBoardUnitIds)}
             >
-              Dùng tất cả
+              {t("tb.useAll")}
             </button>
           </div>
         </div>
@@ -216,7 +218,7 @@ export function TeamBuilderCaptureBar({
 
       {captureResult && captureResult.shopUnitIds.length > 0 && (
         <div className="tb-capture-shop">
-          <span className="tb-hint-text">Shop vừa quét:</span>
+          <span className="tb-hint-text">{t("tb.scannedShop")}</span>
           <div className="tb-chip-list">
             {captureResult.shopUnitIds.map((uid) => {
               const u = dataset.championById[uid];

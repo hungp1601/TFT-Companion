@@ -83,7 +83,7 @@ export function FlexEmblemWorkbench({
         {!overlayMode && (
           <div className="tb-wb-top">
             <div className="tb-heading-group">
-              <h2 className="tb-title">Xưởng Ghép Bài</h2>
+              <h2 className="tb-title">{t("tb.title")}</h2>
               <p className="tb-subtitle" title={t("flex.subtitle")}>{t("flex.subtitle")}</p>
             </div>
             <ModeTabs enabledModes={enabledModes} mode="flex" onSwitchMode={onSwitchMode} />

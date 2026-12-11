@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { GameTooltip } from "../GameTooltip";
 import { hexAssetUrl, type DDragonAssets } from "../MetaCompsPanel";
 import {
@@ -50,6 +51,7 @@ export function MatchScoreboardPanel({
   onCopyUnits,
   onInspectPlayer,
 }: MatchScoreboardPanelProps) {
+  const { t } = useI18n();
   const avgLobby = scoreboard ? computeAvgLobbyRank(scoreboard.participants) : null;
   const durStr = scoreboard ? formatDurationMMSS(scoreboard.game_duration) : "";
 
@@ -59,8 +61,11 @@ export function MatchScoreboardPanel({
       {error &&
         (error === "REQUIRES_RIOT_API_KEY" ? (
           <div className="hex-empty-state" style={{ padding: "12px 10px", fontSize: 12 }}>
-            Bảng 8 người chơi cần <code>RGAPI_KEY</code> (hoặc <code>RIOT_PROXY_URL</code>) trong{" "}
-            <code>~/Library/Application Support/HexForge/.env</code> vì dữ liệu công khai (MetaTFT) chỉ trả thông tin trận của bạn.
+            {t("match.scoreboardRequiresKey", {
+              key: "RGAPI_KEY",
+              proxy: "RIOT_PROXY_URL",
+              path: "~/Library/Application Support/HexForge/.env",
+            })}
           </div>
         ) : (
           <div style={{ fontSize: 11, color: "var(--status-danger)" }}>{error}</div>
@@ -71,7 +76,7 @@ export function MatchScoreboardPanel({
             <span className="hex-scoreboard-summary-pill">{scoreboard.tft_set}</span>
           )}
           {durStr && (
-            <span className="hex-scoreboard-summary-pill" title="Thời lượng trận đấu">
+            <span className="hex-scoreboard-summary-pill" title={t("match.durationTip")}>
               <IconClock size={11} />
               {durStr}
             </span>
@@ -80,10 +85,10 @@ export function MatchScoreboardPanel({
             <span
               className="hex-scoreboard-summary-pill"
               style={{ color: avgLobby.color, borderColor: `color-mix(in srgb, ${avgLobby.color} 30%, transparent)` }}
-              title="Rank trung bình phòng đấu"
+              title={t("match.avgLobbyRankTip")}
             >
               <IconStar size={11} />
-              TB: {avgLobby.label}
+              {t("match.avgShort", { label: avgLobby.label })}
             </span>
           )}
         </div>
@@ -128,7 +133,9 @@ export function MatchScoreboardPanel({
                     title: tactName,
                     badge: p.companion.species ? cleanSpeciesName(p.companion.species) : undefined,
                     icon: tactImgUrl,
-                    description: `Linh thú${p.companion.skin_id ? ` · Skin #${p.companion.skin_id}` : ""}`,
+                    description: t("match.littleLegendDesc", {
+                      skin: p.companion.skin_id ? ` · Skin #${p.companion.skin_id}` : "",
+                    }),
                   }}
                 >
                   {tactImgUrl ? (
@@ -168,7 +175,7 @@ export function MatchScoreboardPanel({
                     <button
                       type="button"
                       onClick={() => onInspectPlayer!(p.game_name, p.tag_line)}
-                      title={`Xem hồ sơ ${displayName}`}
+                      title={t("match.viewProfile", { name: displayName })}
                       style={{
                         background: "none",
                         border: "none",
@@ -216,25 +223,31 @@ export function MatchScoreboardPanel({
                 )}
                 <div className="hex-participant-stats">
                   {p.total_damage > 0 && (
-                    <span className="hex-pstat" title="Tổng sát thương gây lên người chơi">
+                    <span className="hex-pstat" title={t("match.totalDamageTip")}>
                       <IconSword size={11} />
                       {p.total_damage}
                     </span>
                   )}
                   {p.players_eliminated > 0 && (
-                    <span className="hex-pstat" title={`Đã hạ gục ${p.players_eliminated} người chơi`}>
+                    <span className="hex-pstat" title={t("match.eliminatedTip", { count: p.players_eliminated })}>
                       <IconEliminated size={11} />
                       {p.players_eliminated}
                     </span>
                   )}
                   {p.gold_left > 0 && (
-                    <span className="hex-pstat" style={{ color: "var(--tier-gold)" }} title={`Vàng còn lại: ${p.gold_left}`}>
+                    <span className="hex-pstat" style={{ color: "var(--tier-gold)" }} title={t("match.goldLeftTip", { gold: p.gold_left })}>
                       <IconCoin size={11} />
                       {p.gold_left}
                     </span>
                   )}
                   {aliveTime && (
-                    <span className="hex-pstat" title={`Thời gian sống: ${aliveTime}${p.last_round > 0 ? ` · Vòng ${p.last_round}` : ""}`}>
+                    <span
+                      className="hex-pstat"
+                      title={t("match.aliveTimeTip", {
+                        time: aliveTime,
+                        round: p.last_round > 0 ? ` · ${t("match.aliveRound", { round: p.last_round })}` : "",
+                      })}
+                    >
                       {aliveTime}
                     </span>
                   )}

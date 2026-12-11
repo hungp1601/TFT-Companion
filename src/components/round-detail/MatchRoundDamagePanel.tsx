@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useI18n } from "../../i18n";
 import { hexAssetUrl, loadDDragonAssets } from "../meta-comps/metaCompsUtils";
 import { matchDamageMeterPortraits, type PortraitRef } from "../../utils/portraitMatcher";
 import type { MatchRoundRecord, UnitDamageEntry } from "./roundDetailUtils";
@@ -179,6 +180,7 @@ export function MatchRoundDamagePanel({
   rounds: MatchRoundRecord[];
   current: MatchRoundRecord;
 }) {
+  const { t } = useI18n();
   const matcher = useDamageMeterChampions(rounds);
   const [scope, setScope] = useState<DamageScope>("round");
   const roundsWithDamage = useMemo(() => rounds.filter((r) => (r.unit_damage?.length ?? 0) > 0), [rounds]);
@@ -194,10 +196,10 @@ export function MatchRoundDamagePanel({
   const max = rows.reduce((m, r) => Math.max(m, r.damage), 0);
 
   return (
-    <section className="rh-dmg-panel" aria-label="Sát thương theo tướng">
+    <section className="rh-dmg-panel" aria-label={t("round.dmg.title")}>
       <div className="rh-dmg-head">
-        <span className="rh-dmg-title">Sát thương theo tướng</span>
-        <div className="rh-dmg-scope" role="group" aria-label="Phạm vi">
+        <span className="rh-dmg-title">{t("round.dmg.title")}</span>
+        <div className="rh-dmg-scope" role="group" aria-label={t("round.dmg.scopeAria")}>
           <button
             type="button"
             aria-pressed={scope === "round"}
@@ -211,24 +213,21 @@ export function MatchRoundDamagePanel({
             aria-pressed={scope === "match"}
             className={scope === "match" ? "rh-dmg-scope-on" : ""}
             onClick={() => setScope("match")}
-            title={`Cộng dồn ${roundsWithDamage.length} round đã ghi được sát thương`}
+            title={t("round.dmg.fullMatchTip", { count: roundsWithDamage.length })}
           >
-            Cả trận
+            {t("round.dmg.fullMatch")}
           </button>
         </div>
-        {total > 0 && <span className="rh-dmg-total">Tổng {fmt(total)}</span>}
+        {total > 0 && <span className="rh-dmg-total">{t("round.dmg.total", { total: fmt(total) })}</span>}
       </div>
 
       {rows.length === 0 ? (
-        <p className="rh-dmg-empty">
-          Chưa ghi được sát thương round này. Mở bảng “Sát Thương Gây Ra” bên phải màn hình trong lúc giao
-          tranh để ghi lại.
-        </p>
+        <p className="rh-dmg-empty">{t("round.dmg.empty")}</p>
       ) : (
         <ol className="rh-dmg-list">
           {rows.map((r, i) => {
             const share = total > 0 ? Math.round((r.damage / total) * 100) : 0;
-            const baseName = r.champ?.name ?? (r.pending ? "Đang nhận diện…" : "Chưa nhận diện");
+            const baseName = r.champ?.name ?? (r.pending ? t("round.dmg.pending") : t("round.dmg.unknown"));
             const name = r.copy ? `${baseName} (${r.copy})` : baseName;
             return (
               <li key={r.key} className={`rh-dmg-row ${i === 0 && r.champ ? "rh-dmg-row-top" : ""}`}>
@@ -240,7 +239,10 @@ export function MatchRoundDamagePanel({
                     </span>
                     {scope === "match" && r.champ && r.rounds ? (
                       <span className="rh-dmg-sub">
-                        {r.rounds} round · TB {fmt(Math.round(r.damage / r.rounds))}
+                        {t("round.dmg.avgPerRound", {
+                          rounds: r.rounds,
+                          avg: fmt(Math.round(r.damage / r.rounds)),
+                        })}
                       </span>
                     ) : null}
                   </div>

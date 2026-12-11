@@ -7,6 +7,7 @@ import {
 import { type ChartMode, MatchRoundChart } from "./round-detail/MatchRoundChart";
 import { MatchRoundDamagePanel } from "./round-detail/MatchRoundDamagePanel";
 import { IconChevronLeft, IconChevronRight } from "./icons";
+import { useI18n } from "../i18n";
 import {
   augmentMatchKey,
   cleanAugmentToken,
@@ -48,6 +49,7 @@ export function MatchRoundDetail({
   session: MatchRoundSession;
   confirmedAugments?: string[];
 }) {
+  const { t, locale } = useI18n();
   const rounds = useMemo(
     () =>
       [...session.rounds].sort(
@@ -131,8 +133,7 @@ export function MatchRoundDetail({
         offered[0]?.rarity ||
         "Unknown";
       const pickedDisplayName =
-        pickedNameVi ||
-        pickedNameEn ||
+        (locale === "en" ? pickedNameEn || pickedNameVi : pickedNameVi || pickedNameEn) ||
         (pickedApiName ? cleanAugmentToken(pickedApiName) : null);
       const pickedIcon = resolveAugmentIconUrl(
         pickedOpt?.icon,
@@ -155,7 +156,7 @@ export function MatchRoundDetail({
     }
 
     return map;
-  }, [rounds, confirmedAugments, augmentIconMap]);
+  }, [rounds, confirmedAugments, augmentIconMap, locale]);
 
   // Persist Riot API reconciled picks once per (session, stage) into SQLite
   useEffect(() => {
@@ -228,7 +229,7 @@ export function MatchRoundDetail({
   if (rounds.length === 0) {
     return (
       <div className="rh-root">
-        <span className="rh-empty-msg">Chưa có dữ liệu từng round cho trận này.</span>
+        <span className="rh-empty-msg">{t("round.noData")}</span>
       </div>
     );
   }
@@ -238,13 +239,13 @@ export function MatchRoundDetail({
       {/* Compact Flat Telemetry Summary */}
       <div className="rh-summary-bar">
         <div className="rh-summary-metrics">
-          <span className="rh-metric rh-metric-win" title="Số round Thắng">
+          <span className="rh-metric rh-metric-win" title={t("round.winsTip")}>
             <IconWin />
-            <span>{stats.wins} Thắng</span>
+            <span>{t("round.wonCount", { count: stats.wins })}</span>
           </span>
-          <span className="rh-metric rh-metric-loss" title="Số round Thua">
+          <span className="rh-metric rh-metric-loss" title={t("round.lossesTip")}>
             <IconLoss />
-            <span>{stats.losses} Thua</span>
+            <span>{t("round.lostCount", { count: stats.losses })}</span>
           </span>
           <span className="rh-metric-sep" aria-hidden="true">·</span>
           <span className="rh-metric rh-metric-muted">
@@ -253,16 +254,16 @@ export function MatchRoundDetail({
           {stats.maxGold > 0 && (
             <>
               <span className="rh-metric-sep" aria-hidden="true">·</span>
-              <span className="rh-metric rh-metric-gold" title={`Vàng cao nhất trong trận: ${stats.maxGold}g`}>
+              <span className="rh-metric rh-metric-gold" title={t("round.maxGoldTip", { gold: stats.maxGold })}>
                 <IconCoin />
-                <span>Đỉnh {stats.maxGold}g</span>
+                <span>{t("round.peakGold", { gold: stats.maxGold })}</span>
               </span>
             </>
           )}
           {stats.totalRolls > 0 && (
             <>
               <span className="rh-metric-sep" aria-hidden="true">·</span>
-              <span className="rh-metric" title={`Tổng số lần Roll shop đã ghi: ${stats.totalRolls}`}>
+              <span className="rh-metric" title={t("round.totalRollsTip", { count: stats.totalRolls })}>
                 <IconRoll />
                 <span>{stats.totalRolls} roll</span>
               </span>
@@ -271,7 +272,7 @@ export function MatchRoundDetail({
           {stats.levelUpEvents.length > 0 && (
             <>
               <span className="rh-metric-sep" aria-hidden="true">·</span>
-              <span className="rh-metric rh-metric-muted" title={`Các round lên cấp: ${stats.levelUpEvents.join(", ")}`}>
+              <span className="rh-metric rh-metric-muted" title={t("round.levelUpsTip", { events: stats.levelUpEvents.join(", ") })}>
                 <IconLevelUp />
                 <span>{stats.levelUpEvents.slice(-3).join(" · ")}</span>
               </span>
@@ -279,7 +280,7 @@ export function MatchRoundDetail({
           )}
         </div>
         {session.lobby_players.length > 0 && (
-          <span className="rh-lobby-count">Lobby {session.lobby_players.length} người</span>
+          <span className="rh-lobby-count">{t("round.lobbyCount", { count: session.lobby_players.length })}</span>
         )}
       </div>
 
@@ -290,7 +291,7 @@ export function MatchRoundDetail({
       />
 
       {/* Round-by-Round Clickable Strip */}
-      <div className="rh-strip" role="group" aria-label="Danh sách các round trong trận">
+      <div className="rh-strip" role="group" aria-label={t("round.stripAria")}>
         {rounds.map((r, i) => {
           const res = normalizedResult(r);
           const opp = effectiveOpponent(r);
@@ -305,13 +306,13 @@ export function MatchRoundDetail({
               title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
                 r.self_hp != null ? ` · ${r.self_hp} HP` : ""
               }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}${
-                hasAug ? " · Vòng chọn lõi" : ""
+                hasAug ? t("round.augmentRoundDot") : ""
               }`}
             >
               <span className="rh-round-stage">
                 <span>{r.stage}</span>
                 {hasAug && (
-                  <span className="rh-round-aug-mark" title="Vòng chọn lõi">
+                  <span className="rh-round-aug-mark" title={t("round.augmentRound")}>
                     <IconAugment size={10} />
                   </span>
                 )}
@@ -357,8 +358,8 @@ export function MatchRoundDetail({
                   className={`hex-theme-btn ${safeIdx <= 0 ? "rh-nav-btn-disabled" : ""}`}
                   disabled={safeIdx <= 0}
                   onClick={() => setSelectedIdx((i) => Math.max(0, i - 1))}
-                  aria-label="Round trước"
-                  title="Round trước"
+                  aria-label={t("round.prevRound")}
+                  title={t("round.prevRound")}
                 >
                   <IconChevronLeft size={13} strokeWidth={2.4} />
                 </button>
@@ -368,8 +369,8 @@ export function MatchRoundDetail({
                   className={`hex-theme-btn ${safeIdx >= rounds.length - 1 ? "rh-nav-btn-disabled" : ""}`}
                   disabled={safeIdx >= rounds.length - 1}
                   onClick={() => setSelectedIdx((i) => Math.min(rounds.length - 1, i + 1))}
-                  aria-label="Round sau"
-                  title="Round sau"
+                  aria-label={t("round.nextRound")}
+                  title={t("round.nextRound")}
                 >
                   <IconChevronRight size={13} strokeWidth={2.4} />
                 </button>
@@ -386,7 +387,7 @@ export function MatchRoundDetail({
               })()}
             </div>
             <div className="rh-round-head-stats">
-              <span className="rh-stat-inline" title="Máu bản thân">
+              <span className="rh-stat-inline" title={t("round.yourHpTip")}>
                 <IconHeart />
                 <strong>{current.self_hp != null ? current.self_hp : "—"}</strong>
                 {typeof current.hp_delta === "number" && current.hp_delta !== 0 && (
@@ -395,19 +396,19 @@ export function MatchRoundDetail({
                   </span>
                 )}
               </span>
-              <span className="rh-stat-inline rh-stat-gold" title="Vàng hiện tại">
+              <span className="rh-stat-inline rh-stat-gold" title={t("round.currentGoldTip")}>
                 <IconCoin />
                 <strong>{current.self_gold != null ? `${current.self_gold}g` : "—"}</strong>
               </span>
               {current.self_level != null && (
-                <span className="rh-stat-inline" title="Cấp độ & XP">
+                <span className="rh-stat-inline" title={t("round.levelXpTip")}>
                   <IconLevelUp />
                   <strong>Lv.{current.self_level}</strong>
                   {current.xp_text ? ` (${current.xp_text})` : ""}
                 </span>
               )}
               {typeof current.roll_count === "number" && current.roll_count > 0 && (
-                <span className="rh-stat-inline" title="Số lần Roll shop trong round này">
+                <span className="rh-stat-inline" title={t("round.rollsThisRoundTip")}>
                   <IconRoll />
                   <strong>×{current.roll_count}</strong>
                 </span>
@@ -445,8 +446,8 @@ export function MatchRoundDetail({
                         <span className="rh-lobby-name" title={p.name}>
                           {p.name}
                         </span>
-                        {p.is_self && <span className="rh-tag-self">Bạn</span>}
-                        {isOpp && <span className="rh-tag-opp">Đối thủ</span>}
+                        {p.is_self && <span className="rh-tag-self">{t("round.you")}</span>}
+                        {isOpp && <span className="rh-tag-opp">{t("round.opponent")}</span>}
                       </div>
                       <div className="rh-hp-bar-track">
                         <div
@@ -456,7 +457,7 @@ export function MatchRoundDetail({
                       </div>
                     </div>
                     <div className="rh-lobby-hp-val">
-                      <span className="rh-hp-num">{p.eliminated ? "0 (Loại)" : `${p.hp} HP`}</span>
+                      <span className="rh-hp-num">{p.eliminated ? t("round.out") : `${p.hp} HP`}</span>
                       {typeof p.hp_delta === "number" && p.hp_delta !== 0 && (
                         <span className={p.hp_delta < 0 ? "rh-hp-delta-neg" : "rh-hp-delta-pos"}>
                           {p.hp_delta > 0 ? `+${p.hp_delta}` : p.hp_delta}

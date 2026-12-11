@@ -516,8 +516,8 @@ export function MatchHistory({
                   className={`hex-match-expand-btn ${isScoreboardOpen ? "hex-match-expand-btn-open" : ""}`}
                   onClick={() => void handleToggleScoreboard(m.match_id)}
                   aria-expanded={isScoreboardOpen}
-                  aria-label={isScoreboardOpen ? "Ẩn chi tiết trận đấu" : "Xem chi tiết trận đấu & nhật ký round"}
-                  title={isScoreboardOpen ? "Ẩn chi tiết trận đấu" : "Xem chi tiết trận đấu & nhật ký round"}
+                  aria-label={isScoreboardOpen ? t("match.hideDetails") : t("match.showDetails")}
+                  title={isScoreboardOpen ? t("match.hideDetails") : t("match.showDetails")}
                 >
                   <span
                     style={{
@@ -533,17 +533,17 @@ export function MatchHistory({
 
               {isScoreboardOpen && (
                 <div className="hex-match-dropdown-panel">
-                  <div className="hex-detail-menubar" role="tablist" aria-label="Chi tiết trận đấu">
+                  <div className="hex-detail-menubar" role="tablist" aria-label={t("match.detailsTablist")}>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={activeDetailTab === "scoreboard"}
                       className={`hex-detail-tab ${activeDetailTab === "scoreboard" ? "hex-detail-tab-active" : ""}`}
                       onClick={() => setDetailTabByMatch((prev) => ({ ...prev, [m.match_id]: "scoreboard" }))}
-                      title="Bảng xếp hạng 8 người chơi"
+                      title={t("match.playersTabTitle")}
                     >
                       <IconUsers size={14} />
-                      <span>8 người chơi</span>
+                      <span>{t("match.playersTab")}</span>
                     </button>
                     <button
                       type="button"
@@ -551,7 +551,7 @@ export function MatchHistory({
                       aria-selected={activeDetailTab === "rounds"}
                       className={`hex-detail-tab ${activeDetailTab === "rounds" ? "hex-detail-tab-active" : ""}`}
                       onClick={() => setDetailTabByMatch((prev) => ({ ...prev, [m.match_id]: "rounds" }))}
-                      title="Nhật ký từng round (Vàng, Roll, Máu, Cấp, Đối thủ)"
+                      title={t("match.roundsTabTitle")}
                     >
                       <IconActivity size={14} />
                       <span>Round Tracker{matchedSession ? ` (${matchedSession.rounds.length}R)` : ""}</span>
@@ -563,7 +563,7 @@ export function MatchHistory({
                       <MatchRoundDetail session={matchedSession} confirmedAugments={selfAugments} />
                     ) : (
                       <div className="hex-empty-state" style={{ padding: "14px 10px", fontSize: 12 }}>
-                        Chưa có dữ liệu Round Tracker cho trận này. Mở HexForge kèm quyền Screen Recording khi đang đánh TFT để tự động ghi vàng, số lần roll, máu và diễn biến từng round.
+                        {t("match.noRoundData")}
                       </div>
                     )
                   ) : (

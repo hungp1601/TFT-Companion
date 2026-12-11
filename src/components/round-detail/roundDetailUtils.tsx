@@ -76,6 +76,7 @@ export interface ResolvedAugmentView {
 }
 
 import { isTauri } from "../../utils/tauri";
+import { tNow } from "../../i18n";
 import { toCachedCdnUrl } from "../MetaCompsPanel";
 import { IconCheck as BaseIconCheck, IconClose, IconCoin as BaseIconCoin, IconHeart as BaseIconHeart, IconRefresh } from "../icons";
 
@@ -139,18 +140,18 @@ export function resultShort(res: string): string {
   if (res === "WIN") return "W";
   if (res === "LOSS") return "L";
   if (res === "PVE") return "PvE";
-  if (res === "CAROUSEL") return "Chợ";
-  if (res === "ELIMINATED") return "Loại";
+  if (res === "CAROUSEL") return tNow("round.short.carousel");
+  if (res === "ELIMINATED") return tNow("round.short.out");
   return "—";
 }
 
 export function resultFullVi(res: string): string {
-  if (res === "WIN") return "Thắng";
-  if (res === "LOSS") return "Thua";
-  if (res === "PVE") return "Quái (PvE)";
-  if (res === "CAROUSEL") return "Đi chợ";
-  if (res === "ELIMINATED") return "Đã bị loại (đang xem)";
-  return "Chưa rõ";
+  if (res === "WIN") return tNow("round.result.win");
+  if (res === "LOSS") return tNow("round.result.loss");
+  if (res === "PVE") return tNow("round.result.pve");
+  if (res === "CAROUSEL") return tNow("round.result.carousel");
+  if (res === "ELIMINATED") return tNow("round.result.eliminated");
+  return tNow("round.result.unknown");
 }
 
 export function stageToSeq(stage: string): number {
@@ -266,11 +267,11 @@ export function rarityClass(rarity?: string): string {
 }
 
 export function sourceLabelVi(source?: string | null): string {
-  if (source === "riot_api") return "xác nhận từ Riot API";
-  if (source === "manual") return "đánh dấu thủ công";
-  if (source === "icon") return "nhận diện từ icon lõi trên bàn cờ";
-  if (source === "click") return "nhận diện theo cú click chuột";
-  if (source === "cursor") return "nhận diện theo vị trí chuột";
+  if (source === "riot_api") return tNow("round.augSource.riot_api");
+  if (source === "manual") return tNow("round.augSource.manual");
+  if (source === "icon") return tNow("round.augSource.icon");
+  if (source === "click") return tNow("round.augSource.click");
+  if (source === "cursor") return tNow("round.augSource.cursor");
   return "";
 }
 

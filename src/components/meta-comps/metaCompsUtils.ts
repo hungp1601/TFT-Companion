@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { resolveLocale, useI18n } from "../../i18n";
+import { resolveLocale, tNow, useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 
 export interface MetaCompBuild {
@@ -255,25 +255,10 @@ function readStoredLocale(): "vi" | "en" {
   return resolveLocale();
 }
 
-const STAT_LABELS: Record<string, [string, string]> = {
-  ad: ["SMCK", "AD"],
-  ap: ["SMPT", "AP"],
-  armor: ["Giáp", "Armor"],
-  mr: ["Kháng Phép", "MR"],
-  health: ["Máu", "Health"],
-  as: ["Tốc Đánh", "Attack Speed"],
-  critchance: ["Tỉ Lệ Chí Mạng", "Crit Chance"],
-  mana: ["Năng Lượng", "Mana"],
-  manaregen: ["Hồi Năng Lượng", "Mana Regen"],
-  omnivamp: ["Hút Máu Toàn Phần", "Omnivamp"],
-  damageamp: ["Khuếch Đại ST", "Damage Amp"],
-  durability: ["Bền Bỉ", "Durability"],
-};
-
-function statLabel(icon: string, locale: "vi" | "en"): string {
+function statLabel(icon: string): string {
   const key = icon.split(",")[0].trim().replace(/^icon\./i, "").toLowerCase();
-  const pair = STAT_LABELS[key];
-  return pair ? pair[locale === "en" ? 1 : 0] : key;
+  const text = tNow(`stat.${key}`);
+  return text === `stat.${key}` ? key : text;
 }
 
 const lookupInFlight = new Map<string, Promise<any>>();
@@ -358,7 +343,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       // Fallback to 16.23.1
     }
 
-    const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/vi_VN`;
+    const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/${locale === "en" ? "en_US" : "vi_VN"}`;
     const [champRes, itemRes, traitRes, tacticianRes, lookupRes, augRes] = await Promise.all([
       fetch(`${base}/tft-champion.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-item.json`).then((r) => r.json()).catch(() => ({ data: {} })),
@@ -411,7 +396,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       const stats = it.statLine
         ? renderTftText(String(it.statLine).replace(/<TFTCurveTable\b([^>]*)icon="([^"]+)"([^>]*)\/>/gi,
             (_m, a: string, icon: string, b: string) =>
-              `<TFTCurveTable${a}${b}/> ${statLabel(icon, locale)}  `), { curves })
+              `<TFTCurveTable${a}${b}/> ${statLabel(icon)}  `), { curves })
         : "";
       const desc = it.desc ? renderTftText(String(it.desc), { curves, effects: it.effects }) : "";
       const text = [stats, desc].filter(Boolean).join("\n");

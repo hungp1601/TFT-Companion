@@ -145,8 +145,8 @@ export function FlexEmblemResults({
                         {r.tanks}T · {dmg}D
                       </span>
                       {r.unlocks > 0 && (
-                        <span className="tb-pill tb-pill-warn" title="Số tướng cần mở khóa trước khi dùng">
-                          {r.unlocks} khóa
+                        <span className="tb-pill tb-pill-warn" title={t("flex.unlocksTip")}>
+                          {t("flex.unlocksCount", { count: r.unlocks })}
                         </span>
                       )}
                       {r.metaMatch && (
@@ -174,16 +174,16 @@ export function FlexEmblemResults({
                       const role = roleLabel(u.role, isCarry);
                       const tip: TooltipData = {
                         title: u.name,
-                        subtitle: `${u.cost} vàng · ${u.damageType.toUpperCase()}`,
+                        subtitle: t("flex.unitSubtitle", { cost: u.cost, dmg: u.damageType.toUpperCase() }),
                         badge: `Tier ${u.tier}`,
                         badgeColor: META_TIER_COLORS[u.tier] ?? "var(--meta-d)",
                         icon: u.imageUrl || null,
                         tags: u.allTraits
                           .map((tid) => dataset.traits[tid]?.name)
                           .filter((x): x is string => Boolean(x)),
-                        description: `${role.name}\nĐiểm Tier: ${u.tierScore}/100${
-                          u.avgPlace != null ? ` · Hạng TB ${u.avgPlace.toFixed(2)}` : ""
-                        }${u.unlockable && u.unlockCondition ? `\nMở khóa: ${u.unlockCondition}` : ""}`,
+                        description: `${role.name}\n${t("flex.tierScore")}: ${u.tierScore}/100${
+                          u.avgPlace != null ? ` · ${t("flex.avgPlace")} ${u.avgPlace.toFixed(2)}` : ""
+                        }${u.unlockable && u.unlockCondition ? `\n${t("flex.unlockCond", { cond: u.unlockCondition })}` : ""}`,
                       };
                       return (
                         <GameTooltip key={id} data={tip}>
@@ -192,7 +192,7 @@ export function FlexEmblemResults({
                               {u.imageUrl && (
                                 <img
                                   src={u.imageUrl}
-                                  alt={`${u.name} (${u.cost} vàng, Tier ${u.tier})`}
+                                  alt={t("flex.unitAlt", { name: u.name, cost: u.cost, tier: u.tier })}
                                   className="tb-unit-img"
                                   loading="lazy"
                                 />
@@ -200,7 +200,7 @@ export function FlexEmblemResults({
                               <span className={`tb-unit-tier tb-utier-${u.tier}`}>{u.tier}</span>
                               <span className={`tb-unit-role ${role.cls}`}>{role.short}</span>
                               {u.unlockable && (
-                                <span className="tb-unit-flag" aria-label="Tướng cần mở khóa">
+                                <span className="tb-unit-flag" aria-label={t("flex.unitMustUnlock")}>
                                   🔒
                                 </span>
                               )}
@@ -222,7 +222,7 @@ export function FlexEmblemResults({
                         count: tl.count,
                         breakpoints: tr.breakpoints,
                         meta: traitMeta?.[tl.id],
-                        extra: tl.emblems ? `Gồm +${tl.emblems} ${t("flex.emblemShort")}` : undefined,
+                        extra: tl.emblems ? t("flex.extraEmblems", { count: tl.emblems, emblem: t("flex.emblemShort") }) : undefined,
                       });
                       return (
                         <TraitChip

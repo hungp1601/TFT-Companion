@@ -1,3 +1,4 @@
+import { tNow } from "../../i18n";
 import { ChampionTile } from "../ChampionTile";
 import { GameTooltip } from "../GameTooltip";
 import { type MatchRoundSession } from "../MatchRoundDetail";
@@ -125,24 +126,24 @@ export function formatDurationMMSS(sec: number): string {
 }
 
 export function cleanSpeciesName(species?: string): string {
-  if (!species) return "Linh thú";
+  if (!species) return tNow("match.littleLegend");
   return species
     .replace(/^Pet/i, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .trim();
 }
 
-const TIER_META: Record<string, { short: string; label: string; color: string; order: number }> = {
-  IRON: { short: "Sắt", label: "Sắt", color: "var(--tier-iron)", order: 0 },
-  BRONZE: { short: "Đồng", label: "Đồng", color: "var(--tier-bronze)", order: 1 },
-  SILVER: { short: "Bạc", label: "Bạc", color: "var(--tier-silver)", order: 2 },
-  GOLD: { short: "Vàng", label: "Vàng", color: "var(--tier-gold)", order: 3 },
-  PLATINUM: { short: "BK", label: "Bạch Kim", color: "var(--tier-platinum)", order: 4 },
-  EMERALD: { short: "LB", label: "Lục Bảo", color: "var(--tier-emerald)", order: 5 },
-  DIAMOND: { short: "KC", label: "Kim Cương", color: "var(--tier-diamond)", order: 6 },
-  MASTER: { short: "CT", label: "Cao Thủ", color: "var(--tier-master)", order: 7 },
-  GRANDMASTER: { short: "ĐCT", label: "Đại Cao Thủ", color: "var(--tier-grandmaster)", order: 8 },
-  CHALLENGER: { short: "TĐ", label: "Thách Đấu", color: "var(--tier-challenger)", order: 9 },
+const TIER_META: Record<string, { color: string; order: number }> = {
+  IRON: { color: "var(--tier-iron)", order: 0 },
+  BRONZE: { color: "var(--tier-bronze)", order: 1 },
+  SILVER: { color: "var(--tier-silver)", order: 2 },
+  GOLD: { color: "var(--tier-gold)", order: 3 },
+  PLATINUM: { color: "var(--tier-platinum)", order: 4 },
+  EMERALD: { color: "var(--tier-emerald)", order: 5 },
+  DIAMOND: { color: "var(--tier-diamond)", order: 6 },
+  MASTER: { color: "var(--tier-master)", order: 7 },
+  GRANDMASTER: { color: "var(--tier-grandmaster)", order: 8 },
+  CHALLENGER: { color: "var(--tier-challenger)", order: 9 },
 };
 
 export function formatRankShort(
@@ -157,9 +158,11 @@ export function formatRankShort(
   const isApex = key === "MASTER" || key === "GRANDMASTER" || key === "CHALLENGER";
   const divStr = !isApex && division ? ` ${division}` : "";
   const lpStr = typeof lp === "number" ? ` · ${lp} LP` : "";
+  const short = tNow(`tier.${key}.short`);
+  const label = tNow(`tier.${key}.label`);
   return {
-    text: `${meta.short}${divStr}${typeof lp === "number" ? ` ${lp}` : ""}`,
-    full: `${meta.label}${divStr}${lpStr}`,
+    text: `${short}${divStr}${typeof lp === "number" ? ` ${lp}` : ""}`,
+    full: `${label}${divStr}${lpStr}`,
     color: meta.color,
   };
 }
@@ -172,8 +175,8 @@ export function computeAvgLobbyRank(
     .filter((m): m is NonNullable<typeof m> => Boolean(m));
   if (ranked.length === 0) return null;
   const avgOrder = Math.round(ranked.reduce((s, m) => s + m.order, 0) / ranked.length);
-  const found = Object.values(TIER_META).find((m) => m.order === avgOrder);
-  return found ? { label: found.label, color: found.color } : null;
+  const found = Object.entries(TIER_META).find(([, m]) => m.order === avgOrder);
+  return found ? { label: tNow(`tier.${found[0]}.label`), color: found[1].color } : null;
 }
 
 export function traitStyleClass(style: number): string {
@@ -311,7 +314,7 @@ export function TeamGoldBadge({ gold }: { gold: number }) {
   if (gold <= 0) return null;
   return (
     <span
-      title={`Tổng giá trị vàng đội hình: ${gold}g`}
+      title={tNow("match.teamGoldTip", { gold })}
       style={{
         display: "inline-flex",
         alignItems: "center",

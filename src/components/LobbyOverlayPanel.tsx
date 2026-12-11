@@ -216,10 +216,10 @@ export function LobbyOverlayPanel({
             disabled={capturingRound}
             title={
               recordedRounds > 0
-                ? `Đã ghi ${recordedRounds} round — bấm để chụp ngay snapshot Round hiện tại`
-                : "Ghi lại ngay snapshot Round hiện tại (Thắng/Thua, Đối thủ, Máu, Vàng, Máu Lobby)"
+                ? t("lobby.captureRoundRecordedTip", { count: recordedRounds })
+                : t("lobby.captureRoundTip")
             }
-            aria-label="Ghi snapshot Round hiện tại"
+            aria-label={t("lobby.captureRoundAria")}
             style={{ width: "auto", padding: "0 7px", gap: 4, fontSize: 11, fontWeight: 700 }}
           >
             <IconRecord size={13} />

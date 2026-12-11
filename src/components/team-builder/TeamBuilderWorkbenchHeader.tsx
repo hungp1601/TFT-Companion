@@ -1,5 +1,6 @@
 import type { PointerEventHandler } from "react";
 import { TRAIT_LADDER_MILESTONES } from "../../data/teamBuilderData";
+import { useI18n } from "../../i18n";
 import type { BuilderMode } from "../../utils/teamBuilderSolver";
 import {
   IconCollab,
@@ -22,11 +23,12 @@ interface ModeTabsProps {
 }
 
 export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTabsProps) {
+  const { t } = useI18n();
   return (
     <div
       className={compact ? "tb-mode-tabs tb-mode-tabs-compact" : "tb-mode-tabs"}
       role="tablist"
-      aria-label="Chế độ ghép đội hình"
+      aria-label={t("tb.modeGroupAria")}
     >
       {enabledModes.includes("smeech") && (
         <button
@@ -37,7 +39,7 @@ export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: 
           onClick={() => onSwitchMode("smeech")}
         >
           <IconUnlock />
-          <span>{compact ? "Smeech" : "Mở khóa Smeech"}</span>
+          <span>{compact ? t("tb.modeSmeechShort") : t("tb.modeSmeech")}</span>
         </button>
       )}
       {enabledModes.includes("ladder") && (
@@ -49,7 +51,7 @@ export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: 
           onClick={() => onSwitchMode("ladder")}
         >
           <IconLadder />
-          <span>{compact ? "Thứ Hạng" : "Thứ Hạng Tộc Hệ"}</span>
+          <span>{compact ? t("tb.modeLadderShort") : t("tb.modeLadder")}</span>
         </button>
       )}
       {enabledModes.includes("collab") && (
@@ -61,7 +63,7 @@ export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: 
           onClick={() => onSwitchMode("collab")}
         >
           <IconCollab />
-          <span>{compact ? "Collab" : "Ghép Collab"}</span>
+          <span>{compact ? t("tb.modeCollabShort") : t("tb.modeCollab")}</span>
         </button>
       )}
       <button
@@ -72,7 +74,7 @@ export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: 
         onClick={() => onSwitchMode("flex")}
       >
         <IconEmblem />
-        <span>Flex ấn</span>
+        <span>{t("tb.modeFlex")}</span>
       </button>
     </div>
   );
@@ -95,6 +97,7 @@ export function TeamBuilderOverlayHeader({
   onSwitchMode,
   onClose,
 }: OverlayHeaderProps) {
+  const { t } = useI18n();
   return (
     <div
       className={`hex-meta-header hex-drag-handle tb-overlay-header ${dragging ? "hex-dragging" : ""}`}
@@ -102,7 +105,7 @@ export function TeamBuilderOverlayHeader({
     >
       <div className="tb-overlay-title-row">
         <h2 className="hex-meta-title" style={{ margin: 0 }}>
-          Ghép bài Mùa 19
+          {t("tb.overlayTitle")}
         </h2>
         <ModeTabs enabledModes={enabledModes} mode={mode} compact onSwitchMode={onSwitchMode} />
       </div>
@@ -111,7 +114,7 @@ export function TeamBuilderOverlayHeader({
           type="button"
           className="hex-small-btn"
           onClick={onClose}
-          aria-label="Đóng bảng ghép bài"
+          aria-label={t("tb.closeOverlay")}
         >
           ✕
         </button>
@@ -159,12 +162,13 @@ export function TeamBuilderActionBar({
   onResetAll,
   onSolve,
 }: ActionBarProps) {
+  const { t } = useI18n();
   return (
     <>
       {!overlayMode && (
         <div className="tb-wb-top">
           <div className="tb-heading-group">
-            <h2 className="tb-title">Xưởng Ghép Bài</h2>
+            <h2 className="tb-title">{t("tb.title")}</h2>
             <p className="tb-subtitle" title={modeSubtitle}>{modeSubtitle}</p>
           </div>
           <ModeTabs enabledModes={enabledModes} mode={mode} onSwitchMode={onSwitchMode} />
@@ -172,7 +176,7 @@ export function TeamBuilderActionBar({
       )}
 
       <div className="tb-action-bar">
-        <div className="tb-level-strip" role="radiogroup" aria-label="Cấp độ đội hình">
+        <div className="tb-level-strip" role="radiogroup" aria-label={t("tb.levelStripAria")}>
           {levelChoices.map((lv) => (
             <button
               key={lv}
@@ -189,9 +193,9 @@ export function TeamBuilderActionBar({
 
         {mode === "smeech" && (
           <div className="tb-adv-row">
-            <span className="tb-field-label">Tộc cần bật</span>
+            <span className="tb-field-label">{t("tb.traitsNeeded")}</span>
             <Stepper
-              label="Tộc cần bật"
+              label={t("tb.traitsNeeded")}
               value={targetTraits}
               min={1}
               max={14}
@@ -202,8 +206,8 @@ export function TeamBuilderActionBar({
 
         {mode === "ladder" && (
           <div className="tb-adv-row">
-            <span className="tb-field-label">Mốc tộc</span>
-            <div className="tb-seg-group" role="group" aria-label="Mốc lõi Thứ Hạng Tộc Hệ">
+            <span className="tb-field-label">{t("tb.traitTier")}</span>
+            <div className="tb-seg-group" role="group" aria-label={t("tb.ladderTierGroupAria")}>
               {TRAIT_LADDER_MILESTONES.map((m) => (
                 <button
                   key={m}
@@ -221,9 +225,9 @@ export function TeamBuilderActionBar({
               onClick={onToggleTactician}
               aria-pressed={tacticianSlot}
             >
-              {tacticianSlot ? "✓ +1 Ô" : "+1 Ô"}
+              {tacticianSlot ? t("tb.tacticianActive") : t("tb.tacticianInactive")}
             </button>
-            <span className="tb-hint-text">{currentSlots} ô</span>
+            <span className="tb-hint-text">{t("tb.slotsCount", { slots: currentSlots })}</span>
           </div>
         )}
 
@@ -232,8 +236,8 @@ export function TeamBuilderActionBar({
             type="button"
             className="tb-btn tb-btn-ghost"
             onClick={onResetAll}
-            title="Đặt lại toàn bộ lựa chọn"
-            aria-label="Đặt lại toàn bộ lựa chọn"
+            title={t("tb.resetAll")}
+            aria-label={t("tb.resetAll")}
           >
             <IconReset />
           </button>
@@ -244,7 +248,7 @@ export function TeamBuilderActionBar({
             onClick={onSolve}
           >
             <IconSearchGrid />
-            <span>{solving ? "Đang tính..." : "Ghép đội hình"}</span>
+            <span>{solving ? t("tb.solving") : t("tb.buildTeam")}</span>
           </button>
         </div>
       </div>

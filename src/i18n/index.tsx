@@ -19,17 +19,49 @@ const DICT: Record<Locale, Record<string, string>> = {
   en,
 };
 
+type TranslateVars = Record<string, string | number>;
+
+function interpolate(text: string, vars?: TranslateVars): string {
+  if (!vars) return text;
+  let out = text;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.split(`{${k}}`).join(String(v));
+  }
+  return out;
+}
+
 interface I18nContextValue {
   locale: Locale;
   setLocale: (next: Locale) => void;
-  t: (key: string) => string;
+  t: (key: string, vars?: TranslateVars) => string;
+  /** Inline pair for text not in the locale JSON: Vietnamese first, English second. */
+  tx: (vi: string, en: string) => string;
 }
 
 const I18nContext = createContext<I18nContextValue>({
   locale: "en",
   setLocale: () => {},
-  t: (k) => DICT.en[k] ?? k,
+  t: (k, vars) => interpolate(DICT.en[k] ?? k, vars),
+  tx: (_vi, en) => en,
 });
+
+/**
+ * Dictionary lookup for non-React helpers. Reads the persisted/system locale at call time, so call
+ * it during render of a component that uses `useI18n()` and include `locale` in `useMemo` deps.
+ */
+export function tNow(key: string, vars?: TranslateVars): string {
+  const loc = resolveLocale();
+  return interpolate(DICT[loc][key] ?? DICT.en[key] ?? key, vars);
+}
+
+/**
+ * `tx` for non-React helpers. Reads the persisted/system locale at call time, so call it
+ * during render of a component that uses `useI18n()` (it re-renders on a language change)
+ * and include `locale` in any useMemo deps that capture its result.
+ */
+export function txNow(vi: string, en: string): string {
+  return resolveLocale() === "vi" ? vi : en;
+}
 
 /** Vietnamese when the OS/WebView prefers it, otherwise English. */
 export function detectSystemLocale(): Locale {
@@ -86,13 +118,19 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
   const t = useCallback(
-    (key: string) => DICT[locale][key] ?? DICT.en[key] ?? key,
+    (key: string, vars?: TranslateVars) =>
+      interpolate(DICT[locale][key] ?? DICT.en[key] ?? key, vars),
+    [locale]
+  );
+
+  const tx = useCallback(
+    (viText: string, enText: string) => (locale === "vi" ? viText : enText),
     [locale]
   );
 
   const value = useMemo(
-    () => ({ locale, setLocale, t }),
-    [locale, setLocale, t]
+    () => ({ locale, setLocale, t, tx }),
+    [locale, setLocale, t, tx]
   );
 
   return (
