@@ -26,23 +26,40 @@ interface I18nContextValue {
 }
 
 const I18nContext = createContext<I18nContextValue>({
-  locale: "vi",
+  locale: "en",
   setLocale: () => {},
-  t: (k) => DICT.vi[k] ?? k,
+  t: (k) => DICT.en[k] ?? k,
 });
 
-function readInitialLocale(): Locale {
+/** Vietnamese when the OS/WebView prefers it, otherwise English. */
+export function detectSystemLocale(): Locale {
+  try {
+    const prefs =
+      navigator.languages?.length ? navigator.languages : [navigator.language];
+    for (const tag of prefs) {
+      const base = tag?.toLowerCase().split(/[-_]/)[0];
+      if (base === "vi") return "vi";
+      if (base === "en") return "en";
+    }
+  } catch {
+    // ignore
+  }
+  return "en";
+}
+
+/** The user's saved choice wins; with none saved, follow the system language. */
+export function resolveLocale(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "vi" || saved === "en") return saved;
   } catch {
     // ignore
   }
-  return "vi";
+  return detectSystemLocale();
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(readInitialLocale);
+  const [locale, setLocaleState] = useState<Locale>(resolveLocale);
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
@@ -63,6 +80,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   const t = useCallback(
     (key: string) => DICT[locale][key] ?? DICT.en[key] ?? key,

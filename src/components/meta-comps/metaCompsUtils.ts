@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useI18n } from "../../i18n";
+import { resolveLocale, useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 
 export interface MetaCompBuild {
@@ -250,13 +250,9 @@ export function metatftIconUrl(folder: string, icon?: string | null): string | n
   return `https://cdn.metatft.com/file/metatft/${folder}/${icon.toLowerCase()}.png`;
 }
 
-/** Reads the UI locale the I18nProvider persisted; descriptions follow it. */
+/** Same locale the I18nProvider uses; descriptions follow it. */
 function readStoredLocale(): "vi" | "en" {
-  try {
-    return localStorage.getItem("hexforge_locale") === "en" ? "en" : "vi";
-  } catch {
-    return "vi";
-  }
+  return resolveLocale();
 }
 
 const STAT_LABELS: Record<string, [string, string]> = {
