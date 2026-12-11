@@ -31,7 +31,7 @@ export interface DDragonAsset {
   name: string;
   description?: string;
   tier?: number;
-  image?: { full?: string };
+  image?: { full?: string; icon?: string };
 }
 
 export interface ChampionLookupMeta {

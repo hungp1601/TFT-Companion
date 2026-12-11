@@ -5,6 +5,7 @@ import {
   MatchRoundAugmentPanel,
 } from "./round-detail/MatchRoundAugmentPanel";
 import { type ChartMode, MatchRoundChart } from "./round-detail/MatchRoundChart";
+import { MatchRoundDamagePanel } from "./round-detail/MatchRoundDamagePanel";
 import { IconChevronLeft, IconChevronRight } from "./icons";
 import {
   augmentMatchKey,
@@ -37,6 +38,7 @@ export type {
   MatchRoundSession,
   RoundAugmentChoice,
   RoundAugmentOption,
+  UnitDamageEntry,
 } from "./round-detail/roundDetailUtils";
 
 export function MatchRoundDetail({
@@ -458,6 +460,8 @@ export function MatchRoundDetail({
               onTogglePicked={(st, opt) => void handleTogglePickedAugment(st, opt)}
             />
           )}
+
+          <MatchRoundDamagePanel rounds={rounds} current={current} />
 
           {current.lobby_hp.length > 0 && (
             <div className="rh-lobby-table">

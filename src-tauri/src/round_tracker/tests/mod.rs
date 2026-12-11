@@ -1,8 +1,12 @@
 mod augment;
+mod augment_icon;
 mod gold_roll;
 mod hp;
 mod ocr;
 mod scenarios;
+mod unit_damage;
+#[cfg(target_os = "macos")]
+mod unit_damage_ocr;
 
 use crate::augment_scanner::{BoardOcrLine, DetectedAugmentSlot};
 

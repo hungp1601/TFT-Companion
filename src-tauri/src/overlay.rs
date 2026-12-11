@@ -393,6 +393,38 @@ fn get_cursor_pos(_scale: f64) -> Option<(i32, i32)> {
     None
 }
 
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
+}
+
+/// Left mouse button state: `(pressed now, seconds since the last left-button press)`.
+/// The second value lets a poller catch a click shorter than its polling interval
+/// (macOS only; `None` elsewhere).
+pub fn left_mouse_state() -> (bool, Option<f64>) {
+    #[cfg(target_os = "macos")]
+    {
+        // kCGEventSourceStateCombinedSessionState = 0, kCGMouseButtonLeft = 0, kCGEventLeftMouseDown = 1
+        unsafe {
+            let pressed = CGEventSourceButtonState(0, 0);
+            let secs = CGEventSourceSecondsSinceLastEventType(0, 1);
+            (pressed, if secs.is_finite() && secs >= 0.0 { Some(secs) } else { None })
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        let state = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16;
+        (state & 0x8000 != 0, None)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        (false, None)
+    }
+}
+
 /// Public one-shot cursor position in screen coordinates (logical points on macOS, physical px on Windows).
 pub fn get_cursor_screen_pos() -> Option<(i32, i32)> {
     #[cfg(target_os = "macos")]

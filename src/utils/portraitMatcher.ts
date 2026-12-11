@@ -5,8 +5,6 @@ interface ChampionFingerprint {
   rgb: Uint8Array; // 8 * 8 * 3 = 192 bytes
 }
 
-let cachedFingerprintsPromise: Promise<ChampionFingerprint[]> | null = null;
-
 function decodeBase64ToBytes(b64: string): Uint8Array | null {
   try {
     const bin = atob(b64);
@@ -83,9 +81,23 @@ function loadImageFingerprint(url: string, timeoutMs = 6000): Promise<Uint8Array
   });
 }
 
-function getChampionFingerprints(champions: BuilderChampion[]): Promise<ChampionFingerprint[]> {
-  if (cachedFingerprintsPromise) return cachedFingerprintsPromise;
-  cachedFingerprintsPromise = (async () => {
+const fingerprintCaches = new Map<string, Promise<ChampionFingerprint[]>>();
+
+/** Anything with an id and portrait art: Team Builder champions, or plain DDragon entries. */
+export interface PortraitRef {
+  id: string;
+  imageUrl?: string;
+  iconUrl?: string;
+}
+
+function getFingerprints(
+  cacheKey: string,
+  champions: PortraitRef[],
+  urlOf: (c: PortraitRef) => string | undefined
+): Promise<ChampionFingerprint[]> {
+  const cached = fingerprintCaches.get(cacheKey);
+  if (cached) return cached;
+  const promise = (async () => {
     const out: ChampionFingerprint[] = [];
     const CONCURRENCY = 10;
     let expected = 0;
@@ -93,9 +105,10 @@ function getChampionFingerprints(champions: BuilderChampion[]): Promise<Champion
       const batch = champions.slice(i, i + CONCURRENCY);
       const res = await Promise.all(
         batch.map(async (u) => {
-          if (!u.imageUrl) return null;
+          const url = urlOf(u);
+          if (!url) return null;
           expected++;
-          const rgb = await loadImageFingerprint(u.imageUrl);
+          const rgb = await loadImageFingerprint(url);
           return rgb ? { id: u.id, rgb } : null;
         })
       );
@@ -105,11 +118,16 @@ function getChampionFingerprints(champions: BuilderChampion[]): Promise<Champion
     }
     if (out.length === 0 || (expected > 0 && out.length < Math.ceil(expected * 0.5))) {
       // Allow retry if portrait loading failed or was heavily degraded (e.g. offline/flaky network)
-      cachedFingerprintsPromise = null;
+      fingerprintCaches.delete(cacheKey);
     }
     return out;
   })();
-  return cachedFingerprintsPromise;
+  fingerprintCaches.set(cacheKey, promise);
+  return promise;
+}
+
+function getChampionFingerprints(champions: BuilderChampion[]): Promise<ChampionFingerprint[]> {
+  return getFingerprints("splash", champions, (u) => u.imageUrl);
 }
 
 /** Lead over the runner-up a match needs: an empty slot is about as far from every portrait. */
@@ -160,4 +178,49 @@ export async function matchPortraitPatches(
   }
 
   return Array.from(matched);
+}
+
+/** Bytes compared per Damage Meter patch: the bottom row holds the star-level badge. */
+const METER_COMPARED_BYTES = 7 * 8 * 3;
+const METER_MAX_MEAN_DIFF = 40;
+const METER_MIN_MARGIN = 8;
+
+/**
+ * Identify each Round Tracker Damage Meter portrait (8x8 RGB, frame trimmed) against the square
+ * champion icons. Returns one champion id per patch, in order; null when unsure or blank.
+ * Measured at 2560x1440: right picks score 9-26 with a 15+ lead over the runner-up.
+ */
+export async function matchDamageMeterPortraits(
+  patchesBase64: string[],
+  champions: PortraitRef[]
+): Promise<(string | null)[]> {
+  if (patchesBase64.length === 0) return [];
+  const fingerprints = await getFingerprints("icon", champions, (u) => u.iconUrl);
+  if (fingerprints.length === 0) return patchesBase64.map(() => null);
+
+  return patchesBase64.map((b64) => {
+    const patch = b64 ? decodeBase64ToBytes(b64) : null;
+    if (!patch) return null;
+    let bestId: string | null = null;
+    let bestMad = Infinity;
+    let secondMad = Infinity;
+    for (const fp of fingerprints) {
+      let sum = 0;
+      for (let i = 0; i < METER_COMPARED_BYTES; i++) {
+        const d = patch[i] - fp.rgb[i];
+        sum += d < 0 ? -d : d;
+      }
+      const mad = sum / METER_COMPARED_BYTES;
+      if (mad < bestMad) {
+        secondMad = bestMad;
+        bestMad = mad;
+        bestId = fp.id;
+      } else if (mad < secondMad) {
+        secondMad = mad;
+      }
+    }
+    return bestId && bestMad < METER_MAX_MEAN_DIFF && secondMad - bestMad >= METER_MIN_MARGIN
+      ? bestId
+      : null;
+  });
 }

@@ -83,6 +83,18 @@ pub struct BoardOcrLine {
     pub confidence: f32,
 }
 
+/// A number read in the right-hand sidebar plus the 8x8 portrait fingerprint just left of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DamageMeterRow {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub h: f64,
+    /// Base64 8x8 RGB; empty when the portrait slot looked blank.
+    #[serde(default)]
+    pub patch: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoardOcrPayload {
     pub ok: bool,
@@ -90,6 +102,12 @@ pub struct BoardOcrPayload {
     pub lines: Vec<BoardOcrLine>,
     #[serde(default)]
     pub portrait_patches: Vec<String>,
+    /// Base64 RGB strip of picked-augment icons (see `round_tracker::augment_icon`).
+    #[serde(default)]
+    pub augment_strip: Option<String>,
+    /// Sidebar numbers with the portrait fingerprint left of each (see `round_tracker::unit_damage`).
+    #[serde(default)]
+    pub damage_rows: Vec<DamageMeterRow>,
     pub image_width: u32,
     pub image_height: u32,
     pub elapsed_ms: u64,
@@ -192,6 +210,8 @@ pub fn capture_tft_board_ocr_with_opts(
                 error: Some("Board capture OCR returned null".into()),
                 lines: vec![],
                 portrait_patches: vec![],
+                augment_strip: None,
+                damage_rows: Vec::new(),
                 image_width: 0,
                 image_height: 0,
                 elapsed_ms: 0,
@@ -209,6 +229,8 @@ pub fn capture_tft_board_ocr_with_opts(
                 error: Some(format!("Invalid board OCR JSON: {}", e)),
                 lines: vec![],
                 portrait_patches: vec![],
+                augment_strip: None,
+                damage_rows: Vec::new(),
                 image_width: 0,
                 image_height: 0,
                 elapsed_ms: 0,
@@ -227,6 +249,8 @@ pub fn capture_tft_board_ocr_with_opts(
             ),
             lines: vec![],
             portrait_patches: vec![],
+                augment_strip: None,
+                damage_rows: Vec::new(),
             image_width: 0,
             image_height: 0,
             elapsed_ms: 0,

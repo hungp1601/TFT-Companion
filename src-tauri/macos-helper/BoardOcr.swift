@@ -14,11 +14,26 @@ private struct BoardOcrLine: Codable {
     let confidence: Float
 }
 
+private struct DamageMeterRow: Codable {
+    let text: String
+    let x: Double
+    let y: Double
+    let h: Double
+    /// Base64 8x8 RGB (192 bytes) of the unit portrait; empty when the slot looked blank.
+    let patch: String
+}
+
 private struct BoardOcrOutput: Codable {
     let ok: Bool
     let error: String?
     let lines: [BoardOcrLine]
     let portrait_patches: [String]
+    /// Base64 RGB (AUGMENT_STRIP_W x AUGMENT_STRIP_H) of the picked-augment icon strip at the
+    /// top-left corner of the board; nil when not captured this tick.
+    var augment_strip: String? = nil
+    /// Numbers read in the right-hand sidebar, each with the portrait fingerprint just left of it.
+    /// Rust keeps them only under the Damage Meter's "Damage Dealt" header (see `unit_damage`).
+    var damage_rows: [DamageMeterRow] = []
     let image_width: Int
     let image_height: Int
     let elapsed_ms: Int
@@ -33,14 +48,99 @@ private func encodeBoardOcrOutput(_ out: BoardOcrOutput) -> UnsafeMutablePointer
     return strdup(str)
 }
 
+/// 8x8 RGB fingerprint (base64, 192 bytes) of a portrait crop; nil for a dark or flat slot.
+private func portraitFingerprint8x8(_ cropped: CGImage) -> String? {
+    var rgba = [UInt8](repeating: 0, count: 8 * 8 * 4)
+    let drawn: Bool = rgba.withUnsafeMutableBytes { buf in
+        guard let ptr = buf.baseAddress,
+              let ctx = CGContext(
+                  data: ptr,
+                  width: 8,
+                  height: 8,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 8 * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return false }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        return true
+    }
+    guard drawn else { return nil }
+
+    var sumLuma = 0.0
+    var sumSq = 0.0
+    var rgb = [UInt8](repeating: 0, count: 8 * 8 * 3)
+    for i in 0..<64 {
+        let r = rgba[i * 4]
+        let g = rgba[i * 4 + 1]
+        let b = rgba[i * 4 + 2]
+        rgb[i * 3] = r
+        rgb[i * 3 + 1] = g
+        rgb[i * 3 + 2] = b
+        let luma = 0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)
+        sumLuma += luma
+        sumSq += luma * luma
+    }
+    let mean = sumLuma / 64.0
+    let variance = (sumSq / 64.0) - (mean * mean)
+    if mean < 22.0 || variance < 180.0 {
+        return nil
+    }
+    return Data(rgb).base64EncodedString()
+}
+
+/// Bare damage figures as the Damage Meter prints them: "967", "1.666" (vi), "1,666" (en).
+private func looksLikeDamageNumber(_ text: String) -> Bool {
+    let t = text.trimmingCharacters(in: .whitespaces)
+    guard !t.isEmpty, t.count <= 7, let first = t.first, first.isNumber else { return false }
+    return t.allSatisfy { $0.isASCII && ($0.isNumber || $0 == "." || $0 == ",") }
+}
+
+/// Damage Meter rows (expanded panel): a 46px portrait frame (at 2560x1440) ends ~10px left of each
+/// damage number, its center ~6px below the number's center. The 4px inset drops the cost frame;
+/// matching stays right with the crop off by up to 2px.
+private func extractDamageMeterRows(_ image: CGImage, sidebarLines: [BoardOcrLine]) -> [DamageMeterRow] {
+    let imgW = Double(image.width)
+    let imgH = Double(image.height)
+    let uiH = min(imgH, imgW * (9.0 / 16.0))
+    let size = 0.032 * uiH
+    let gap = 0.0069 * uiH
+    let inset = 0.0028 * uiH
+    // Meter closed or on another tab: skip the crops (and the base64 Rust would only discard).
+    let headerVisible = sidebarLines.contains { line in
+        // Vision may emit decomposed diacritics: fold them before matching
+        let t = line.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        // "Gây Ra" also comes back as "Gầy Ka" on small windows
+        return t.contains("thuong gay") || t.contains("gay ra") || t.contains("dealt")
+    }
+    guard headerVisible else { return [] }
+    var rows: [DamageMeterRow] = []
+    for line in sidebarLines where looksLikeDamageNumber(line.text) {
+        let right = line.x * imgW - gap
+        let centerY = (line.y + line.h * 0.5) * imgH + 0.0042 * uiH
+        let rect = CGRect(
+            x: right - size + inset,
+            y: centerY - size * 0.5 + inset,
+            width: size - inset * 2,
+            height: size - inset * 2
+        )
+        var patch = ""
+        if rect.minX >= 0, rect.minY >= 0, rect.maxX <= imgW, rect.maxY <= imgH,
+           let cropped = image.cropping(to: rect),
+           let fp = portraitFingerprint8x8(cropped) {
+            patch = fp
+        }
+        rows.append(DamageMeterRow(text: line.text, x: line.x, y: line.y, h: line.h, patch: patch))
+    }
+    return rows
+}
+
 /// Extract 8x8 RGB fingerprints (base64-encoded 192 bytes each) from the right-side
 /// TFT Damage Meter portrait column (16:9 HUD safe-frame) to identify fielded champions
 /// during combat without OCR text.
 private func extractDamageMeterPortraitPatches(_ image: CGImage) -> [String] {
     var patches: [String] = []
-    let cs = CGColorSpaceCreateDeviceRGB()
-    let bytesPerRow = 8 * 4
-    var rgba = [UInt8](repeating: 0, count: 8 * 8 * 4)
 
     // Standard TFT 16:9 Damage Meter portrait column (left of lobby HP sidebar)
     let startY = 0.245
@@ -51,46 +151,55 @@ private func extractDamageMeterPortraitPatches(_ image: CGImage) -> [String] {
 
     for row in 0..<10 {
         let box = CropBox(x: boxX, y: startY + Double(row) * rowPitch, w: boxW, h: boxH)
-        guard let cropped = cropUiCentered(image, box: box) else { continue }
-        rgba.withUnsafeMutableBytes { buf in
-            guard let ptr = buf.baseAddress,
-                  let ctx = CGContext(
-                      data: ptr,
-                      width: 8,
-                      height: 8,
-                      bitsPerComponent: 8,
-                      bytesPerRow: bytesPerRow,
-                      space: cs,
-                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                  ) else { return }
-            ctx.interpolationQuality = .medium
-            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 8, height: 8))
-        }
-
-        // Skip dark/flat background slots where no damage meter row is rendered
-        var sumLuma = 0.0
-        var sumSq = 0.0
-        var rgb = [UInt8](repeating: 0, count: 8 * 8 * 3)
-        for i in 0..<64 {
-            let r = rgba[i * 4]
-            let g = rgba[i * 4 + 1]
-            let b = rgba[i * 4 + 2]
-            rgb[i * 3] = r
-            rgb[i * 3 + 1] = g
-            rgb[i * 3 + 2] = b
-            let luma = 0.299 * Double(r) + 0.587 * Double(g) + 0.114 * Double(b)
-            sumLuma += luma
-            sumSq += luma * luma
-        }
-        let mean = sumLuma / 64.0
-        let variance = (sumSq / 64.0) - (mean * mean)
-        if mean < 22.0 || variance < 180.0 {
-            continue
-        }
-
-        patches.append(Data(rgb).base64EncodedString())
+        guard let cropped = cropUiCentered(image, box: box),
+              let patch = portraitFingerprint8x8(cropped) else { continue }
+        patches.append(patch)
     }
     return patches
+}
+
+// Picked-augment icons sit on a dark plate at the top-left corner of the player's board, centered
+// around x=0.266, y=0.228 of the 16:9 frame (one ~0.0195-wide icon per augment, newest on the right).
+let AUGMENT_STRIP_W = 200
+let AUGMENT_STRIP_H = 78
+private let augmentStripBox = CropBox(x: 0.226, y: 0.198, w: 0.078, h: 0.054)
+
+private final class AugmentStripThrottle: @unchecked Sendable {
+    static let shared = AugmentStripThrottle()
+    private let lock = NSLock()
+    private var last = Date.distantPast
+    func shouldCapture(now: Date, minInterval: TimeInterval) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if now.timeIntervalSince(last) < minInterval { return false }
+        last = now
+        return true
+    }
+}
+
+/// Crop the picked-augment icon strip and return it as base64 RGB at a fixed size.
+private func extractAugmentStrip(_ image: CGImage) -> String? {
+    guard let cropped = cropUiCentered(image, box: augmentStripBox) else { return nil }
+    let w = AUGMENT_STRIP_W, h = AUGMENT_STRIP_H
+    var rgba = [UInt8](repeating: 0, count: w * h * 4)
+    let ok: Bool = rgba.withUnsafeMutableBytes { buf in
+        guard let ptr = buf.baseAddress,
+              let ctx = CGContext(
+                  data: ptr, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return false }
+        ctx.interpolationQuality = .high
+        ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    guard ok else { return nil }
+    var rgb = [UInt8](repeating: 0, count: w * h * 3)
+    for i in 0..<(w * h) {
+        rgb[i * 3] = rgba[i * 4]
+        rgb[i * 3 + 1] = rgba[i * 4 + 1]
+        rgb[i * 3 + 2] = rgba[i * 4 + 2]
+    }
+    return Data(rgb).base64EncodedString()
 }
 
 private func downscaleForOcr(_ image: CGImage, maxWidth: Int) -> CGImage {
@@ -125,6 +234,9 @@ private final class BoardOcrFastCache: @unchecked Sendable {
     private var stripLastRunAt: [Date] = [.distantPast, .distantPast, .distantPast, .distantPast, .distantPast]
     private var lastPatchesAt: Date = .distantPast
     private var lastPatches: [String] = []
+    /// Damage Meter rows cropped from the same frame strip 4's cached OCR lines came from: pairing
+    /// cached numbers with a newer frame's portraits would mismatch them while the meter re-sorts.
+    private var damageRows: [DamageMeterRow] = []
     private var cacheContextKey: String = ""
 
     func syncContext(_ key: String) {
@@ -136,6 +248,7 @@ private final class BoardOcrFastCache: @unchecked Sendable {
             stripLastRunAt = [.distantPast, .distantPast, .distantPast, .distantPast, .distantPast]
             lastPatchesAt = .distantPast
             lastPatches = []
+            damageRows = []
         }
         lock.unlock()
     }
@@ -168,6 +281,18 @@ private final class BoardOcrFastCache: @unchecked Sendable {
             return stripLines[idx]
         }
         return nil
+    }
+
+    func storeDamageRows(_ rows: [DamageMeterRow]) {
+        lock.lock()
+        damageRows = rows
+        lock.unlock()
+    }
+
+    func cachedDamageRows() -> [DamageMeterRow] {
+        lock.lock()
+        defer { lock.unlock() }
+        return damageRows
     }
 
     func storeStrip(_ idx: Int, hash: UInt64, lines: [BoardOcrLine], now: Date) {
@@ -272,6 +397,8 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
             let now = Date()
             let resultsLock = NSLock()
             var stripResults = Array(repeating: [BoardOcrLine](), count: hudStrips.count)
+            let sidebarStripIdx = 4
+            var freshDamageRows: [DamageMeterRow] = []
             var firstError: Error? = nil
 
             DispatchQueue.concurrentPerform(iterations: hudStrips.count) { idx in
@@ -283,6 +410,9 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                        let cached = BoardOcrFastCache.shared.lookupStrip(idx, hash: stripHash, minInterval: cfg.minInterval, now: now) {
                         resultsLock.lock()
                         stripResults[idx] = cached
+                        if idx == sidebarStripIdx {
+                            freshDamageRows = BoardOcrFastCache.shared.cachedDamageRows()
+                        }
                         resultsLock.unlock()
                         return
                     }
@@ -296,10 +426,18 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                             usesLanguageCorrection: false,
                             out: &stripOut
                         )
+                        let rows: [DamageMeterRow] = idx == sidebarStripIdx
+                            ? extractDamageMeterRows(image, sidebarLines: stripOut) : []
                         if useCache {
                             BoardOcrFastCache.shared.storeStrip(idx, hash: stripHash, lines: stripOut, now: now)
+                            if idx == sidebarStripIdx {
+                                BoardOcrFastCache.shared.storeDamageRows(rows)
+                            }
                         }
                         resultsLock.lock()
+                        if idx == sidebarStripIdx {
+                            freshDamageRows = rows
+                        }
                         stripResults[idx] = stripOut
                         resultsLock.unlock()
                     } catch {
@@ -338,12 +476,18 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                 BoardOcrFastCache.shared.storePatches(fresh, now: now)
                 patches = fresh
             }
+            let augmentStrip: String? =
+                (!burst && AugmentStripThrottle.shared.shouldCapture(now: now, minInterval: 1.0))
+                ? extractAugmentStrip(image) : nil
+            let damageRows = freshDamageRows
             let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
             return BoardOcrOutput(
                 ok: true,
                 error: nil,
                 lines: lines,
                 portrait_patches: patches,
+                augment_strip: augmentStrip,
+                damage_rows: damageRows,
                 image_width: image.width,
                 image_height: image.height,
                 elapsed_ms: elapsed
@@ -400,6 +544,7 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
             error: nil,
             lines: lines,
             portrait_patches: patches,
+            augment_strip: extractAugmentStrip(image),
             image_width: ocrImage.width,
             image_height: ocrImage.height,
             elapsed_ms: elapsed
