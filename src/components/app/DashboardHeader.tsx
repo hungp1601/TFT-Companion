@@ -30,10 +30,8 @@ export function DashboardHeader({
   const tftLoading = tftState === "searching";
 
   const tabs: { id: DashboardTab; label: string }[] = [
-    { id: "comps", label: t("nav.comps") },
+    { id: "rankings", label: t("nav.rankings") },
     ...(isTeamBuilderEnabled() ? [{ id: "builder" as const, label: t("nav.builder") }] : []),
-    { id: "items", label: t("nav.items") },
-    { id: "augments", label: t("nav.augments") },
     { id: "profile", label: t("nav.profile") },
     { id: "settings", label: t("nav.settings") },
   ];

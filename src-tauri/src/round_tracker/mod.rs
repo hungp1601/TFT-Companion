@@ -1,6 +1,7 @@
 mod augment;
 mod augment_icon;
 mod combat_board;
+mod hidden_players;
 mod live_client;
 mod persist;
 mod ocr;
@@ -110,9 +111,41 @@ struct ActiveTrackerState {
     augment_history: Vec<augment::OwnAugment>,
     /// Best Damage Meter reading of this round and the previous one.
     unit_damage: unit_damage::UnitDamageTracker,
+    /// Streamer-mode players read off the sidebar under their stand-in name.
+    hidden_players: hidden_players::HiddenPlayerTracker,
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
+
+/// Roster short of 8: add streamer-mode players under the stand-in name the sidebar shows (see
+/// `hidden_players`). The session is re-persisted on the next tick, and their HP read from then on.
+fn adopt_hidden_players(lines: &[augment_scanner::BoardOcrLine], lobby_players: &[String], self_short: &str, stage: &str) {
+    if lobby_players.len() >= 8 {
+        return;
+    }
+    let names = hidden_players::unknown_sidebar_names(lines, lobby_players, self_short);
+    if names.is_empty() {
+        return;
+    }
+    let Ok(mut guard) = ACTIVE_STATE.lock() else { return };
+    let Some(st) = guard.as_mut() else { return };
+    let self_short = st.self_short_name.clone();
+    let added = hidden_players::observe_hidden_names(
+        &mut st.hidden_players,
+        &mut st.lobby_players,
+        &self_short,
+        &names,
+        stage,
+    );
+    if !added.is_empty() {
+        st.session_persisted = false;
+        hlog!(
+            "RoundTracker: streamer-mode player(s) {:?} added from the sidebar (lobby={})",
+            added,
+            st.lobby_players.len()
+        );
+    }
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -242,6 +275,9 @@ async fn capture_round_tick_internal(
             let lv = extract_level(&p.lines);
             let xp = extract_xp(&p.lines);
             let shop = extract_shop_tokens(&p.lines);
+            if let Some(stage) = st.as_deref() {
+                adopt_hidden_players(&p.lines, &lobby_players, &self_short, stage);
+            }
             let (lhp, self_read, read_names) =
                 extract_lobby_hp_reading(&p.lines, &lobby_players, &self_short, &prev_lobby, st.as_deref());
             (st, opp, g, lv, xp, shop, lhp, self_read, read_names, p.portrait_patches)

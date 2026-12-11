@@ -1,4 +1,5 @@
-import { META_TIER_COLORS } from "../../styles/colorTokens";
+import { useEffect, useState } from "react";
+import { useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 
 export interface MetaCompBuild {
@@ -43,11 +44,42 @@ export interface ChampionLookupMeta {
 export interface TraitEffectTier {
   minUnits: number;
   style: number;
+  /** Rendered per-tier bonus text ("(4) 18% AP, 75% for Arcanists"). */
+  desc?: string;
 }
 
 export interface TraitLookupMeta {
   name: string;
   effects: TraitEffectTier[];
+  /** Rendered base description. */
+  desc?: string;
+  /** "origin" | "class" | "unique" | "" */
+  type?: string;
+  /** Keeps gaining power past its last breakpoint (e.g. Beach Pop). */
+  scaling?: boolean;
+  /** Champion apiNames carrying this trait, as MetaTFT lists them. */
+  units?: string[];
+}
+
+export interface ChampionAbility {
+  name: string;
+  /** Rendered description with star-scaled values ("25/38/124") and line breaks kept. */
+  desc: string;
+  icon: string | null;
+  mana?: number;
+  initialMana?: number;
+}
+
+export interface AugmentInfo {
+  name: string;
+  icon: string | null;
+  /** True when `icon` is MetaTFT's magenta mask texture and needs a CSS tint. */
+  iconMasked: boolean;
+  rarity: string;
+  /** Trait apiNames the augment belongs to (e.g. "DA_Arcanist19"). */
+  traits: string[];
+  /** MetaTFT manual tags: econ, items, combat, misc… */
+  tags: string[];
 }
 
 export interface DDragonAssets {
@@ -61,14 +93,11 @@ export interface DDragonAssets {
   traitMeta: Record<string, TraitLookupMeta>;
   itemDescs: Record<string, string>;
   augmentDescs: Record<string, string>;
+  abilities: Record<string, ChampionAbility>;
+  augments: Record<string, AugmentInfo>;
 }
 
-export function getCompTier(avg: number): { letter: string; color: string } {
-  if (avg <= 4.18) return { letter: "S", color: META_TIER_COLORS.S };
-  if (avg <= 4.38) return { letter: "A", color: META_TIER_COLORS.A };
-  if (avg <= 4.58) return { letter: "B", color: META_TIER_COLORS.B };
-  return { letter: "C", color: META_TIER_COLORS.C };
-}
+export { getCompTier } from "./compTier";
 
 export function cleanToken(raw: string): string {
   return raw
@@ -105,6 +134,7 @@ export async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>):
 
 // Module-level cache so Set 19 DDragon assets are fetched only once per session
 let cachedAssetsPromise: Promise<DDragonAssets> | null = null;
+let cachedAssetsLocale: "vi" | "en" | null = null;
 
 function cleanRole(raw?: string): string {
   if (!raw) return "";
@@ -124,8 +154,203 @@ export function stripTags(raw?: string): string {
     .trim();
 }
 
+type CurveRows = Record<string, Array<[number, number]>>;
+
+function formatTftNumber(v: number, percent: boolean): string {
+  const n = percent ? v * 100 : v;
+  const rounded = Math.abs(n) >= 10 ? Math.round(n) : Math.round(n * 10) / 10;
+  return `${rounded}${percent ? "%" : ""}`;
+}
+
+/** Value of a curve row at a star level (rows are [level, value] pairs, sparse). */
+function curveAt(rows: Array<[number, number]>, level: number): number | undefined {
+  let best: number | undefined;
+  for (const [lvl, val] of rows) {
+    if (lvl <= level) best = val;
+  }
+  return best ?? rows[0]?.[1];
+}
+
+/** Joins per-star values ("25/38/124"), collapsing them when they are all equal. */
+function joinStarValues(vals: Array<number | undefined>, percent: boolean): string {
+  const shown = vals.filter((v): v is number => typeof v === "number");
+  if (shown.length === 0) return "?";
+  const parts = shown.map((v) => formatTftNumber(v, percent));
+  return parts.every((p) => p === parts[0]) ? parts[0] : parts.join("/");
+}
+
+/**
+ * Renders MetaTFT lookup rich text (<TFTCurveTable/>, <TFTAttribute/>, <keyword>…</>)
+ * into plain text. `stars` picks levels: [1,2,3] for champions, [1] for items.
+ */
+export function renderTftText(
+  raw: string,
+  opts: {
+    curves?: CurveRows;
+    attributes?: Record<string, number[]>;
+    effects?: Record<string, unknown>;
+    stars?: number[];
+  } = {}
+): string {
+  const stars = opts.stars ?? [1];
+  const curves = opts.curves ?? {};
+  const attrs = opts.attributes ?? {};
+  let out = raw.replace(/<TFTCurveTable\b([^>]*)\/>/gi, (_m, attrStr: string) => {
+    const row = /row="([^"]+)"/i.exec(attrStr)?.[1] ?? "";
+    const percent = /format="percent"/i.test(attrStr);
+    const rows = curves[row];
+    if (!rows || rows.length === 0) return "";
+    // Trait tiers pin one curve column (column="2" = second breakpoint) instead of star levels.
+    const column = /column="(\d+)"/i.exec(attrStr)?.[1];
+    const levels = column ? [Number(column)] : stars;
+    const text = joinStarValues(levels.map((s) => curveAt(rows, s)), percent);
+    return /parens="true"/i.test(attrStr) ? `(${text})` : text;
+  });
+  out = out.replace(/<TFTAttribute\b([^>]*)\/>/gi, (_m, attrStr: string) => {
+    const id = /attributeID="([^"]+)"/i.exec(attrStr)?.[1] ?? "";
+    const vals = attrs[id];
+    if (!vals || vals.length === 0) return "";
+    // attributeValues are indexed by star level starting at 1★ (index 0).
+    return joinStarValues(stars.map((s) => vals[s - 1]), false);
+  });
+  if (opts.effects) {
+    for (const [ek, ev] of Object.entries(opts.effects)) {
+      if (typeof ev === "number" || typeof ev === "string") {
+        const escaped = ek.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        out = out.replace(new RegExp(`@${escaped}[^@]*@`, "gi"), String(ev));
+      }
+    }
+  }
+  return out
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\r\n|\r/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function toCurveRows(v: unknown): CurveRows {
+  const out: CurveRows = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [k, rows] of Object.entries(v as Record<string, unknown>)) {
+    if (Array.isArray(rows)) {
+      out[k] = rows.filter(
+        (r): r is [number, number] =>
+          Array.isArray(r) && typeof r[0] === "number" && typeof r[1] === "number"
+      );
+    }
+  }
+  return out;
+}
+
+export function metatftIconUrl(folder: string, icon?: string | null): string | null {
+  if (!icon) return null;
+  return `https://cdn.metatft.com/file/metatft/${folder}/${icon.toLowerCase()}.png`;
+}
+
+/** Reads the UI locale the I18nProvider persisted; descriptions follow it. */
+function readStoredLocale(): "vi" | "en" {
+  try {
+    return localStorage.getItem("hexforge_locale") === "en" ? "en" : "vi";
+  } catch {
+    return "vi";
+  }
+}
+
+const STAT_LABELS: Record<string, [string, string]> = {
+  ad: ["SMCK", "AD"],
+  ap: ["SMPT", "AP"],
+  armor: ["Giáp", "Armor"],
+  mr: ["Kháng Phép", "MR"],
+  health: ["Máu", "Health"],
+  as: ["Tốc Đánh", "Attack Speed"],
+  critchance: ["Tỉ Lệ Chí Mạng", "Crit Chance"],
+  mana: ["Năng Lượng", "Mana"],
+  manaregen: ["Hồi Năng Lượng", "Mana Regen"],
+  omnivamp: ["Hút Máu Toàn Phần", "Omnivamp"],
+  damageamp: ["Khuếch Đại ST", "Damage Amp"],
+  durability: ["Bền Bỉ", "Durability"],
+};
+
+function statLabel(icon: string, locale: "vi" | "en"): string {
+  const key = icon.split(",")[0].trim().replace(/^icon\./i, "").toLowerCase();
+  const pair = STAT_LABELS[key];
+  return pair ? pair[locale === "en" ? 1 : 0] : key;
+}
+
+const lookupInFlight = new Map<string, Promise<any>>();
+
+/**
+ * Fetches a MetaTFT Set 19 lookup (~1.3 MB). Concurrent callers share one request; the parsed
+ * JSON is not kept once it settles, so it does not stay resident after the loaders are done.
+ */
+/**
+ * Breakpoints for traits whose MetaTFT data has none (a single 0-unit effect). Beach Pop scales
+ * with every carrier (one more instrument each); 3 / 5 / 7 are its in-game effect levels.
+ */
+const TRAIT_BREAKPOINT_OVERRIDES: Record<string, { breakpoints: number[]; styles: number[]; scaling?: boolean }> = {
+  DA_OceanSong19: { breakpoints: [3, 5, 7], styles: [1, 3, 4], scaling: true },
+};
+
+/**
+ * MetaTFT trait effects sometimes carry broken rows (maxUnits below minUnits, e.g. True Damage
+ * "5-4" ×3, Pentakill / Heartsteel "7-6") that duplicate breakpoints and shift tier indices.
+ * Drops those, keeps one row per breakpoint, and applies TRAIT_BREAKPOINT_OVERRIDES.
+ * Mutates and returns the lookup so every consumer sees the same clean data.
+ */
+export function sanitizeLookupTraits(lookup: any): any {
+  for (const tr of lookup?.traits ?? []) {
+    if (!tr || !Array.isArray(tr.effects)) continue;
+    const override = TRAIT_BREAKPOINT_OVERRIDES[String(tr.apiName ?? "")];
+    if (override && !tr.effects.some((e: any) => Number(e?.minUnits) > 0)) {
+      const base = tr.effects[0] ?? {};
+      tr.effects = override.breakpoints.map((minUnits, i) => ({
+        ...base,
+        minUnits,
+        maxUnits: override.breakpoints[i + 1] ? override.breakpoints[i + 1] - 1 : 300,
+        style: override.styles[i] ?? 1,
+        // The source row is a placeholder ("Placeholder so validation lets me…"); the trait's
+        // base description already explains the effect.
+        desc: undefined,
+        variables: undefined,
+      }));
+      if (override.scaling) tr.scaling = true;
+      continue;
+    }
+    const byMin = new Map<number, any>();
+    for (const e of tr.effects) {
+      const min = Number(e?.minUnits);
+      const max = Number(e?.maxUnits);
+      if (!Number.isFinite(min)) continue;
+      if (Number.isFinite(max) && max < min) continue; // broken row
+      const prev = byMin.get(min);
+      if (!prev || (Number(e?.style) || 0) > (Number(prev?.style) || 0)) byMin.set(min, e);
+    }
+    tr.effects = Array.from(byMin.values()).sort((x, y) => Number(x.minUnits) - Number(y.minUnits));
+  }
+  return lookup;
+}
+
+export function fetchMetatftLookup(lang: "en_us" | "vi_vn"): Promise<any> {
+  const pending = lookupInFlight.get(lang);
+  if (pending) return pending;
+  const req = fetch(`https://data.metatft.com/lookups/TFTSet19_latest_${lang}.json`)
+    .then((r) => {
+      if (!r.ok) throw new Error(`Lookup HTTP ${r.status}`);
+      return r.json();
+    })
+    .then(sanitizeLookupTraits)
+    .finally(() => lookupInFlight.delete(lang));
+  lookupInFlight.set(lang, req);
+  return req;
+}
+
 function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
-  if (cachedAssetsPromise) return cachedAssetsPromise;
+  const locale = readStoredLocale();
+  if (cachedAssetsPromise && cachedAssetsLocale === locale) return cachedAssetsPromise;
+  cachedAssetsLocale = locale;
   cachedAssetsPromise = (async () => {
     let version = "16.23.1";
     try {
@@ -138,19 +363,36 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
     }
 
     const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/vi_VN`;
-    const [champRes, itemRes, traitRes, tacticianRes, lookupRes] = await Promise.all([
+    const [champRes, itemRes, traitRes, tacticianRes, lookupRes, augRes] = await Promise.all([
       fetch(`${base}/tft-champion.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-item.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-trait.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-tactician.json`).then((r) => r.json()).catch(() => ({ data: {} })),
-      fetch("https://data.metatft.com/lookups/TFTSet19_latest_en_us.json")
-        .then((r) => r.json())
-        .catch(() => ({ units: [] })),
+      fetchMetatftLookup(locale === "en" ? "en_us" : "vi_vn").catch(() =>
+        // The English lookup is the long-standing fallback when the localized one is missing.
+        fetchMetatftLookup("en_us").catch(() => ({ units: [] }))
+      ),
+      fetch(`${base}/tft-augments.json`).then((r) => r.json()).catch(() => ({ data: {} })),
     ]);
 
     const plannerCodes: Record<string, string> = {};
     const championMeta: Record<string, ChampionLookupMeta> = {};
+    const abilities: Record<string, ChampionAbility> = {};
     for (const u of lookupRes?.units ?? []) {
+      if (u?.apiName && u?.ability?.desc && !abilities[u.apiName]) {
+        const ab = u.ability;
+        abilities[u.apiName] = {
+          name: typeof ab.name === "string" ? ab.name : "",
+          desc: renderTftText(String(ab.desc), {
+            curves: toCurveRows(u.curveTable ?? u.curveValues),
+            attributes: ab.attributeValues ?? {},
+            stars: [1, 2, 3],
+          }),
+          icon: metatftIconUrl("champions", ab.icon),
+          mana: typeof u.stats?.mana === "number" ? u.stats.mana : undefined,
+          initialMana: typeof u.stats?.initialMana === "number" ? u.stats.initialMana : undefined,
+        };
+      }
       if (u?.apiName) {
         if (u?.code) {
           plannerCodes[u.apiName] = String(u.code).toLowerCase().padStart(3, "0");
@@ -163,47 +405,83 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       }
     }
 
+    // Localized MetaTFT lookup first: DDragon's vi_VN item descriptions are empty, which
+    // used to make every item tooltip fall back to the English lookup.
     const itemDescs: Record<string, string> = {};
     const ddItems: Record<string, DDragonAsset> = itemRes.data ?? {};
-    for (const [k, v] of Object.entries(ddItems)) {
-      if (v?.description) {
-        itemDescs[k] = stripTags(v.description);
-      }
-    }
     for (const it of lookupRes?.items ?? []) {
-      if (it?.apiName && !itemDescs[it.apiName] && it?.desc) {
-        itemDescs[it.apiName] = stripTags(it.desc);
+      if (!it?.apiName || itemDescs[it.apiName]) continue;
+      const curves = toCurveRows(it.curveTable ?? it.curveValues);
+      const stats = it.statLine
+        ? renderTftText(String(it.statLine).replace(/<TFTCurveTable\b([^>]*)icon="([^"]+)"([^>]*)\/>/gi,
+            (_m, a: string, icon: string, b: string) =>
+              `<TFTCurveTable${a}${b}/> ${statLabel(icon, locale)}  `), { curves })
+        : "";
+      const desc = it.desc ? renderTftText(String(it.desc), { curves, effects: it.effects }) : "";
+      const text = [stats, desc].filter(Boolean).join("\n");
+      if (text) itemDescs[it.apiName] = text;
+    }
+    for (const [k, v] of Object.entries(ddItems)) {
+      if (!itemDescs[k] && v?.description) {
+        itemDescs[k] = stripTags(v.description);
       }
     }
 
     const augmentDescs: Record<string, string> = {};
+    const augments: Record<string, AugmentInfo> = {};
+    const ddAugments: Record<string, DDragonAsset> = augRes?.data ?? {};
     for (const aug of lookupRes?.augments ?? []) {
+      if (aug?.apiName && !augments[aug.apiName]) {
+        // MetaTFT's raw augment textures are magenta masks (their site tints them in CSS);
+        // DDragon serves the finished, rarity-coloured icon, so prefer it.
+        const ddImg = ddAugments[aug.apiName]?.image?.full;
+        augments[aug.apiName] = {
+          name: typeof aug.name === "string" ? aug.name : cleanToken(aug.apiName),
+          icon: ddImg
+            ? hexAssetUrl(version, "tft-augment", ddImg)
+            : metatftIconUrl("augments", aug.icon),
+          iconMasked: !ddImg,
+          rarity: typeof aug.rarity === "string" ? aug.rarity : "",
+          traits: Array.isArray(aug.associatedTraits) ? aug.associatedTraits : [],
+          tags: Array.isArray(aug.manual_tags) ? aug.manual_tags : [],
+        };
+      }
       if (aug?.apiName && aug?.desc) {
-        let raw = String(aug.desc);
-        if (aug.effects && typeof aug.effects === "object") {
-          for (const [ek, ev] of Object.entries(aug.effects)) {
-            if (typeof ev === "number" || typeof ev === "string") {
-              const escaped = ek.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              raw = raw.replace(new RegExp(`@${escaped}[^@]*@`, "gi"), String(ev));
-            }
-          }
-        }
-        augmentDescs[aug.apiName] = stripTags(raw);
+        augmentDescs[aug.apiName] = renderTftText(String(aug.desc), {
+          curves: toCurveRows(aug.curveTable ?? aug.curveValues),
+          effects: aug.effects && typeof aug.effects === "object" ? aug.effects : undefined,
+        });
       }
     }
 
     const traitMeta: Record<string, TraitLookupMeta> = {};
     for (const tr of lookupRes?.traits ?? []) {
       if (tr?.apiName) {
+        const curves = toCurveRows(tr.curveTable ?? tr.curveValues);
         const effects: TraitEffectTier[] = Array.isArray(tr.effects)
           ? tr.effects.map((e: any) => ({
               minUnits: typeof e?.minUnits === "number" ? e.minUnits : 0,
               style: typeof e?.style === "number" ? e.style : 1,
+              desc:
+                typeof e?.desc === "string"
+                  ? renderTftText(e.desc, {
+                      curves,
+                      effects: e.variables && typeof e.variables === "object" ? e.variables : undefined,
+                    })
+                  : undefined,
             }))
           : [];
         traitMeta[tr.apiName] = {
           name: typeof tr.name === "string" ? tr.name : "",
           effects,
+          desc: typeof tr.desc === "string" ? renderTftText(tr.desc, { curves }) : undefined,
+          type: typeof tr.type === "string" ? tr.type : "",
+          scaling: tr.scaling === true,
+          units: Array.isArray(tr.units)
+            ? tr.units
+                .map((u: any) => (typeof u?.unit === "string" ? u.unit : ""))
+                .filter(Boolean)
+            : [],
         };
       }
     }
@@ -219,6 +497,8 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       traitMeta,
       itemDescs,
       augmentDescs,
+      abilities,
+      augments,
     };
     if (
       Object.keys(result.champions).length === 0 ||
@@ -236,6 +516,27 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
 
 export function loadDDragonAssets(): Promise<DDragonAssets> {
   return loadDDragonAssetsInternal();
+}
+
+let lastResolvedAssets: DDragonAssets | null = null;
+
+/** Shared, cached assets for components that only need lookups (ability tooltips etc.). */
+export function useDDragonAssets(): DDragonAssets | null {
+  const { locale } = useI18n();
+  const [assets, setAssets] = useState<DDragonAssets | null>(lastResolvedAssets);
+  useEffect(() => {
+    let alive = true;
+    loadDDragonAssets()
+      .then((a) => {
+        lastResolvedAssets = a;
+        if (alive) setAssets(a);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
+  return assets;
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

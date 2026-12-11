@@ -639,7 +639,6 @@
   color: var(--text-muted);
   font-weight: var(--weight-bold);
 }
-.rh-dmg-icon-pixel { image-rendering: pixelated; opacity: 0.8; }
 .rh-dmg-main {
   flex: 1 1 0;
   min-width: 0;
@@ -698,4 +697,11 @@
 @media (prefers-reduced-motion: reduce) {
   .rh-round-btn, .rh-aug-jump-btn, .rh-aug-option-btn, .rh-dmg-scope button { transition: none; }
 
+}
+
+// Augment options are read-only (hover for details): the tooltip wrapper must keep full width.
+.rh-aug-slot-col .hex-tooltip-wrap {
+  display: flex;
+  width: 100%;
+  min-width: 0;
 }

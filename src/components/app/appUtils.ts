@@ -1,7 +1,7 @@
 import { isTauri } from "../../utils/tauri";
 export { isTauri };
 
-export type DashboardTab = "comps" | "builder" | "items" | "augments" | "profile" | "settings";
+export type DashboardTab = "rankings" | "builder" | "profile" | "settings";
 
 export interface PlayerInfo {
   puuid: string;

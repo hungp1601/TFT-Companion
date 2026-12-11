@@ -17,6 +17,8 @@ import type {
 } from "./solverTypes";
 
 const TRAIT_TIER_WEIGHTS = [1.0, 2.4, 3.8, 5.5, 7.0];
+/** Strength per carrier past the last breakpoint of a scaling trait (e.g. Beach Pop). */
+const SCALING_EXTRA_WEIGHT = 1.0;
 const CARRY_COST_BONUS = [0, 0, 0.5, 2.0, 5.0, 7.0];
 const JAZZ_TIER_MULT = [0.9, 1.4, 1.9];
 const COST_CURVE = [
@@ -48,9 +50,15 @@ export interface FastUnit {
 export interface FastEvalCtx {
   numTraits: number;
   breakpoints: number[][];
+  /** 1 for traits that keep scaling past their last breakpoint. */
+  scaling: Uint8Array;
   jazzIdx: number;
   emblemBase: Int32Array;
+  /** Trait indices with at least one emblem held. */
+  emblemTraitIdx: number[];
   counts: Int32Array;
+  /** Scratch: champions on the board carrying each trait (emblem holders must lack it). */
+  unitHas: Int32Array;
   effMinTank: number;
   effMinDame: number;
   requireMainTank4: boolean;
@@ -78,6 +86,7 @@ export function createFastEvalCtx(
 ): { ctx: FastEvalCtx; traitIndexMap: Map<string, number> } {
   const traitIndexMap = new Map<string, number>();
   const breakpoints: number[][] = [];
+  const scaling: number[] = [];
   let jazzIdx = -1;
 
   for (const tr of Object.values(dataset.traits)) {
@@ -85,6 +94,7 @@ export function createFastEvalCtx(
     const idx = breakpoints.length;
     traitIndexMap.set(tr.id, idx);
     breakpoints.push(tr.breakpoints);
+    scaling.push(tr.scaling ? 1 : 0);
     if (tr.id === TRAIT_ID_JAZZ) jazzIdx = idx;
   }
 
@@ -94,14 +104,21 @@ export function createFastEvalCtx(
     const idx = traitIndexMap.get(tid);
     if (idx !== undefined) emblemBase[idx]++;
   }
+  const emblemTraitIdx: number[] = [];
+  emblemBase.forEach((n, t) => {
+    if (n > 0) emblemTraitIdx.push(t);
+  });
 
   return {
     ctx: {
       numTraits,
       breakpoints,
+      scaling: Uint8Array.from(scaling),
       jazzIdx,
       emblemBase,
+      emblemTraitIdx,
       counts: new Int32Array(numTraits),
+      unitHas: new Int32Array(numTraits),
       effMinTank: Math.min(input.minTank, Math.floor(slots / 2)),
       effMinDame: Math.min(input.minDame, Math.floor(slots / 2)),
       requireMainTank4,
@@ -173,7 +190,9 @@ export function compileFastUnit(
 
 export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResult {
   const counts = ctx.counts;
-  counts.set(ctx.emblemBase);
+  const unitHas = ctx.unitHas;
+  counts.fill(0);
+  unitHas.fill(0);
 
   let tankCount = 0;
   let dameCount = 0;
@@ -224,7 +243,14 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     const tDelta = u.traitDelta;
     for (let j = 0; j < tIdx.length; j++) {
       counts[tIdx[j]] += tDelta[j];
+      unitHas[tIdx[j]]++;
     }
+  }
+
+  // An emblem only counts when a champion without the trait can hold it.
+  for (const t of ctx.emblemTraitIdx) {
+    const free = board.length - unitHas[t];
+    if (free > 0) counts[t] += ctx.emblemBase[t] < free ? ctx.emblemBase[t] : free;
   }
 
   let activeTraitCount = 0;
@@ -245,6 +271,10 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     }
     activeTraitCount++;
     traitTierBonus += TRAIT_TIER_WEIGHTS[tierIdx < 5 ? tierIdx : 4];
+    // Scaling traits keep gaining power past their last breakpoint.
+    if (ctx.scaling[t] && tierIdx === bp.length - 1) {
+      traitTierBonus += (cnt - bp[tierIdx]) * SCALING_EXTRA_WEIGHT;
+    }
     if (t === ctx.jazzIdx) {
       jazzCount = cnt;
       jazzTierIdx = tierIdx;
@@ -314,9 +344,7 @@ export function buildSolvedTeam(
   fallbackMainTank: boolean
 ): SolvedTeam {
   const traitCounts: Record<string, number> = {};
-  for (const tid of input.emblemTraitIds) {
-    traitCounts[tid] = (traitCounts[tid] ?? 0) + 1;
-  }
+  const unitHas: Record<string, number> = {};
 
   let tankCount = 0;
   let dameCount = 0;
@@ -346,6 +374,7 @@ export function buildSolvedTeam(
     for (const tid of u.traits) {
       const delta = tid === TRAIT_ID_KDA ? input.kdaStars : 1;
       traitCounts[tid] = (traitCounts[tid] ?? 0) + delta;
+      unitHas[tid] = (unitHas[tid] ?? 0) + 1;
     }
     if (collabSet.has(u.id)) {
       collabCount++;
@@ -353,6 +382,14 @@ export function buildSolvedTeam(
         traitCounts[TRAIT_ID_COLLAB] = (traitCounts[TRAIT_ID_COLLAB] ?? 0) + 1;
       }
     }
+  }
+
+  // Same rule as evaluateBoardFast: an emblem needs a holder without the trait.
+  const emblemsByTrait: Record<string, number> = {};
+  for (const tid of input.emblemTraitIds) emblemsByTrait[tid] = (emblemsByTrait[tid] ?? 0) + 1;
+  for (const [tid, n] of Object.entries(emblemsByTrait)) {
+    const free = Math.max(0, board.length - (unitHas[tid] ?? 0));
+    if (free > 0) traitCounts[tid] = (traitCounts[tid] ?? 0) + Math.min(n, free);
   }
 
   const activeTraits: ActiveTraitSummary[] = [];

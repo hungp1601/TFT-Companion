@@ -219,7 +219,12 @@
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
   border-radius: 4px;
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 6px;
   font-size: var(--text-sm);
   cursor: pointer;
 }

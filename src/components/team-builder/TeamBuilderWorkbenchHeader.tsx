@@ -3,6 +3,7 @@ import { TRAIT_LADDER_MILESTONES } from "../../data/teamBuilderData";
 import type { BuilderMode } from "../../utils/teamBuilderSolver";
 import {
   IconCollab,
+  IconEmblem,
   IconLadder,
   IconReset,
   IconSearchGrid,
@@ -10,14 +11,17 @@ import {
   Stepper,
 } from "./teamBuilderControls";
 
+/** Builder modes plus the Emblem Flex workspace, which has its own solver and controls. */
+export type WorkspaceMode = BuilderMode | "flex";
+
 interface ModeTabsProps {
   enabledModes: BuilderMode[];
-  mode: BuilderMode;
+  mode: WorkspaceMode;
   compact?: boolean;
-  onSwitchMode: (mode: BuilderMode) => void;
+  onSwitchMode: (mode: WorkspaceMode) => void;
 }
 
-function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTabsProps) {
+export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTabsProps) {
   return (
     <div
       className={compact ? "tb-mode-tabs tb-mode-tabs-compact" : "tb-mode-tabs"}
@@ -60,16 +64,26 @@ function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTab
           <span>{compact ? "Collab" : "Ghép Collab"}</span>
         </button>
       )}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mode === "flex"}
+        className={`tb-mode-tab ${!compact && mode === "flex" ? "tb-mode-tab-active" : ""}`}
+        onClick={() => onSwitchMode("flex")}
+      >
+        <IconEmblem />
+        <span>Flex ấn</span>
+      </button>
     </div>
   );
 }
 
 interface OverlayHeaderProps {
   enabledModes: BuilderMode[];
-  mode: BuilderMode;
+  mode: WorkspaceMode;
   dragging: boolean;
   onPointerDown: PointerEventHandler<HTMLDivElement>;
-  onSwitchMode: (mode: BuilderMode) => void;
+  onSwitchMode: (mode: WorkspaceMode) => void;
   onClose?: () => void;
 }
 
@@ -118,7 +132,7 @@ interface ActionBarProps {
   currentSlots: number;
   solving: boolean;
   canSolve: boolean;
-  onSwitchMode: (mode: BuilderMode) => void;
+  onSwitchMode: (mode: WorkspaceMode) => void;
   onLevelChange: (lv: number) => void;
   onTargetTraitsChange: (val: number) => void;
   onToggleTactician: () => void;
@@ -151,7 +165,7 @@ export function TeamBuilderActionBar({
         <div className="tb-wb-top">
           <div className="tb-heading-group">
             <h2 className="tb-title">Xưởng Ghép Bài</h2>
-            <p className="tb-subtitle">{modeSubtitle}</p>
+            <p className="tb-subtitle" title={modeSubtitle}>{modeSubtitle}</p>
           </div>
           <ModeTabs enabledModes={enabledModes} mode={mode} onSwitchMode={onSwitchMode} />
         </div>

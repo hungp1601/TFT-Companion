@@ -1,6 +1,7 @@
 mod augment;
 mod augment_icon;
 mod gold_roll;
+mod hidden_players;
 mod hp;
 mod ocr;
 mod scenarios;

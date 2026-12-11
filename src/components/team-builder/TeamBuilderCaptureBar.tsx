@@ -148,6 +148,7 @@ export function TeamBuilderCaptureBar({
                 <ChampionTile
                   key={uid}
                   name={u.name}
+                  apiName={uid}
                   cost={u.cost}
                   imageUrl={u.imageUrl}
                   tags={u.traits}
@@ -191,6 +192,7 @@ export function TeamBuilderCaptureBar({
                 <ChampionTile
                   key={uid}
                   name={u.name}
+                  apiName={uid}
                   cost={u.cost}
                   imageUrl={u.imageUrl}
                   tags={u.traits}
@@ -224,6 +226,7 @@ export function TeamBuilderCaptureBar({
                 <ChampionTile
                   key={uid}
                   name={u.name}
+                  apiName={uid}
                   cost={u.cost}
                   imageUrl={u.imageUrl}
                   tags={u.traits}

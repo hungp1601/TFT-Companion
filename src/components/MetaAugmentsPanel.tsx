@@ -5,6 +5,7 @@ import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { META_TIER_COLORS } from "../styles/colorTokens";
+import { IconClose } from "./icons";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -36,14 +37,17 @@ export function MetaAugmentsPanel({
   const [search, setSearch] = useState("");
   const [selectedTier, setSelectedTier] = useState<string>("All");
   const [syncing, setSyncing] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [syncError, setSyncError] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
   const loadAugments = async () => {
     try {
       const data = await invokeCmd<MetaAugmentRow[]>("get_meta_augments");
       setAugments(data ?? []);
+      setLoadState("ready");
     } catch {
-      // Not in Tauri or empty
+      setLoadState("error");
     }
   };
 
@@ -52,9 +56,11 @@ export function MetaAugmentsPanel({
     const safeLoadAugments = async () => {
       try {
         const data = await invokeCmd<MetaAugmentRow[]>("get_meta_augments");
-        if (alive) setAugments(data ?? []);
+        if (!alive) return;
+        setAugments(data ?? []);
+        setLoadState("ready");
       } catch {
-        // Not in Tauri or empty
+        if (alive) setLoadState("error");
       }
     };
     void safeLoadAugments();
@@ -75,11 +81,12 @@ export function MetaAugmentsPanel({
 
   const handleRefresh = async () => {
     setSyncing(true);
+    setSyncError(null);
     try {
       await invokeCmd("sync_meta_data");
       await loadAugments();
-    } catch {
-      // ignore
+    } catch (e) {
+      setSyncError(t("meta.syncFailed").replace("{err}", String(e)));
     } finally {
       setSyncing(false);
     }
@@ -125,6 +132,11 @@ export function MetaAugmentsPanel({
           <h3 className="hex-meta-title">
             {t("augments.title")} ({augments.length})
           </h3>
+          {syncError && !overlayMode && (
+            <div className="hex-meta-status hex-meta-status-error" role="alert">
+              {syncError}
+            </div>
+          )}
         </div>
         <div className="hex-meta-actions">
           <input
@@ -138,7 +150,7 @@ export function MetaAugmentsPanel({
             autoFocus={overlayMode}
           />
           {!overlayMode && (
-            <button className="hex-small-btn" onClick={handleRefresh} disabled={syncing}>
+            <button type="button" className="hex-small-btn" onClick={handleRefresh} disabled={syncing}>
               {syncing ? t("action.syncing") : t("action.refresh")}
             </button>
           )}
@@ -147,20 +159,22 @@ export function MetaAugmentsPanel({
               type="button"
               className="hex-augment-close"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={t("action.close")}
+              title={t("action.close")}
             >
-              ✕
+              <IconClose />
             </button>
           )}
         </div>
       </div>
 
-      <div className="hex-item-type-tabs">
+      <div className="hex-item-type-tabs" role="group" aria-label={t("augments.tierFilterLabel")}>
         {["All", ...TIERS].map((tierKey) => (
           <button
             key={tierKey}
             type="button"
             className={`hex-type-tab ${selectedTier === tierKey ? "hex-type-tab-active" : ""}`}
+            aria-pressed={selectedTier === tierKey}
             onClick={() => setSelectedTier(tierKey)}
           >
             {tierKey === "All" ? t("items.typeAll") : `Tier ${tierKey}`}
@@ -169,7 +183,15 @@ export function MetaAugmentsPanel({
       </div>
 
       {augments.length === 0 ? (
-        <div className="hex-meta-empty">{t("augments.empty")}</div>
+        <div className="hex-meta-empty" role="status">
+          {loadState === "loading"
+            ? t("meta.loading")
+            : loadState === "error"
+              ? t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")
+              : t("augments.empty")}
+        </div>
+      ) : grouped.length === 0 ? (
+        <div className="hex-meta-empty" role="status">{t("augments.noMatches")}</div>
       ) : (
         <div className={`hex-augments-board ${overlayMode ? "hex-augments-overlay-scroll" : ""}`}>
           {grouped.map((group) => {

@@ -78,6 +78,16 @@ export interface SwapSuggestion {
   resultingUnitIds: string[];
 }
 
+/** Locked (captured / owned) units whose removal lets the solver reach more traits. */
+export interface RemovalSuggestion {
+  remove: BuilderChampion[];
+  /** Most active traits found once these units are freed. */
+  reachableTraits: number;
+  meetsGoal: boolean;
+  /** Owned list after the removal, ready to re-solve with. */
+  resultingIncludeIds: string[];
+}
+
 export interface RoadmapStep {
   level: number;
   slots: number;

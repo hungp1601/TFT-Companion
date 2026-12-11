@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { GameTooltip } from "../GameTooltip";
+import { loadDDragonAssets } from "../meta-comps/metaCompsUtils";
+import { META_TIER_COLORS } from "../../styles/colorTokens";
 import {
   cleanAugmentToken,
   IconArrowDown,
@@ -104,15 +107,31 @@ interface MatchRoundAugmentPanelProps {
   stage: string;
   augment: ResolvedAugmentView;
   augmentIconMap?: Record<string, string>;
-  onTogglePicked: (stage: string, opt: RoundAugmentOption) => void;
+}
+
+/** Augment descriptions (DDragon), loaded once for the tooltips. */
+function useAugmentDescs(): Record<string, string> {
+  const [descs, setDescs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    loadDDragonAssets()
+      .then((dd) => {
+        if (alive) setDescs(dd.augmentDescs ?? {});
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return descs;
 }
 
 export function MatchRoundAugmentPanel({
   stage,
   augment,
   augmentIconMap,
-  onTogglePicked,
 }: MatchRoundAugmentPanelProps) {
+  const augmentDescs = useAugmentDescs();
   const slotColumns = useMemo(() => {
     if (augment.offered.length === 0) return [];
     const cols: RoundAugmentOption[][] = [[], [], []];
@@ -126,8 +145,9 @@ export function MatchRoundAugmentPanel({
     return cols;
   }, [augment]);
 
-  // Pick confirmed by Riot match history is authoritative: lock the panel so it can't be changed.
-  const locked = augment.pickedSource === "riot_api" && Boolean(augment.pickedApiName);
+  // The pick comes from the board / match history, never from a click here: options are
+  // read-only, hovering one shows its details.
+  const confirmed = augment.pickedSource === "riot_api" && Boolean(augment.pickedApiName);
 
   const pickedOutsideScan =
     Boolean(augment.pickedDisplayName) &&
@@ -149,7 +169,7 @@ export function MatchRoundAugmentPanel({
             <>
               {augment.offered.length} lõi xuất hiện
               {augment.rerollCount > 0 ? ` · ${augment.rerollCount} lần roll` : ""}
-              {locked ? " · Đã xác nhận từ lịch sử trận" : " · Bấm lõi để đánh dấu đã chọn"}
+              {confirmed ? " · Đã xác nhận từ lịch sử trận" : " · Rê chuột vào lõi để xem chi tiết"}
             </>
           ) : (
             "Xác nhận từ lịch sử trận"
@@ -185,46 +205,48 @@ export function MatchRoundAugmentPanel({
                           <span>Roll {opt.roll_step ?? optIdx}</span>
                         </span>
                       )}
-                      <button
-                        type="button"
-                        aria-pressed={isPicked}
-                        disabled={locked}
-                        className={`rh-aug-option-btn ${isPicked ? "rh-aug-option-picked" : ""} ${locked ? "rh-aug-option-locked" : ""}`}
-                        onClick={() => {
-                          if (!locked) onTogglePicked(stage, opt);
+                      <GameTooltip
+                        data={{
+                          title: displayName,
+                          subtitle:
+                            opt.name_en && opt.name_en !== displayName ? opt.name_en : undefined,
+                          badge: opt.tier && opt.tier !== "?" ? `Tier ${opt.tier}` : undefined,
+                          badgeColor: opt.tier ? META_TIER_COLORS[opt.tier] : undefined,
+                          icon: optIconUrl,
+                          tags: [
+                            ...(opt.rarity && opt.rarity !== "Unknown" ? [opt.rarity] : []),
+                            ...(isPicked ? [srcNote ? `Đã chọn (${srcNote})` : "Đã chọn"] : []),
+                          ],
+                          description: augmentDescs[opt.api_name] || undefined,
                         }}
-                        title={
-                          locked
-                            ? isPicked
-                              ? `Đã chọn: ${displayName} (xác nhận từ lịch sử trận)`
-                              : displayName
-                            : isPicked
-                            ? `Đã chọn: ${displayName}${srcNote ? ` (${srcNote})` : ""} — bấm lại để bỏ chọn`
-                            : `${displayName}${opt.tier && opt.tier !== "?" ? ` · Tier ${opt.tier}` : ""} — bấm để đánh dấu là lõi đã chọn`
-                        }
                       >
-                        <span className="rh-aug-option-main">
-                          <AugmentIconBadge
-                            iconUrl={optIconUrl}
-                            rarity={opt.rarity}
-                            size="md"
-                            alt={displayName}
-                          />
-                          <span className="rh-aug-option-name">{displayName}</span>
-                        </span>
-                        <span className="rh-aug-option-right">
-                          {opt.tier && opt.tier !== "?" && (
-                            <span className={`rh-aug-tier-tag rh-aug-tier-${opt.tier}`}>
-                              {opt.tier}
-                            </span>
-                          )}
-                          {isPicked && (
-                            <span className="rh-aug-picked-check" aria-label="Đã chọn">
-                              <IconCheck />
-                            </span>
-                          )}
-                        </span>
-                      </button>
+                        <div
+                          className={`rh-aug-option-btn rh-aug-option-locked ${isPicked ? "rh-aug-option-picked" : ""}`}
+                          aria-label={isPicked ? `${displayName} (đã chọn)` : displayName}
+                        >
+                          <span className="rh-aug-option-main">
+                            <AugmentIconBadge
+                              iconUrl={optIconUrl}
+                              rarity={opt.rarity}
+                              size="md"
+                              alt={displayName}
+                            />
+                            <span className="rh-aug-option-name">{displayName}</span>
+                          </span>
+                          <span className="rh-aug-option-right">
+                            {opt.tier && opt.tier !== "?" && (
+                              <span className={`rh-aug-tier-tag rh-aug-tier-${opt.tier}`}>
+                                {opt.tier}
+                              </span>
+                            )}
+                            {isPicked && (
+                              <span className="rh-aug-picked-check" aria-label="Đã chọn">
+                                <IconCheck />
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </GameTooltip>
                     </div>
                   );
                 })

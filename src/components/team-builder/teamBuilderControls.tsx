@@ -46,6 +46,13 @@ export const IconCollab = () => (
   </svg>
 );
 
+export const IconEmblem = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 2 20 6.5v11L12 22l-8-4.5v-11z" />
+    <path d="M12 7.5 13.4 10.4 16.5 10.8 14.2 13 14.8 16.1 12 14.6 9.2 16.1 9.8 13 7.5 10.8 10.6 10.4z" />
+  </svg>
+);
+
 export const IconCapture = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 7V5a2 2 0 0 1 2-2h2" />
@@ -165,6 +172,7 @@ export function ChampionPicker({
               <ChampionTile
                 key={uid}
                 name={u.name}
+                apiName={uid}
                 cost={u.cost}
                 imageUrl={u.imageUrl}
                 tags={u.traits}

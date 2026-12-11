@@ -51,12 +51,21 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
 }
+// Tabs keep one fixed spot whatever the mode: the subtitle (whose length differs per mode)
+// is clipped to one line instead of pushing the tabs onto a new row.
 .tb-wb-top {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
+  .tb-subtitle {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 720px) {
+  .tb-wb-top { grid-template-columns: minmax(0, 1fr); }
 }
 .tb-wb-capture-row {
   display: flex;
@@ -90,7 +99,8 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.tb-card-hex {
+// Doubled class: `.tb-card` is declared further down and would otherwise reset this to a column.
+.tb-card.tb-card-hex {
   flex-direction: row;
   align-items: stretch;
   gap: 0;
@@ -810,10 +820,14 @@
 }
 .tb-swap-pair {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
+  min-width: 0;
   font-size: var(--text-sm);
+  .tb-pill, .tb-count-pill { white-space: nowrap; }
 }
+.tb-swap-card > .tb-btn { flex-shrink: 0; white-space: nowrap; }
 .tb-results-list {
   display: flex;
   flex-direction: column;
@@ -989,6 +1003,16 @@
   object-fit: contain;
   filter: brightness(1.15);
 }
+.tb-trait-count { font-variant-numeric: tabular-nums; }
+.tb-trait-style-off { opacity: 0.55; }
+.tb-trait-emblem {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+}
 :root[data-theme="light"] .tb-emblem-btn {
   background: var(--bg-emblem-chip);
   border-color: var(--border-strong);
@@ -1125,4 +1149,28 @@
     background: var(--trait-#{$name}-bg);
     color: var(--trait-#{$name}-text);
   }
+}
+
+// ── Emblem flex workspace ────────────────────────────────────────────────
+.tb-results-stale { opacity: 0.6; transition: opacity 0.15s; }
+
+// Shown when no solved board reaches the trait target (Smeech / Thứ Hạng Tộc Hệ).
+.tb-goal-warning {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3);
+  border: 1px solid var(--status-danger-border);
+  border-left: 3px solid var(--status-danger);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-soft);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.tb-goal-warning-title {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-sm);
+  font-weight: 700;
 }

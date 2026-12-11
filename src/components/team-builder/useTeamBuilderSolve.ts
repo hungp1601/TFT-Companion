@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
 import {
   buildLevelRoadmap,
+  computeRemovalSuggestions,
   computeSwapSuggestions,
   solveTeams,
+  type RemovalSuggestion,
   type RoadmapStep,
   type SolvedTeam,
   type SolverInput,
@@ -21,16 +23,19 @@ export function useTeamBuilderSolve(
   const [solving, setSolving] = useState(false);
   const [results, setResults] = useState<SolvedTeam[] | null>(null);
   const [swaps, setSwaps] = useState<SwapSuggestion[]>([]);
+  const [removals, setRemovals] = useState<RemovalSuggestion[] | null>(null);
+  const [removalsLoading, setRemovalsLoading] = useState(false);
   const [roadmaps, setRoadmaps] = useState<Record<string, RoadmapStep[]>>({});
   const [openRoadmapId, setOpenRoadmapId] = useState<string | null>(null);
 
   const solveTimerRef = useRef<number | null>(null);
   const roadmapTimerRef = useRef<number | null>(null);
+  const removalTimerRef = useRef<number | null>(null);
   const solveGenRef = useRef(0);
   const lastSolvedInputRef = useRef<SolverInput | null>(null);
 
   const clearTimers = () => {
-    for (const ref of [solveTimerRef, roadmapTimerRef]) {
+    for (const ref of [solveTimerRef, roadmapTimerRef, removalTimerRef]) {
       if (ref.current !== null) {
         window.clearTimeout(ref.current);
         ref.current = null;
@@ -53,6 +58,8 @@ export function useTeamBuilderSolve(
     setSolving(false);
     setResults(null);
     setSwaps([]);
+    setRemovals(null);
+    setRemovalsLoading(false);
     setOpenRoadmapId(null);
     setRoadmaps({});
   };
@@ -64,6 +71,8 @@ export function useTeamBuilderSolve(
     clearTimers();
     const gen = ++solveGenRef.current;
     setSolving(true);
+    setRemovals(null);
+    setRemovalsLoading(false);
     setOpenRoadmapId(null);
     setRoadmaps({});
     solveTimerRef.current = window.setTimeout(() => {
@@ -76,6 +85,21 @@ export function useTeamBuilderSolve(
       setResults(solved);
       setSwaps(swapList);
       setSolving(false);
+
+      // No board reaches the target: look for owned units worth dropping, after the
+      // results have painted.
+      const missesGoal = req.mode !== "collab" && !solved.some((t) => t.meetsGoal);
+      if (!missesGoal || req.includeIds.length === 0) return;
+      const currentBest = solved.reduce((m, t) => Math.max(m, t.activeTraitCount), 0);
+      setRemovalsLoading(true);
+      removalTimerRef.current = window.setTimeout(() => {
+        removalTimerRef.current = null;
+        if (gen !== solveGenRef.current) return;
+        const list = computeRemovalSuggestions(dataset, req, currentBest);
+        if (gen !== solveGenRef.current) return;
+        setRemovals(list);
+        setRemovalsLoading(false);
+      }, 30);
     }, 25);
   };
 
@@ -104,6 +128,8 @@ export function useTeamBuilderSolve(
     solving,
     results,
     swaps,
+    removals,
+    removalsLoading,
     roadmaps,
     openRoadmapId,
     runSolve,

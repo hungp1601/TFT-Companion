@@ -17,6 +17,7 @@ import {
   type EvalResult,
   type RoadmapStep,
   type SolvedTeam,
+  type RemovalSuggestion,
   type SolverInput,
   type SwapSuggestion,
 } from "./team-builder/solverTypes";
@@ -26,6 +27,7 @@ export {
   type ActiveTraitSummary,
   type BuilderMode,
   type CostBounds,
+  type RemovalSuggestion,
   type RoadmapStep,
   type SolvedTeam,
   type SolverInput,
@@ -319,6 +321,97 @@ export function computeSwapSuggestions(
   }
 
   return unique;
+}
+
+/** Best trait count a quick solver pass reaches with the given owned units locked. */
+function quickReachableTraits(
+  dataset: TeamBuilderDataset,
+  input: SolverInput,
+  slots: number,
+  bounds: CostBounds
+): number {
+  const res = runSolverPass(dataset, input, slots, bounds, false, undefined, 70, 700);
+  let best = 0;
+  for (const r of res) best = Math.max(best, r.evalRes.activeTraitCount);
+  return best;
+}
+
+/**
+ * When no board reaches the trait target, finds which owned (captured) units to drop —
+ * one, two, or three when fewer are not enough — so the rest of the board can reach more traits.
+ * Carries stay locked: the player picked them on purpose.
+ */
+export function computeRemovalSuggestions(
+  dataset: TeamBuilderDataset,
+  input: SolverInput,
+  currentBest: number
+): RemovalSuggestion[] {
+  if (input.mode === "collab") return [];
+  const carrySet = new Set(input.carryIds);
+  const owned = Array.from(new Set(input.includeIds)).filter(
+    (id) => !carrySet.has(id) && dataset.championById[id]
+  );
+  if (owned.length === 0) return [];
+  const slots = input.level + (input.mode === "ladder" && input.tacticianSlot ? 1 : 0);
+  const bounds =
+    input.mode === "ladder" ? clampLadderCostBounds(input.costBounds, input.level) : input.costBounds;
+
+  const tryRemove = (ids: string[]): RemovalSuggestion => {
+    const drop = new Set(ids);
+    const resultingIncludeIds = input.includeIds.filter((id) => !drop.has(id));
+    const reachable = quickReachableTraits(
+      dataset,
+      { ...input, includeIds: resultingIncludeIds },
+      slots,
+      bounds
+    );
+    return {
+      remove: ids.map((id) => dataset.championById[id]),
+      reachableTraits: reachable,
+      meetsGoal: reachable >= input.targetTraits,
+      resultingIncludeIds,
+    };
+  };
+
+  const singles = owned.map((id) => tryRemove([id]));
+  singles.sort((a, b) => b.reachableTraits - a.reachableTraits);
+  const out: RemovalSuggestion[] = [...singles];
+
+  // Widen only while nothing reaches the goal: pairs, then triples, from the most helpful singles.
+  const top = singles.slice(0, 5).map((s) => s.remove[0].id);
+  if (!out.some((s) => s.meetsGoal) && owned.length >= 2) {
+    for (let i = 0; i < top.length; i++) {
+      for (let j = i + 1; j < top.length; j++) out.push(tryRemove([top[i], top[j]]));
+    }
+  }
+  if (!out.some((s) => s.meetsGoal) && owned.length >= 3) {
+    for (let i = 0; i < top.length; i++) {
+      for (let j = i + 1; j < top.length; j++) {
+        for (let k = j + 1; k < top.length; k++) out.push(tryRemove([top[i], top[j], top[k]]));
+      }
+    }
+  }
+
+  // A bigger removal is only worth showing when it beats every smaller one.
+  const bestBySize = new Map<number, number>();
+  for (const s of out) {
+    bestBySize.set(s.remove.length, Math.max(bestBySize.get(s.remove.length) ?? 0, s.reachableTraits));
+  }
+  const bestBelow = (size: number) => {
+    let best = currentBest;
+    for (const [n, v] of bestBySize) if (n < size) best = Math.max(best, v);
+    return best;
+  };
+
+  return out
+    .filter((s) => s.reachableTraits > bestBelow(s.remove.length))
+    .sort(
+      (a, b) =>
+        Number(b.meetsGoal) - Number(a.meetsGoal) ||
+        a.remove.length - b.remove.length ||
+        b.reachableTraits - a.reachableTraits
+    )
+    .slice(0, 4);
 }
 
 /**
