@@ -24,7 +24,7 @@ export interface RoundAugmentChoice {
   picked_api_name?: string | null;
   picked_name_vi?: string | null;
   picked_name_en?: string | null;
-  picked_source?: string | null; // "cursor" | "riot_api" | "manual"
+  picked_source?: string | null; // "icon" | "click" | "cursor" | "riot_api" | "manual"
 }
 
 export interface MatchRoundRecord {
@@ -42,7 +42,14 @@ export interface MatchRoundRecord {
   leveled_up?: boolean;
   lobby_hp: LobbyHpSnapshot[];
   augment_choice?: RoundAugmentChoice | null;
+  /** Damage Meter rows (highest first); `portrait` is an 8x8 RGB fingerprint, base64. */
+  unit_damage?: UnitDamageEntry[];
   recorded_at: number;
+}
+
+export interface UnitDamageEntry {
+  portrait: string;
+  damage: number;
 }
 
 export interface MatchRoundSession {
@@ -261,6 +268,8 @@ export function rarityClass(rarity?: string): string {
 export function sourceLabelVi(source?: string | null): string {
   if (source === "riot_api") return "xác nhận từ Riot API";
   if (source === "manual") return "đánh dấu thủ công";
+  if (source === "icon") return "nhận diện từ icon lõi trên bàn cờ";
+  if (source === "click") return "nhận diện theo cú click chuột";
   if (source === "cursor") return "nhận diện theo vị trí chuột";
   return "";
 }

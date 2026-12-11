@@ -162,6 +162,7 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN roll_count INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN leveled_up INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN augment_choice_json TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN unit_damage_json TEXT NOT NULL DEFAULT ''", []);
 
     // One-time migration: upgrade legacy `matches` single-column PK(match_id) to composite PK(match_id, puuid)
     let matches_pk_cols: i64 = conn

@@ -260,9 +260,7 @@ pub fn run() {
     warn_if_production_mock(&api_mode);
 
     // Initialize file logger
-    let app_data_dir = dirs_data_local()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("HexForge");
+    let app_data_dir = app_data_dir();
     logger::init_logger(&app_data_dir);
     hlog!("Startup — version {}, PID {}, mode {:?}", env!("CARGO_PKG_VERSION"), std::process::id(), api_mode);
 
@@ -568,6 +566,13 @@ pub fn run() {
                 logger::flush_logs();
             }
         });
+}
+
+/// HexForge's data folder (logs, cached game assets).
+pub(crate) fn app_data_dir() -> std::path::PathBuf {
+    dirs_data_local()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("HexForge")
 }
 
 fn dirs_data_local() -> Option<std::path::PathBuf> {

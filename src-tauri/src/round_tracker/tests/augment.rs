@@ -296,3 +296,49 @@ fn prune_keeps_initial_last_shown_and_picked_per_column() {
     // Columns with <= 2 entries are never touched
     assert!(!prune_unconfirmed_augment_offers(&mut choice));
 }
+
+fn three_anchors() -> Vec<AugmentSlotAnchor> {
+    [(0usize, 0.27, "AugA"), (1, 0.49, "AugB"), (2, 0.71, "AugC")]
+        .into_iter()
+        .map(|(i, x, api)| AugmentSlotAnchor {
+            slot_index: i,
+            anchor_x: x,
+            anchor_y: 0.71,
+            api_name: api.into(),
+            name_vi: api.into(),
+            name_en: api.into(),
+        })
+        .collect()
+}
+
+#[test]
+fn pick_uses_click_on_card_even_after_cursor_moved_away() {
+    let anchors = three_anchors();
+    let rect = (0, 0, 2560, 1440);
+    // Clicked the left card, then moved to the board before the scanner saw the modal close.
+    let pick = infer_pick_from_clicks(&anchors, &[(690, 700)], rect).unwrap();
+    assert_eq!(pick.api_name, "AugA");
+}
+
+#[test]
+fn pick_skips_reroll_clicks_and_takes_last_card_click() {
+    let anchors = three_anchors();
+    let rect = (0, 0, 2560, 1440);
+    // Reroll button under the right card (ny ~0.78), then click on the right card.
+    let pick = infer_pick_from_clicks(&anchors, &[(1820, 1125), (1820, 800)], rect).unwrap();
+    assert_eq!(pick.api_name, "AugC");
+}
+
+#[test]
+fn pick_is_none_when_only_view_board_was_clicked() {
+    let anchors = three_anchors();
+    let rect = (0, 0, 2560, 1440);
+    assert!(infer_pick_from_clicks(&anchors, &[(1255, 1180)], rect).is_none());
+}
+
+#[test]
+fn timer_auto_pick_without_click_is_left_unknown() {
+    // No click: the game picked at random when the timer ran out. Left to the board icon or
+    // Riot match history, never guessed from where the cursor rests.
+    assert!(infer_pick_from_clicks(&three_anchors(), &[], (0, 0, 2560, 1440)).is_none());
+}

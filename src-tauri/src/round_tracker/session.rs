@@ -250,10 +250,14 @@ fn mark_persisted(session_id: &str) {
 
 /// Close a finished session: decide whether the local player was eliminated (left the match
 /// early per macOS TFT.log, or last confirmed HP was 0), stamp the death round, store placement.
-pub(super) async fn finish_session(app: &AppHandle, st: ActiveTrackerState, ended_at: i64) {
+pub(super) async fn finish_session(app: &AppHandle, mut st: ActiveTrackerState, ended_at: i64) {
     let Some(sid) = st.session_id.clone() else {
         return;
     };
+    // The last fight's damage may still be waiting out the write interval.
+    if let Some(write) = super::unit_damage::take_pending(&mut st.unit_damage) {
+        super::persist::store_unit_damage(app, &sid, &[write], ended_at);
+    }
     let since = st.started_at;
     let left_game = tokio::task::spawn_blocking(move || crate::lobby::tft_log_left_game_since(since))
         .await

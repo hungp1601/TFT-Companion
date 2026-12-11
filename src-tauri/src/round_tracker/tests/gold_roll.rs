@@ -171,7 +171,7 @@ fn review_fixes_hp_gold_roll_and_augment_edge_cases() {
 
 #[test]
 fn review_fixes_v2_augment_roll_gold_hp_bugs() {
-    // 1. Augment: Reopening modal after "View Board" preserves reroll history and clears stale cursor pick
+    // 1. Augment: Reopening modal after "View Board" preserves reroll history and the pick
     let mut st = ActiveTrackerState::default();
     let mut prior = RoundAugmentChoice::default();
     let w1 = vec![
@@ -183,13 +183,12 @@ fn review_fixes_v2_augment_roll_gold_hp_bugs() {
     let w2 = vec![mock_slot(0, "AugA2", "Lõi A2", "Gold", "S", 0.27)];
     merge_augment_offer_slots(&mut prior, &w2);
     prior.picked_api_name = Some("AugB".into());
-    prior.picked_source = Some("cursor".into());
+    prior.picked_source = Some("click".into());
     st.last_finalized_augment = Some(("2-1".into(), prior));
 
-    let (reopened, cleared) = restore_or_init_pending_augment(&mut st, "2-1", false, 50_000);
-    assert!(cleared, "reopening after stale cursor pick must flag DB persist");
+    let reopened = restore_or_init_pending_augment(&mut st, "2-1", false, 50_000);
     assert_eq!(reopened.choice.offered.len(), 4, "reroll history must survive View Board toggle");
-    assert!(reopened.choice.picked_api_name.is_none(), "stale cursor pick must be cleared on reopen");
+    assert_eq!(reopened.choice.picked_api_name.as_deref(), Some("AugB"), "clicked pick survives reopen");
 
     // 2. Augment: Per-slot anchor update ignores unmatched OCR noise and preserves dropped cards
     let mut anchors = Vec::new();

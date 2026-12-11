@@ -56,9 +56,11 @@ All capture paths are read-only and Riot-compliant (no memory reading or DLL inj
   - Reads the 8 lobby player names (plus gold/level when exposed) from Riot's local Live Client Data API (`https://127.0.0.1:2999/liveclientdata/*`) using a single reused `OnceLock<reqwest::Client>`.
   - Runs downscaled (`1280px` max) Apple Vision `.fast` OCR on macOS to capture **Stage-Round** (`2-1`–`7-6`), **PvP Opponent**, **Win / Loss / PvE** (from HP delta), **Self HP**, **Gold**, **Level + XP** (`8/10`), **Level-up rounds**, **Roll count per round** (shop refresh detection), and **all 8 Lobby players' HP** (including the player's own nameless bold-HP row).
   - Uses signature dirty-checking so SQLite writes and `"round-tracker-updated"` IPC events fire only when round data actually changes.
+  - **Per-unit damage** (`round_tracker/unit_damage.rs`): while the expanded Damage Meter shows *your* board on the "Sát Thương Gây Ra" / "Damage Dealt" tab, each row's number and an 8x8 fingerprint of the portrait beside it are kept per round (`match_rounds.unit_damage_json`, highest reading wins). Readings in a round's first 20s (planning) or on a carousel belong to the previous fight; a reading with a skipped or out-of-order row is dropped. Writes are spaced 3s apart and flushed when the match ends. Needs a ≥1080p window (720p text is too small for Vision).
 - **Profile Integration (`src/components/MatchHistory.tsx`, `src/components/MatchRoundDetail.tsx`)**:
   - Automatically links local round sessions to Riot `DetailedMatch` rows by `match_id` or timestamp proximity (`±55 min`).
   - Expands inline per match to show Win/Loss summary, total rolls, level-up stages, clickable round strip, pure-SVG HP/Gold/Lobby-Avg chart, and an 8-player Lobby HP table for the selected round.
+  - "Sát thương theo tướng" panel: champion icon (matched against DDragon `image.icon` art), damage bar and share for the round, or summed per champion over the match.
   - Unmatched/just-finished local sessions appear above the match list until Riot syncs the game.
 
 ### New Tauri IPC Commands

@@ -41,7 +41,15 @@ pub struct RoundAugmentChoice {
     #[serde(default)]
     pub picked_name_en: Option<String>,
     #[serde(default)]
-    pub picked_source: Option<String>, // "cursor" | "riot_api" | "manual"
+    pub picked_source: Option<String>, // "icon" | "click" | "cursor" | "riot_api" | "manual"
+}
+
+/// One unit's row of the Damage Meter ("Damage Dealt") at the end of a round's combat.
+/// `portrait` is the 8x8 RGB fingerprint the UI matches against champion portraits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnitDamageEntry {
+    pub portrait: String,
+    pub damage: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +69,9 @@ pub struct MatchRoundRecord {
     pub lobby_hp: Vec<LobbyHpSnapshot>,
     #[serde(default)]
     pub augment_choice: Option<RoundAugmentChoice>,
+    /// Your units' damage dealt this round, highest first (empty when the meter was never read).
+    #[serde(default)]
+    pub unit_damage: Vec<UnitDamageEntry>,
     pub recorded_at: i64,
 }
 
@@ -316,6 +327,35 @@ pub fn set_round_picked_augment(
     Ok(true)
 }
 
+fn parse_unit_damage(raw: &str) -> Vec<UnitDamageEntry> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    serde_json::from_str(trimmed).unwrap_or_default()
+}
+
+/// Store a round's Damage Meter rows. Creates a placeholder round row when the meter was read
+/// before the round's first tick was persisted.
+pub fn set_round_unit_damage(
+    conn: &Connection,
+    session_id: &str,
+    stage: &str,
+    entries: &[UnitDamageEntry],
+    recorded_at: i64,
+) -> Result<(), rusqlite::Error> {
+    let json = serde_json::to_string(entries).unwrap_or_default();
+    conn.execute(
+        "INSERT INTO match_rounds
+           (session_id, stage, result, opponent, xp_text, roll_count, leveled_up, lobby_hp_json, unit_damage_json, recorded_at)
+         VALUES (?1, ?2, 'UNKNOWN', '', '', 0, 0, '[]', ?3, ?4)
+         ON CONFLICT(session_id, stage) DO UPDATE SET
+           unit_damage_json = excluded.unit_damage_json",
+        params![session_id, stage, json, recorded_at],
+    )?;
+    Ok(())
+}
+
 fn parse_augment_choice(raw: &str) -> Option<RoundAugmentChoice> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -356,7 +396,7 @@ pub fn get_round_session_by_id(
     };
 
     let mut round_stmt = conn.prepare(
-        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at
+        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at, unit_damage_json
          FROM match_rounds
          WHERE session_id = ?1
          ORDER BY recorded_at ASC, id ASC",
@@ -386,6 +426,7 @@ pub fn get_round_session_by_id(
                 lobby_hp,
                 augment_choice,
                 recorded_at: r.get(14)?,
+                unit_damage: parse_unit_damage(&r.get::<_, String>(15)?),
             })
         })?
         .filter_map(|r| r.ok())
@@ -439,7 +480,7 @@ pub fn list_round_sessions(
         .collect::<Vec<_>>()
         .join(",");
     let sql = format!(
-        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at
+        "SELECT id, session_id, stage, result, opponent, self_hp, hp_delta, self_gold, self_level, xp_text, roll_count, leveled_up, lobby_hp_json, augment_choice_json, recorded_at, unit_damage_json
          FROM match_rounds
          WHERE session_id IN ({})
          ORDER BY recorded_at ASC, id ASC",
@@ -477,6 +518,7 @@ pub fn list_round_sessions(
             lobby_hp,
             augment_choice,
             recorded_at: r.get(14)?,
+            unit_damage: parse_unit_damage(&r.get::<_, String>(15)?),
         })
     })?;
 

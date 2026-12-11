@@ -1,4 +1,5 @@
 mod augment;
+mod augment_icon;
 mod combat_board;
 mod live_client;
 mod persist;
@@ -6,6 +7,7 @@ mod ocr;
 mod sanitize;
 mod session;
 mod stage;
+mod unit_damage;
 
 #[cfg(test)]
 mod tests;
@@ -101,6 +103,13 @@ struct ActiveTrackerState {
     last_ocr_err_logged_ms: i64,
     active_augment_round: Option<PendingAugmentRound>,
     last_finalized_augment: Option<(String, RoundAugmentChoice)>,
+    /// After an offer closes: the picked augment's icon is still to be read off the board.
+    augment_icon_check: Option<augment::AugmentIconCheck>,
+    /// Our augment rounds this match, in order: used to tell our board's icon strip from another
+    /// player's while scouting.
+    augment_history: Vec<augment::OwnAugment>,
+    /// Best Damage Meter reading of this round and the previous one.
+    unit_damage: unit_damage::UnitDamageTracker,
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
@@ -212,6 +221,19 @@ async fn capture_round_tick_internal(
         None
     };
 
+    let augment_strip = ocr_payload
+        .as_ref()
+        .filter(|p| p.ok)
+        .and_then(|p| p.augment_strip.clone());
+    if let Some(strip) = augment_strip {
+        augment::verify_pick_from_icon_strip(app, &strip, now).await;
+    }
+
+    let unit_damage_reading = ocr_payload
+        .as_ref()
+        .filter(|p| p.ok && !p.damage_rows.is_empty())
+        .and_then(|p| unit_damage::extract_unit_damage(&p.lines, &p.damage_rows, &self_short));
+
     let (stage_opt, opponent, ocr_gold, ocr_level, xp_text, shop_tokens, lobby_hp, ocr_self_hp_read, lobby_read_names, combat_patches) = match ocr_payload {
         Some(p) if p.ok => {
             let st = extract_stage(&p.lines);
@@ -303,6 +325,23 @@ async fn capture_round_tick_internal(
     } else {
         opponent
     };
+
+    let unit_damage_writes = ACTIVE_STATE
+        .lock()
+        .ok()
+        .and_then(|mut g| {
+            g.as_mut().map(|st| {
+                unit_damage::sync_stage(&mut st.unit_damage, &stage, now);
+                let update = unit_damage_reading.and_then(|r| {
+                    unit_damage::observe(&mut st.unit_damage, &stage, is_carousel, r, now)
+                });
+                unit_damage::take_due_writes(&mut st.unit_damage, update, now)
+            })
+        })
+        .unwrap_or_default();
+    if !unit_damage_writes.is_empty() {
+        persist::store_unit_damage(app, &session_id, &unit_damage_writes, now);
+    }
 
     // During active PvP combat (opponent banner visible), cache Damage Meter portrait patches
     // so Overlay Team Builder can auto-fill the fielded board in 1 click during planning phase.

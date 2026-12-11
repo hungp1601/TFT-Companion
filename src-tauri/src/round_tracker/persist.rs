@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::ocr::{is_carousel_stage, is_pve_stage, stage_to_seq};
 use super::sanitize::RetroactiveRoundPatch;
 use super::ACTIVE_STATE;
-use crate::db::{self, RoundAugmentChoice};
+use crate::db::{self, RoundAugmentChoice, UnitDamageEntry};
 use crate::{hlog, AppState};
 
 /// A 0-HP reading was undone (you were seen playing on): repair the rounds recorded as dead.
@@ -81,6 +81,22 @@ pub(super) fn settle_previous_round(app: &AppHandle, session_id: &str, patch: Re
             Some(patch.hp_delta),
             &patch.lobby_hp,
         );
+    };
+    let _ = app.emit("round-tracker-updated", session_id);
+}
+
+/// Store Damage Meter readings (already spaced out by `unit_damage::take_due_writes`).
+pub(super) fn store_unit_damage(
+    app: &AppHandle,
+    session_id: &str,
+    writes: &[(String, Vec<UnitDamageEntry>)],
+    now: i64,
+) {
+    let state = app.state::<AppState>();
+    if let Ok(conn) = state.db.lock() {
+        for (stage, entries) in writes {
+            let _ = db::set_round_unit_damage(&conn, session_id, stage, entries, now);
+        }
     };
     let _ = app.emit("round-tracker-updated", session_id);
 }
