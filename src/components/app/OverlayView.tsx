@@ -12,6 +12,15 @@ import { TeamBuilderPanel } from "../TeamBuilderPanel";
 import { IconGrid, IconHexagon, IconHome, IconSword, IconUsers } from "../icons";
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
 
+const drawers = [
+  { id: "comps", label: "nav.comps", Icon: IconGrid },
+  { id: "builder", label: "nav.builder", Icon: IconHexagon },
+  { id: "items", label: "nav.items", Icon: IconSword },
+  { id: "lobby", label: "lobby.title", Icon: IconUsers },
+] as const;
+
+type Drawer = (typeof drawers)[number]["id"];
+
 interface OverlayViewProps {
   inTauri: boolean;
   player: PlayerInfo | null;
@@ -36,18 +45,21 @@ export function OverlayView({
   updateInfo,
 }: OverlayViewProps) {
   const { t } = useI18n();
-  const [showOverlayComps, setShowOverlayComps] = useState(false);
-  const [showOverlayBuilder, setShowOverlayBuilder] = useState(false);
-  const [showOverlayItems, setShowOverlayItems] = useState(false);
-  const [showOverlayLobby, setShowOverlayLobby] = useState(false);
+  const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const activeTrigger = useRef<HTMLButtonElement>(null);
+  const builderEnabled = isTeamBuilderEnabled();
   const [overlayDragging, setOverlayDragging] = useState(false);
 
-  const pillDrag = useDraggable(true, { x: 14, y: 10 });
+  const pillDrag = useDraggable(true, { x: 14, y: 6 });
   const pillPosRef = useRef(pillDrag.pos);
   pillPosRef.current = pillDrag.pos;
   const lastHitRectsKeyRef = useRef<string>("");
-  const anyOverlayDrawerOpen =
-    showOverlayComps || showOverlayBuilder || showOverlayItems || showOverlayLobby;
+  const anyOverlayDrawerOpen = drawer !== null;
+
+  function closeDrawer() {
+    activeTrigger.current?.focus({ preventScroll: true });
+    setDrawer(null);
+  }
 
   useEffect(() => {
     if (!inTauri) return;
@@ -167,10 +179,7 @@ export function OverlayView({
   }, [
     inTauri,
     anyOverlayDrawerOpen,
-    showOverlayComps,
-    showOverlayBuilder,
-    showOverlayItems,
-    showOverlayLobby,
+    drawer,
     overlayDragging,
     pillDrag.dragging,
   ]);
@@ -201,10 +210,7 @@ export function OverlayView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOverlayDragging(false);
-        setShowOverlayComps(false);
-        setShowOverlayBuilder(false);
-        setShowOverlayItems(false);
-        setShowOverlayLobby(false);
+        closeDrawer();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -217,108 +223,57 @@ export function OverlayView({
         className={`hex-overlay-pillbar hex-hud-interactive hex-drag-handle ${
           pillDrag.dragging ? "hex-dragging" : ""
         }`}
-        style={{ left: pillDrag.pos.x, top: pillDrag.pos.y }}
+        style={{
+          left: pillDrag.pos.x,
+          top: pillDrag.pos.y,
+          // The shared drag hook keeps only 160px on screen. Keep the last button reachable too.
+          transform: `translateX(min(0px, calc(100vw - ${pillDrag.pos.x}px - 100%)))`,
+        }}
+        role="group"
+        aria-label={t("action.dragBarTip")}
         onPointerDown={pillDrag.onPointerDown}
         title={t("action.dragBarTip")}
       >
-        <span
-          aria-hidden="true"
-          style={{ color: "var(--text-faint)", fontSize: 12, padding: "0 2px", lineHeight: 1 }}
-        >
-          ⠿
-        </span>
+        <span className="hex-overlay-grip" aria-hidden="true" />
+        {drawers.map(({ id, label, Icon }) => {
+          if (id === "builder" && !builderEnabled) return null;
+          const open = drawer === id;
+          return (
+            <button
+              key={id}
+              ref={open ? activeTrigger : null}
+              type="button"
+              className="hex-overlay-pillbtn"
+              title={open ? `${t(label)} · ${t("action.close")} (Esc)` : t(label)}
+              aria-label={t(label)}
+              aria-expanded={open}
+              aria-keyshortcuts={open ? "Escape" : undefined}
+              onClick={() => setDrawer(open ? null : id)}
+            >
+              <Icon size={17} />
+            </button>
+          );
+        })}
+        <span className="hex-overlay-divider" aria-hidden="true" />
         <button
           type="button"
-          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${
-            showOverlayComps ? "hex-overlay-pillbtn-active" : ""
-          }`}
-          title={t("nav.comps")}
-          aria-label={t("nav.comps")}
-          onClick={() => {
-            setShowOverlayComps((v) => !v);
-            setShowOverlayBuilder(false);
-            setShowOverlayItems(false);
-            setShowOverlayLobby(false);
-          }}
-        >
-          <IconGrid size={15} />
-        </button>
-        {isTeamBuilderEnabled() && (
-          <button
-            type="button"
-            className={`hex-overlay-pillbtn hex-overlay-iconbtn ${
-              showOverlayBuilder ? "hex-overlay-pillbtn-active" : ""
-            }`}
-            title={t("nav.builder")}
-            aria-label={t("nav.builder")}
-            onClick={() => {
-              setShowOverlayBuilder((v) => !v);
-              setShowOverlayComps(false);
-              setShowOverlayItems(false);
-              setShowOverlayLobby(false);
-            }}
-          >
-            <IconHexagon size={15} />
-          </button>
-        )}
-        <button
-          type="button"
-          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${
-            showOverlayItems ? "hex-overlay-pillbtn-active" : ""
-          }`}
-          title={t("nav.items")}
-          aria-label={t("nav.items")}
-          onClick={() => {
-            setShowOverlayItems((v) => !v);
-            setShowOverlayComps(false);
-            setShowOverlayBuilder(false);
-            setShowOverlayLobby(false);
-          }}
-        >
-          <IconSword size={15} />
-        </button>
-        <button
-          type="button"
-          className={`hex-overlay-pillbtn hex-overlay-iconbtn ${
-            showOverlayLobby ? "hex-overlay-pillbtn-active" : ""
-          }`}
-          title={t("lobby.title")}
-          aria-label={t("lobby.title")}
-          onClick={() => {
-            setShowOverlayLobby((v) => !v);
-            setShowOverlayComps(false);
-            setShowOverlayBuilder(false);
-            setShowOverlayItems(false);
-          }}
-        >
-          <IconUsers size={15} />
-        </button>
-        <button
-          type="button"
-          className="hex-overlay-pillbtn hex-overlay-iconbtn"
+          className="hex-overlay-pillbtn"
           title={t("action.dashboard")}
           aria-label={t("action.dashboard")}
           onClick={onBackToDashboard}
         >
-          <IconHome size={15} />
+          <IconHome size={17} />
         </button>
       </div>
 
       <AugmentTierOverlay />
-      {showOverlayComps && (
-        <MetaCompsPanel overlayMode onClose={() => setShowOverlayComps(false)} />
+      {drawer === "comps" && <MetaCompsPanel overlayMode onClose={closeDrawer} />}
+      {builderEnabled && drawer === "builder" && (
+        <TeamBuilderPanel overlayMode onClose={closeDrawer} />
       )}
-      {isTeamBuilderEnabled() && showOverlayBuilder && (
-        <TeamBuilderPanel overlayMode onClose={() => setShowOverlayBuilder(false)} />
-      )}
-      {showOverlayItems && (
-        <MetaItemsPanel overlayMode onClose={() => setShowOverlayItems(false)} />
-      )}
-      {showOverlayLobby && (
-        <LobbyOverlayPanel
-          platform={followedProfile?.platform}
-          onClose={() => setShowOverlayLobby(false)}
-        />
+      {drawer === "items" && <MetaItemsPanel overlayMode onClose={closeDrawer} />}
+      {drawer === "lobby" && (
+        <LobbyOverlayPanel platform={followedProfile?.platform} onClose={closeDrawer} />
       )}
 
       {pinned && player && (

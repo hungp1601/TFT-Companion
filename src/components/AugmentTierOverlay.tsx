@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
-import { useI18n } from "../i18n";
+import { useI18n, type Locale } from "../i18n";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 
 export interface DetectedAugmentSlot {
@@ -42,20 +42,19 @@ const TIER_COLORS: Record<string, { bg: string; text: string }> = {
   B: { bg: META_TIER_COLORS.B, text: "var(--ink-on-badge)" },
   C: { bg: META_TIER_COLORS.C, text: "var(--ink-on-badge)" },
   D: { bg: META_TIER_COLORS.D, text: "var(--ink-on-badge)" },
-  "?": { bg: META_TIER_COLORS["?"], text: "var(--text-primary)" },
+  "?": { bg: META_TIER_COLORS["?"], text: "var(--ink-on-dark)" },
 };
 
 function cardLabel(
   slot: DetectedAugmentSlot,
   t: (k: string) => string,
-  kind?: string
+  locale: Locale,
+  kind: AugmentScanPayload["kind"]
 ): { main: string; sub: string } {
   if (kind === "item") {
-    const avg =
-      typeof slot.avg_placement === "number"
-        ? `${t("items.colAvg")} ${slot.avg_placement.toFixed(2)}`
-        : slot.category || t("items.colItem");
-    return { main: avg, sub: slot.category || t("items.colItem") };
+    const category = slot.category || t("items.colItem");
+    if (typeof slot.avg_placement !== "number") return { main: category, sub: "" };
+    return { main: `${t("items.colAvg")} ${slot.avg_placement.toFixed(2)}`, sub: category };
   }
   const sub = t("augment.playstyle");
   if (slot.stage_4_2 === "S" && slot.stage_2_1 !== "S") {
@@ -70,13 +69,14 @@ function cardLabel(
   if (slot.category === "Item") return { main: t("augment.item"), sub };
   if (slot.category === "Trait") return { main: t("augment.trait"), sub };
   if (slot.tier === "?" && (slot.name_vi || slot.name_en)) {
-    return { main: slot.name_vi || slot.name_en, sub: t("augment.detected") };
+    const name = locale === "vi" ? slot.name_vi || slot.name_en : slot.name_en || slot.name_vi;
+    return { main: name, sub: t("augment.detected") };
   }
   return { main: t("augment.flex"), sub };
 }
 
 export function AugmentTierOverlay() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [scan, setScan] = useState<AugmentScanPayload | null>(null);
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
 
@@ -136,7 +136,7 @@ export function AugmentTierOverlay() {
 
   const renderCard = (slot: DetectedAugmentSlot) => {
     const style = TIER_COLORS[slot.tier] ?? TIER_COLORS["?"];
-    const play = cardLabel(slot, t, scan.kind);
+    const play = cardLabel(slot, t, locale, scan.kind);
     const units = slot.popular_units ?? [];
 
     return (
@@ -153,8 +153,8 @@ export function AugmentTierOverlay() {
             {slot.tier}
           </span>
           <div className="hex-augment-mini-meta">
-            <div className="hex-augment-mini-play">{play.main}</div>
-            <div className="hex-augment-mini-sub">{play.sub}</div>
+            <div className="hex-augment-mini-play" title={play.main}>{play.main}</div>
+            {play.sub && <div className="hex-augment-mini-sub" title={play.sub}>{play.sub}</div>}
           </div>
         </div>
 
@@ -186,7 +186,7 @@ export function AugmentTierOverlay() {
                 );
               })}
             </div>
-            <div className="hex-augment-mini-caption">{t("augment.popularWith")}</div>
+            <div className="hex-augment-mini-caption" title={t("augment.popularWith")}>{t("augment.popularWith")}</div>
           </div>
         )}
       </div>
@@ -229,11 +229,11 @@ export function AugmentTierOverlay() {
             isFourCard ? "hex-augment-bottom-grid-4" : ""
           }`}
         >
-        {scan.slots.map((slot) => (
-          <div key={slot.index} className="hex-augment-slot-anchor">
-            {renderCard(slot)}
-          </div>
-        ))}
+          {scan.slots.map((slot) => (
+            <div key={slot.index} className="hex-augment-slot-anchor">
+              {renderCard(slot)}
+            </div>
+          ))}
         </div>
       </div>
     </div>
