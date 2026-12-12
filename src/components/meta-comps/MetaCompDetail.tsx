@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "../../i18n";
 import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
+import { handleTabKeyDown } from "../app/handleTabKeyDown";
 import { ChampionTile } from "../ChampionTile";
 import { GameTooltip } from "../GameTooltip";
 import { CompAugments } from "./CompAugments";
@@ -66,7 +67,7 @@ function BoardRow({
   assets: DDragonAssets | null;
   mode: "early" | "late";
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <div className="hex-cd-board-row">
       <span className="hex-cd-board-lvl">{label}</span>
@@ -100,7 +101,7 @@ function BoardRow({
           </>
         ) : null}
         <span className="hex-cd-board-games">
-          {t("comps.detail.games").replace("{n}", board.count.toLocaleString())}
+          {t("comps.detail.games").replace("{n}", board.count.toLocaleString(locale))}
         </span>
       </div>
     </div>
@@ -129,11 +130,13 @@ function PositioningBoard({
     [units, details.unitCells]
   );
 
+  const width = PITCH_X * 7.5;
+  const height = HEX_H + PITCH_Y * 3 + 8;
   const hexes = [];
   for (let cell = 1; cell <= 28; cell++) {
     const { row, col } = cellToRowCol(cell);
-    const left = col * PITCH_X + (row % 2 === 1 ? PITCH_X / 2 : 0);
-    const top = row * PITCH_Y;
+    const left = `${(col + (row % 2) / 2) * PITCH_X / width * 100}%`;
+    const top = `${row * PITCH_Y / height * 100}%`;
     const unit = placement.get(cell);
     if (!unit) {
       hexes.push(
@@ -184,10 +187,11 @@ function PositioningBoard({
       className="hex-cd-hexboard"
       style={
         {
-          width: PITCH_X * 7.5,
-          height: HEX_H + PITCH_Y * 3 + 8,
-          "--hex-w": `${HEX_W}px`,
-          "--hex-h": `${HEX_H}px`,
+          width,
+          maxWidth: "100%",
+          aspectRatio: `${width} / ${height}`,
+          "--hex-w": `${HEX_W / width * 100}%`,
+          "--hex-h": `${HEX_H / height * 100}%`,
         } as CSSProperties
       }
     >
@@ -200,7 +204,7 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
   const { t } = useI18n();
   const [details, setDetails] = useState<CompDetails | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  const [tab, setTab] = useState<Tab>("early");
+  const [selection, setSelection] = useState<Tab>("early");
   const [attempt, setAttempt] = useState(0);
   const [showBoards, setShowBoards] = useState(!overlay);
 
@@ -212,11 +216,6 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
         if (!alive) return;
         setDetails(d);
         setState("ready");
-        // Comps with no early-board data open on their first late level instead.
-        if (Object.keys(d.early).length === 0) {
-          const first = Object.keys(d.options).map(Number).sort((a, b) => a - b)[0];
-          if (first !== undefined) setTab(first);
-        }
       })
       .catch(() => {
         if (alive) setState("error");
@@ -242,13 +241,14 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
 
   const lateLevels = Object.keys(details.options)
     .map(Number)
-    .filter((l) => details.options[l]?.length && (details.finalLevels[l] ?? 0) >= 0.005)
+    .filter((l) => details.options[l]?.length && (details.finalLevels[l] ?? 1) >= 0.005)
     .sort((a, b) => a - b);
   const earlyLevels = Object.keys(details.early)
     .map(Number)
     .filter((l) => details.early[l]?.length)
     .sort((a, b) => a - b);
 
+  const tab = selection === "early" && !earlyLevels.length ? lateLevels[0] : selection;
   const lvlLabel = (n: number) => t("comps.detail.lvlShort").replace("{n}", String(n));
 
   const itemPriority = details.items
@@ -258,18 +258,22 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
     })
     .slice(0, overlay ? 6 : 8);
 
-  const boardsSection = (
+  const boardsSection = tab === undefined ? (
+    <div className="hex-cd-status">{t("comps.detail.noBoards")}</div>
+  ) : (
     <>
-        <div className="hex-cd-tabs" role="tablist">
+        <div className="hex-cd-tabs" role="tablist" aria-label={t("comps.detail.boardsToggle")}>
           {earlyLevels.length > 0 && (
             <button
               type="button"
               role="tab"
+              tabIndex={tab === "early" ? 0 : -1}
+              onKeyDown={handleTabKeyDown}
               aria-selected={tab === "early"}
               className={`hex-cd-tab ${tab === "early" ? "active" : ""}`}
-              onClick={() => setTab("early")}
+              onClick={() => setSelection("early")}
             >
-              {t("comps.detail.early")}
+              <span title={t("comps.detail.early")}>{t("comps.detail.early")}</span>
             </button>
           )}
           {lateLevels.map((l) => (
@@ -277,11 +281,13 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
               key={l}
               type="button"
               role="tab"
+              tabIndex={tab === l ? 0 : -1}
+              onKeyDown={handleTabKeyDown}
               aria-selected={tab === l}
               className={`hex-cd-tab ${tab === l ? "active" : ""}`}
-              onClick={() => setTab(l)}
+              onClick={() => setSelection(l)}
             >
-              {lvlLabel(l)}
+              <span title={lvlLabel(l)}>{lvlLabel(l)}</span>
               {details.finalLevels[l] !== undefined && (
                 <small>{(details.finalLevels[l] * 100).toFixed(1)}%</small>
               )}
@@ -325,12 +331,13 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
     </>
   );
 
+  const levelling = t("comps.detail.levelling", { style: comp.levelling });
   const guideSection = (
     <>
         {details.levels.length > 0 && (
           <>
-            <div className="hex-cd-section-title">
-              {t("comps.detail.levelling").replace("{style}", comp.levelling)}
+            <div className="hex-cd-section-title" title={levelling}>
+              {levelling}
             </div>
             <div className="hex-cd-levels">
               {details.levels.map((lv) => (

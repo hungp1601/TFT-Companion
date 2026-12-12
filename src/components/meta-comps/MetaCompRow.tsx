@@ -15,6 +15,7 @@ import {
 
 interface MetaCompRowProps {
   comp: MetaComp;
+  displayName: string;
   assets: DDragonAssets | null;
   compact: boolean;
   copied: boolean;
@@ -34,6 +35,7 @@ function traitStyleClass(style: number): string {
 
 export function MetaCompRow({
   comp,
+  displayName,
   assets,
   compact,
   copied,
@@ -42,7 +44,8 @@ export function MetaCompRow({
   onToggleExpand,
   overlay = false,
 }: MetaCompRowProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const games = comp.pick_count.toLocaleString(locale);
   const tier = getCompTier(comp.avg_placement);
 
   const unitItems = new Map<string, string[]>();
@@ -60,14 +63,6 @@ export function MetaCompRow({
     const bCost = assets?.champions[b]?.tier ?? 1;
     return bCost - aCost;
   });
-
-  const displayName = comp.name
-    .split(",")
-    .map((part) => {
-      const tok = part.trim();
-      return assets?.traits[tok]?.name ?? assets?.champions[tok]?.name ?? cleanToken(tok);
-    })
-    .join(" ");
 
   const boardTraitCounts: Record<string, number> = {};
   if (assets) {
@@ -126,7 +121,10 @@ export function MetaCompRow({
             {displayName}
           </div>
           <div className="hex-comp-pills">
-            <span className="hex-comp-lvl">{comp.levelling}</span>
+            <span className="hex-comp-lvl" title={comp.levelling}>{comp.levelling}</span>
+            {!overlay && !compact && (
+              <span className="hex-comp-mobile-games" title={games}>{t("comps.detail.games", { n: games })}</span>
+            )}
           </div>
         </div>
 
@@ -242,7 +240,7 @@ export function MetaCompRow({
                     </div>
                   )}
 
-                  <div className="hex-champ-name">{champName}</div>
+                  <div className="hex-champ-name" title={champName}>{champName}</div>
                 </div>
               );
             })}
@@ -266,11 +264,17 @@ export function MetaCompRow({
             </span>
             <span className="hex-comp-stat-lbl">{t("comps.avgPlace")}</span>
           </div>
+          {!overlay && !compact && (
+            <div className="hex-comp-stat hex-comp-games">
+              <span title={games}>{games}</span>
+              <span className="hex-comp-stat-lbl">{t("comps.games")}</span>
+            </div>
+          )}
           <button
             type="button"
             className={`hex-copy-code-btn ${copied ? "hex-copy-code-done" : ""}`}
             onClick={() => onCopyCode(comp)}
-            disabled={!assets || Object.keys(assets.plannerCodes).length === 0}
+            disabled={!assets || !comp.units.some((unit) => assets.plannerCodes[unit])}
             aria-label={copied ? t("action.copied") : t("action.copyCode")}
             title={copied ? t("action.copied") : t("action.copyCode")}
           >

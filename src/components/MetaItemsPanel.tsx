@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
-import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
+import { useMemo, useState } from "react";
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
-import { IconClose } from "./icons";
+import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
+import { useMetaRows } from "./meta-comps/useMetaRows";
+import { hexAssetUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
 
 export interface MetaItem {
   item_name: string;
@@ -35,11 +36,6 @@ function formatFreq(n: number): string {
   return String(n);
 }
 
-async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
-}
-
 let savedOverlayItemsSearch = "";
 
 export function MetaItemsPanel({
@@ -49,71 +45,21 @@ export function MetaItemsPanel({
   overlayMode?: boolean;
   onClose?: () => void;
 }) {
-  const { t } = useI18n();
-  const [items, setItems] = useState<MetaItem[]>([]);
-  const [assets, setAssets] = useState<DDragonAssets | null>(null);
+  const { t, tx, locale } = useI18n();
+  const { rows: items, loadState, syncing, refresh, status } = useMetaRows("items", 200);
+  const assets = useDDragonAssets();
   const [selectedType, setSelectedType] = useState<string>("All");
   const [search, setSearch] = useState(() => (overlayMode ? savedOverlayItemsSearch : ""));
-  const [syncing, setSyncing] = useState(false);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-  const [syncError, setSyncError] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
-  const loadItems = async () => {
-    try {
-      const data = await invokeCmd<MetaItem[]>("get_meta_items", { limit: 200 });
-      setItems(data ?? []);
-      setLoadState("ready");
-    } catch {
-      setLoadState("error");
-    }
+  const updateSearch = (value: string) => {
+    setSearch(value);
+    if (overlayMode) savedOverlayItemsSearch = value;
   };
 
-  useEffect(() => {
-    let alive = true;
-    const safeLoadItems = async () => {
-      try {
-        const data = await invokeCmd<MetaItem[]>("get_meta_items", { limit: 200 });
-        if (!alive) return;
-        setItems(data ?? []);
-        setLoadState("ready");
-      } catch {
-        if (alive) setLoadState("error");
-      }
-    };
-    void safeLoadItems();
-    loadDDragonAssets().then((a) => { if (alive) setAssets(a); }).catch(() => {});
-
-    let unlisten: (() => void) | undefined;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen("meta-data-synced", () => {
-          if (alive) void safeLoadItems();
-        })
-      )
-      .then((fn) => {
-        if (alive) unlisten = fn;
-        else fn();
-      })
-      .catch(() => {});
-
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, []);
-
-  const handleSync = async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      await invokeCmd("sync_meta_data");
-      await loadItems();
-    } catch (e) {
-      setSyncError(t("meta.syncFailed").replace("{err}", String(e)));
-    } finally {
-      setSyncing(false);
-    }
+  const resetFilters = () => {
+    updateSearch("");
+    setSelectedType("All");
   };
 
   const indexedItems = useMemo(() => {
@@ -122,7 +68,8 @@ export function MetaItemsPanel({
       .filter((it) => !hasAssetItems || Boolean(assets!.items[it.item_name]))
       .map((it) => {
         const parts = [
-          normalizeViSearch(assets?.items[it.item_name]?.name ?? it.name_vi ?? ""),
+          normalizeViSearch(assets?.items[it.item_name]?.name ?? ""),
+          normalizeViSearch(it.name_vi ?? ""),
           normalizeViSearch(it.name_en ?? ""),
           normalizeViSearch(it.item_name),
         ];
@@ -155,82 +102,43 @@ export function MetaItemsPanel({
       }
       style={overlayMode ? { left: drag.pos.x, top: drag.pos.y } : undefined}
     >
-      <div
-        className={`hex-meta-header ${overlayMode ? "hex-drag-handle" : ""} ${
-          drag.dragging ? "hex-dragging" : ""
-        }`}
-        onPointerDown={drag.onPointerDown}
-      >
-        <div>
-          <h3 className="hex-meta-title">
-            {t("items.title")} {assets ? `(Patch ${assets.version})` : ""}
-          </h3>
-          {syncError && !overlayMode && (
-            <div className="hex-meta-status hex-meta-status-error" role="alert">
-              {syncError}
-            </div>
-          )}
-        </div>
-        <div className="hex-meta-actions">
-          <input
-            type="text"
-            aria-label={t("items.searchPlaceholder")}
-            className="hex-meta-filter"
-            placeholder={t("items.searchPlaceholder")}
-            value={search}
-            onChange={(e) => {
-              const v = e.target.value;
-              setSearch(v);
-              if (overlayMode) savedOverlayItemsSearch = v;
-            }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-            }}
-            style={overlayMode ? { width: 140 } : undefined}
-          />
-          {!overlayMode && (
-            <button type="button" className="hex-small-btn" onClick={handleSync} disabled={syncing}>
-              {syncing ? t("action.syncing") : t("action.refresh")}
-            </button>
-          )}
-          {overlayMode && onClose && (
+      <MetaPanelHeader
+        section="items"
+        version={assets?.version}
+        search={search}
+        onSearch={updateSearch}
+        onRefresh={refresh}
+        syncing={syncing}
+        status={status}
+        preview={loadState === "preview" && !overlayMode}
+        overlay={overlayMode ? { drag, onClose } : undefined}
+      />
+
+      {(items.length > 0 || overlayMode) && (
+        <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
+          {ITEM_TYPES.map((typeKey) => (
             <button
+              key={typeKey}
               type="button"
-              className="hex-augment-close"
-              onClick={onClose}
-              aria-label={t("action.close")}
-              title={t("action.close")}
+              className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
+              title={t(`items.type${typeKey}`)}
+              aria-pressed={selectedType === typeKey}
+              onClick={() => setSelectedType(typeKey)}
             >
-              <IconClose />
+              {t(`items.type${typeKey}`)}
             </button>
-          )}
+          ))}
         </div>
-      </div>
+      )}
 
-      <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
-        {ITEM_TYPES.map((typeKey) => (
-          <button
-            key={typeKey}
-            type="button"
-            className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
-            aria-pressed={selectedType === typeKey}
-            onClick={() => setSelectedType(typeKey)}
-          >
-            {t(`items.type${typeKey}`)}
-          </button>
-        ))}
-      </div>
-
-      {items.length === 0 ? (
-        <div className="hex-meta-empty" role="status">
-          {loadState === "loading"
-            ? t("meta.loading")
-            : loadState === "error"
-              ? t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")
-              : t("items.empty")}
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="hex-meta-empty" role="status">{t("items.noMatches")}</div>
+      {items.length === 0 || filtered.length === 0 ? (
+        <MetaMessage
+          state={loadState}
+          error={t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")}
+          empty={t(items.length ? "items.noMatches" : "items.empty")}
+          onReset={items.length ? resetFilters : undefined}
+          overlay={overlayMode}
+        />
       ) : (
         <div className={`hex-items-table-wrap ${overlayMode ? "hex-items-overlay-scroll" : ""}`}>
           <table className="hex-items-table">
@@ -247,7 +155,7 @@ export function MetaItemsPanel({
             <tbody>
               {filtered.slice(0, overlayMode ? 40 : 120).map((it) => {
                 const iAsset = assets?.items[it.item_name];
-                const displayName = iAsset?.name ?? cleanItemToken(it.item_name);
+                const displayName = iAsset?.name || (locale === "vi" ? it.name_vi : it.name_en) || cleanItemToken(it.item_name);
                 const iconUrl =
                   assets && iAsset?.image?.full
                     ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
@@ -266,7 +174,7 @@ export function MetaItemsPanel({
                           icon: iconUrl,
                           description:
                             assets?.itemDescs[it.item_name] ||
-                            `Avg ${it.avg_placement.toFixed(2)} • Win ${it.win_rate.toFixed(1)}%`,
+                            `${t("items.colAvg")} ${it.avg_placement.toFixed(2)} • ${t("items.colWin")} ${it.win_rate.toFixed(1)}%`,
                         }}
                       >
                         <div className="hex-item-cell">
@@ -280,7 +188,7 @@ export function MetaItemsPanel({
                           ) : (
                             <span className="hex-item-icon-placeholder" />
                           )}
-                          <span className="hex-item-name">
+                          <span className="hex-item-name" title={displayName}>
                             {displayName}
                           </span>
                         </div>
@@ -295,6 +203,7 @@ export function MetaItemsPanel({
                       </span>
                     </td>
                     <td
+                      data-label={t("items.colAvg")}
                       className="hex-num-cell"
                       style={{
                         color:
@@ -308,10 +217,10 @@ export function MetaItemsPanel({
                       {it.avg_placement.toFixed(2)}
                     </td>
                     {!overlayMode && (
-                      <td className="hex-num-cell">{it.win_rate.toFixed(1)}%</td>
+                      <td data-label={t("items.colWin")} className="hex-num-cell">{it.win_rate.toFixed(1)}%</td>
                     )}
                     {!overlayMode && (
-                      <td className="hex-num-cell hex-muted-cell">
+                      <td data-label={t("items.colGames")} className="hex-num-cell hex-muted-cell">
                         {formatFreq(it.frequency)}
                       </td>
                     )}
@@ -340,7 +249,7 @@ export function MetaItemsPanel({
                                   badgeColor: borderColor,
                                   icon: portraitUrl,
                                   tags: meta?.traits,
-                                  description: `Best holder for ${displayName}`,
+                                  description: tx(`Tướng phù hợp với ${displayName}`, `Best holder for ${displayName}`),
                                 }}
                               >
                                 <div
