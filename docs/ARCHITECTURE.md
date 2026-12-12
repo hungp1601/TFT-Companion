@@ -40,7 +40,7 @@ flowchart TB
         Lib["lib.rs\nAppState • Menu Bar Tray • Global Shortcut (⌥A) • Single Instance"]
         Watcher["process_watcher.rs\nNSWorkspace + CGWindowList\n2s poll + dual-monitor visibility"]
         OverlayCtl["overlay.rs\nNSPanel Fullscreen Auxiliary (macOS)\nHit-test Click-through & Focus Tracker"]
-        Scanner["augment_scanner.rs\nAdaptive 1200ms/600ms Auto-Scan\nFuzzy Match (strsim) + Meta Enrichment"]
+        Scanner["augment_scanner.rs\nAdaptive 400ms/180ms Auto-Scan\nFuzzy Match (strsim) + Meta Enrichment"]
         SwiftOCR["AugmentScannerLib.swift (C FFI)\nScreenCaptureKit + Apple Vision OCR\nHeader Hash Fast-Gate (EN + VI)"]
         Meta["meta_data.rs\nAuto Lazy-Sync (30m)\nMetaTFT Comps/Items + Data Dragon"]
         RiotAPI["api.rs\nRiot API Client (Mock / Direct / Proxy)"]
@@ -79,7 +79,7 @@ flowchart TB
 | `commands.rs` | 32 `#[tauri::command]` handlers covering Riot Account/Match/League APIs, overlay control, meta data queries, OCR trigger/calibration, and GDPR deletion |
 | `overlay.rs` | Converts macOS `NSWindow` to non-activating `NSPanel` (`level=1000`, `FullScreenAuxiliary`, `CanJoinAllSpaces`), manages `ActivationPolicy::Accessory`, hit-test click-through loop, and dynamic keyboard focus for overlay search inputs |
 | `process_watcher.rs` | Detects TFT process & window geometry via `NSWorkspace` + `CGWindowList`; emits `tft-attached` / `tft-detached` |
-| `augment_scanner.rs` | Adaptive background OCR loop (`1200 ms` idle / `600 ms` when cards open), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
+| `augment_scanner.rs` | Adaptive background OCR loop (`400 ms` in game / `180 ms` when cards open), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
 | `meta_data.rs` | Fetches and parses MetaTFT Comps/Items/Augment Tiers + Data Dragon (EN & VI), stores in SQLite and maintains an in-memory `RwLock` snapshot cache |
 | `api.rs` | Rate-limited Riot API client supporting 3 runtime modes: `Mock` (offline), `Direct` (`.env` `RGAPI_KEY`), and `Proxy` (`RIOT_PROXY_URL`) |
 | `db.rs` | SQLite initialization (WAL pragma), schema migrations, player/match/meta tables, and cascade GDPR wipe |
@@ -126,7 +126,7 @@ sequenceDiagram
     OV->>OV: Switch to Accessory policy + NSPanel level 1000
     OV->>UI: Snap & show transparent click-through overlay
 
-    loop Every 1200ms (600ms when cards shown)
+    loop Every 400ms (180ms when cards shown)
         OCR->>TFT: ScreenCaptureKit frame + header hash check
         alt Header unchanged
             OCR-->>OCR: Skip OCR (fast-gate)

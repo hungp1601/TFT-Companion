@@ -18,7 +18,7 @@ Phần lớn công cụ hỗ trợ TFT phụ thuộc vào Overwolf và không ch
 - **Overlay nổi trên macOS Fullscreen Space**: Chuyển `NSWindow` của overlay thành `NSPanel` không kích hoạt (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) để hiển thị ổn định trên màn hình game toàn màn hình.
 - **Xuyên chuột có chọn lọc**: Click ngoài khu vực panel đi thẳng xuống game. Khi mở ô tìm kiếm trong drawer overlay, app tạm bật nhập liệu bàn phím rồi trả focus về TFT ngay khi đóng.
 - **Quét Lõi nâng cấp & Lò rèn Trang bị 5 ô bằng Apple Vision OCR**: `AugmentScannerLib.swift` được link tĩnh qua C FFI (không tạo tiến trình con). Dùng `ScreenCaptureKit` và Apple `Vision` để nhận diện màn hình chọn Lõi và Lò rèn Trang bị thường / Tạo Tác / Ánh Sáng (4–5 ô) bằng cả Tiếng Việt và Tiếng Anh.
-  - Chu kỳ quét `1200 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `600 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
+  - Chu kỳ quét `400 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `180 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
   - Phím tắt toàn cục `Option + A` (`⌥A`) để quét ngay lập tức.
 - **Tự động ghi hình trận đấu gọn nhẹ (macOS)**: Tự nhận biết đầu/hết trận (`TFTClient-Mac-Shipping`, bỏ qua sảnh chờ) và ghi MP4 H.264 phần cứng vào `~/Movies/HexForge Replays/` (mặc định **Siêu nhẹ 720p 10fps ~150 MB / 30 phút**, tuỳ chỉnh trong Cài đặt).
 - **Cache dữ liệu meta & icon cục bộ**: Tự động đồng bộ MetaTFT (Comps, Items, Augment Tiers) và Data Dragon (EN + VI) vào SQLite (WAL mode) mỗi 30 phút, kết hợp snapshot `RwLock` trên RAM. Icon được lưu cục bộ qua giao thức `hexasset://`.

@@ -318,10 +318,8 @@ private final class CardBandCache: @unchecked Sendable {
     }
 }
 
-/// Last header that matched while cards were on screen. With the auto-scanner polling every 350ms
-/// during a selection, an unchanged header region + unchanged card band means nothing on the modal
-/// changed, so both Vision passes can be skipped. Any pixel change in either region (reroll, hover
-/// highlight on the band, modal closing) falls through to the normal OCR path.
+/// Reuse a recognized header while its region is unchanged. Rerolls then need
+/// only the card-title pass, and an unchanged band can skip both Vision passes.
 private final class MatchedHeaderCache: @unchecked Sendable {
     struct Hit {
         let topHash: UInt64
@@ -392,26 +390,19 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
         return ScanOutput(ok: true, error: nil, is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: true, header_hash: curHashHex, header_text: "", slots: [], elapsed_ms: elapsed)
     }
 
-    if fastGate, let hit = MatchedHeaderCache.shared.lookup(topHash: topHash, armoryHash: armoryHash, yOffset: yOffset) {
-        let bandBox = hit.isArmory
-            ? armoryBandGeometry(armoryHeaderY: hit.headerY).0
-            : augmentBandBox(headerFullNormY: hit.headerY, yOffset: yOffset)
-        if let bandImg = cropFullNormalized(image, box: bandBox),
-           let cachedSlots = CardBandCache.shared.lookup(computeRegionFingerprint(bandImg), isArmory: hit.isArmory) {
-            let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
-            return ScanOutput(ok: true, error: nil, is_augment_screen: true, is_bottom_armory: hit.isArmory, skipped_unchanged: false, header_hash: curHashHex, header_text: hit.text, slots: cachedSlots, elapsed_ms: elapsed)
-        }
-    }
+    let cachedHeader = fastGate ? MatchedHeaderCache.shared.lookup(
+        topHash: topHash, armoryHash: armoryHash, yOffset: yOffset
+    ) : nil
 
     let allowRegionSkip = fastGate && prevHash != nil
 
-    var headerText = ""
-    var headerMatched = false
-    var isBottomArmory = false
-    var headerFullNormY: Double? = nil
+    var headerText = cachedHeader?.text ?? ""
+    var headerMatched = cachedHeader != nil
+    var isBottomArmory = cachedHeader?.isArmory ?? false
+    var headerFullNormY = cachedHeader?.headerY
 
     // 1. Check top Augment header using 2-stage gate (.fast first in background, .accurate confirmation if needed)
-    if let hImg = topHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipTop(topHash)) {
+    if !headerMatched, let hImg = topHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipTop(topHash)) {
         let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, languages: languages, fastGate: fastGate)
         HeaderRegionSkipCache.shared.recordTop(topHash, matched: matched)
         if matched {
@@ -429,7 +420,6 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
     }
 
     // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.80)
-    var armoryHeaderFullNormY: Double? = nil
     if !headerMatched, let aImg = armoryHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipArmory(armoryHash)) {
         let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: aImg, languages: languages, fastGate: fastGate)
         HeaderRegionSkipCache.shared.recordArmory(armoryHash, matched: matched)
@@ -438,7 +428,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             headerMatched = true
             isBottomArmory = true
             if let relY = midYInCrop {
-                armoryHeaderFullNormY = armoryHeaderBox.y + relY * armoryHeaderBox.h
+                headerFullNormY = armoryHeaderBox.y + relY * armoryHeaderBox.h
             }
         }
     }
@@ -450,7 +440,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             yOffset: yOffset,
             text: headerText,
             isArmory: isBottomArmory,
-            headerY: isBottomArmory ? armoryHeaderFullNormY : headerFullNormY
+            headerY: headerFullNormY
         ))
     } else {
         MatchedHeaderCache.shared.clear()
@@ -464,7 +454,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     let slots: [SlotResult]
     if isBottomArmory {
-        let (bandBox, badgeY) = armoryBandGeometry(armoryHeaderY: armoryHeaderFullNormY)
+        let (bandBox, badgeY) = armoryBandGeometry(armoryHeaderY: headerFullNormY)
         if let bandImg = cropFullNormalized(image, box: bandBox) {
             let bandHash = computeRegionFingerprint(bandImg)
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: true) {
@@ -562,9 +552,9 @@ public func hexforge_scan_augments(
         Task.detached(priority: .userInitiated) {
             let res: ScanOutput
             do {
-                // When prevHash is nil (augment cards currently visible), use a short 0.18s maxFrameAge
-                // so closing the modal is detected promptly while the cursor is still over the clicked card.
-                let frameAge: TimeInterval = (prevHash == nil) ? 0.18 : 0.85
+                // Reuse only a recent shared board capture, never the preceding
+                // scanner tick (400 ms in game, 180 ms while choosing).
+                let frameAge: TimeInterval = prevHash == nil ? 0.06 : 0.12
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate, maxFrameAge: frameAge, allowDisplayFallback: !fastGate)
                 res = autoreleasepool {
                     scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
@@ -572,9 +562,7 @@ public func hexforge_scan_augments(
             } catch {
                 res = ScanOutput(ok: false, error: error.localizedDescription, is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0)
             }
-            box.lock.lock()
-            box.output = res
-            box.lock.unlock()
+            box.lock.withLock { box.output = res }
             sem.signal()
         }
         if sem.wait(timeout: .now() + 8.0) == .timedOut {

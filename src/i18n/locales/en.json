@@ -90,7 +90,7 @@
   "settings.permHintName": "Screen & System Audio Recording",
   "settings.permHintSuffix": "in System Settings to track TFT and auto-scan Augments & Item Armories.",
   "settings.grantNow": "Grant Permission",
-  "settings.autoScanLabel": "Auto-detect Augments & Item Armory (1.2s / 0.6s)",
+  "settings.autoScanLabel": "Auto-detect Augments & Item Armory",
   "settings.hotkeyLabel": "Hotkey: Option + A",
   "settings.advancedTools": "Advanced Tools (Test OCR / Import Tier JSON)",
   "settings.testImagePlaceholder": "TFT screenshot path to test OCR (empty = live capture)",

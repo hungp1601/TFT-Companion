@@ -362,7 +362,7 @@ mod fast_path_tests {
             .into_owned()
     }
 
-    /// While cards stay on screen the auto-scanner rescans every 350ms with no header hash;
+    /// While cards stay on screen the auto-scanner rescans every 180ms with no header hash;
     /// an unchanged modal must return the very same slots (reusing the cached header + band OCR),
     /// and leaving the modal must still be detected immediately.
     #[test]

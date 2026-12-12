@@ -90,7 +90,7 @@
   "settings.permHintName": "Screen & System Audio Recording",
   "settings.permHintSuffix": "trong System Settings để nhận diện cửa sổ TFT và tự động quét Lõi / Kho Trang Bị.",
   "settings.grantNow": "Cấp quyền ngay",
-  "settings.autoScanLabel": "Tự động quét Lõi & Kho Trang Bị (1.2s / 0.6s)",
+  "settings.autoScanLabel": "Tự động quét Lõi & Kho Trang Bị",
   "settings.hotkeyLabel": "Phím tắt: Option + A",
   "settings.advancedTools": "Công cụ nâng cao (Test OCR / Nhập Tier JSON)",
   "settings.testImagePlaceholder": "Đường dẫn ảnh chụp TFT để test OCR (để trống = chụp trực tiếp)",
