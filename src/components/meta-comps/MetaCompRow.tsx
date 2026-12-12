@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n";
 import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
 import { GameTooltip } from "../GameTooltip";
-import { IconCheck, IconChevronDown, IconCopy } from "../icons";
+import { IconCheck, IconChevronDown, IconCopy, IconPin } from "../icons";
 import { MetaCompDetail } from "./MetaCompDetail";
 import {
   cleanToken,
@@ -19,6 +19,8 @@ interface MetaCompRowProps {
   assets: DDragonAssets | null;
   compact: boolean;
   copied: boolean;
+  pinned: boolean;
+  onPin: () => void;
   onCopyCode: (comp: MetaComp) => void;
   expanded?: boolean;
   onToggleExpand?: (comp: MetaComp) => void;
@@ -33,12 +35,133 @@ function traitStyleClass(style: number): string {
   return "hex-trait-bronze";
 }
 
+export function compItems(comp: MetaComp) {
+  const unitItems = new Map<string, string[]>();
+  for (const b of comp.builds) {
+    if (!unitItems.has(b.unit)) {
+      unitItems.set(b.unit, b.items.slice(0, 3));
+    }
+  }
+
+  return unitItems;
+}
+
+interface CompLineupProps {
+  comp: MetaComp;
+  assets: DDragonAssets | null;
+  unitItems: Map<string, string[]>;
+  limit?: number;
+}
+
+export function CompLineup({ comp, assets, unitItems, limit }: CompLineupProps) {
+  const sortedUnits = [...comp.units].sort((a, b) => {
+    const aHas = unitItems.has(a) ? 1 : 0;
+    const bHas = unitItems.has(b) ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
+    const aCost = assets?.champions[a]?.tier ?? 1;
+    const bCost = assets?.champions[b]?.tier ?? 1;
+    return bCost - aCost;
+  });
+
+  return (
+    <div className="hex-champ-row">
+      {sortedUnits.slice(0, limit).map((unitId, idx) => {
+        const cAsset = assets?.champions[unitId];
+        const cost = cAsset?.tier ?? 1;
+        const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
+        const champName = cAsset?.name ?? cleanToken(unitId);
+        const portraitUrl =
+          assets && cAsset?.image?.full
+            ? hexAssetUrl(assets.version, "tft-champion", cAsset.image.full)
+            : null;
+        const buildItems = unitItems.get(unitId) ?? [];
+        const meta = assets?.championMeta[unitId];
+
+        const tooltipItems = buildItems.map((id) => {
+          const iAsset = assets?.items[id];
+          return {
+            name: iAsset?.name ?? cleanToken(id),
+            icon:
+              assets && iAsset?.image?.full
+                ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
+                : null,
+          };
+        });
+
+        return (
+          <div key={idx} className="hex-champ-tile">
+            <GameTooltip
+              data={{
+                title: champName,
+                subtitle: meta?.role || undefined,
+                badge: `${cost}g`,
+                badgeColor: borderColor,
+                icon: portraitUrl,
+                tags: meta?.traits,
+                items: tooltipItems.length > 0 ? tooltipItems : undefined,
+                ability: assets?.abilities[unitId],
+              }}
+            >
+              <div className="hex-champ-frame" style={{ borderColor }}>
+                {portraitUrl ? (
+                  <img
+                    src={portraitUrl}
+                    alt={champName}
+                    className="hex-champ-img"
+                    loading="lazy"
+                  />
+                ) : (
+                  <span className="hex-champ-fallback">{champName.slice(0, 2)}</span>
+                )}
+              </div>
+            </GameTooltip>
+
+            {buildItems.length > 0 && (
+              <div className="hex-champ-items hex-comp-items">
+                {buildItems.map((itemId, iIdx) => {
+                  const iAsset = assets?.items[itemId];
+                  const iName = iAsset?.name ?? cleanToken(itemId);
+                  const itemUrl =
+                    assets && iAsset?.image?.full
+                      ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
+                      : null;
+                  return itemUrl ? (
+                    <GameTooltip
+                      key={iIdx}
+                      data={{
+                        title: iName,
+                        icon: itemUrl,
+                        description: assets?.itemDescs[itemId],
+                      }}
+                    >
+                      <img
+                        src={itemUrl}
+                        alt={iName}
+                        className="hex-item-mini"
+                        loading="lazy"
+                      />
+                    </GameTooltip>
+                  ) : null;
+                })}
+              </div>
+            )}
+
+            <div className="hex-champ-name" title={champName}>{champName}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function MetaCompRow({
   comp,
   displayName,
   assets,
   compact,
   copied,
+  pinned,
+  onPin,
   onCopyCode,
   expanded = false,
   onToggleExpand,
@@ -48,21 +171,8 @@ export function MetaCompRow({
   const games = comp.pick_count.toLocaleString(locale);
   const tier = getCompTier(comp.avg_placement);
 
-  const unitItems = new Map<string, string[]>();
-  for (const b of comp.builds) {
-    if (!unitItems.has(b.unit)) {
-      unitItems.set(b.unit, b.items.slice(0, 3));
-    }
-  }
-
-  const sortedUnits = [...comp.units].sort((a, b) => {
-    const aHas = unitItems.has(a) ? 1 : 0;
-    const bHas = unitItems.has(b) ? 1 : 0;
-    if (aHas !== bHas) return bHas - aHas;
-    const aCost = assets?.champions[a]?.tier ?? 1;
-    const bCost = assets?.champions[b]?.tier ?? 1;
-    return bCost - aCost;
-  });
+  const unitItems = compItems(comp);
+  const pinLabel = t(pinned ? "comps.unpin" : "comps.pin", { name: displayName });
 
   const boardTraitCounts: Record<string, number> = {};
   if (assets) {
@@ -103,7 +213,7 @@ export function MetaCompRow({
   }, [expanded]);
 
   return (
-    <div ref={wrapRef} className={`hex-comp-wrap ${expanded ? "hex-comp-wrap-open" : ""}`}>
+    <div ref={wrapRef} data-pinned={pinned} className={`hex-comp-wrap ${expanded ? "hex-comp-wrap-open" : ""}`}>
       <div
         className={`hex-comp-row ${onToggleExpand ? "hex-comp-row-clickable" : ""}`}
         onClick={(e) => {
@@ -158,93 +268,7 @@ export function MetaCompRow({
             })}
           </div>
 
-          <div className="hex-champ-row">
-            {sortedUnits.slice(0, compact ? 6 : 9).map((unitId, idx) => {
-              const cAsset = assets?.champions[unitId];
-              const cost = cAsset?.tier ?? 1;
-              const borderColor = CHAMPION_COST_COLORS[cost] ?? CHAMPION_COST_COLORS[1];
-              const champName = cAsset?.name ?? cleanToken(unitId);
-              const portraitUrl =
-                assets && cAsset?.image?.full
-                  ? hexAssetUrl(assets.version, "tft-champion", cAsset.image.full)
-                  : null;
-              const buildItems = unitItems.get(unitId) ?? [];
-              const meta = assets?.championMeta[unitId];
-
-              const tooltipItems = buildItems.map((id) => {
-                const iAsset = assets?.items[id];
-                return {
-                  name: iAsset?.name ?? cleanToken(id),
-                  icon:
-                    assets && iAsset?.image?.full
-                      ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
-                      : null,
-                };
-              });
-
-              return (
-                <div key={idx} className="hex-champ-tile">
-                  <GameTooltip
-                    data={{
-                      title: champName,
-                      subtitle: meta?.role || undefined,
-                      badge: `${cost}g`,
-                      badgeColor: borderColor,
-                      icon: portraitUrl,
-                      tags: meta?.traits,
-                      items: tooltipItems.length > 0 ? tooltipItems : undefined,
-                      ability: assets?.abilities[unitId],
-                    }}
-                  >
-                    <div className="hex-champ-frame" style={{ borderColor }}>
-                      {portraitUrl ? (
-                        <img
-                          src={portraitUrl}
-                          alt={champName}
-                          className="hex-champ-img"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <span className="hex-champ-fallback">{champName.slice(0, 2)}</span>
-                      )}
-                    </div>
-                  </GameTooltip>
-
-                  {buildItems.length > 0 && (
-                    <div className="hex-champ-items hex-comp-items">
-                      {buildItems.map((itemId, iIdx) => {
-                        const iAsset = assets?.items[itemId];
-                        const iName = iAsset?.name ?? cleanToken(itemId);
-                        const itemUrl =
-                          assets && iAsset?.image?.full
-                            ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
-                            : null;
-                        return itemUrl ? (
-                          <GameTooltip
-                            key={iIdx}
-                            data={{
-                              title: iName,
-                              icon: itemUrl,
-                              description: assets?.itemDescs[itemId],
-                            }}
-                          >
-                            <img
-                              src={itemUrl}
-                              alt={iName}
-                              className="hex-item-mini"
-                              loading="lazy"
-                            />
-                          </GameTooltip>
-                        ) : null;
-                      })}
-                    </div>
-                  )}
-
-                  <div className="hex-champ-name" title={champName}>{champName}</div>
-                </div>
-              );
-            })}
-          </div>
+          <CompLineup comp={comp} assets={assets} unitItems={unitItems} limit={compact ? 6 : 9} />
         </div>
 
         <div className="hex-comp-stats">
@@ -270,6 +294,16 @@ export function MetaCompRow({
               <span className="hex-comp-stat-lbl">{t("comps.games")}</span>
             </div>
           )}
+          <button
+            type="button"
+            className="hex-comp-pin-btn"
+            aria-pressed={pinned}
+            aria-label={pinLabel}
+            title={pinLabel}
+            onClick={onPin}
+          >
+            <IconPin />
+          </button>
           <button
             type="button"
             className={`hex-copy-code-btn ${copied ? "hex-copy-code-done" : ""}`}

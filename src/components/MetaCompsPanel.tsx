@@ -5,10 +5,11 @@ import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { IconReset } from "./icons";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
+import { compKey, setPinnedComp, usePinnedCompKey } from "./meta-comps/compPin";
 import { MetaCompRow } from "./meta-comps/MetaCompRow";
 import {
   buildTeamPlannerCode,
-  cleanToken,
+  compName,
   copyTextToClipboard,
   getCompTier,
   useDDragonAssets,
@@ -41,6 +42,7 @@ export function MetaCompsPanel({
   const { t, tx } = useI18n();
   const { rows: comps, loadState, syncing, refresh, status } = useMetaRows("comps", compact ? 8 : 100);
   const assets = useDDragonAssets();
+  const pinnedKey = usePinnedCompKey();
   const [filter, setFilter] = useState(() => (overlayMode ? savedOverlayCompsFilter : ""));
   const [tierFilter, setTierFilter] = useState<"ALL" | "S" | "A" | "B" | "C">("ALL");
   const [playstyleFilter, setPlaystyleFilter] = useState<
@@ -82,10 +84,7 @@ export function MetaCompsPanel({
         /heroaugment|situational/i.test(c.name) ||
         c.units.some((u) => /heroaugment/i.test(u)) ||
         c.traits.some((tr) => /heroaugment/i.test(tr));
-      const displayName = c.name.split(",").map((part) => {
-        const tok = part.trim();
-        return assets?.traits[tok]?.name ?? assets?.champions[tok]?.name ?? cleanToken(tok);
-      }).join(" ");
+      const displayName = compName(c, assets);
       const levelling = c.levelling
         .replace(/^lvl (\d+)$/i, (_, n) => t("comps.detail.lvlShort", { n }))
         .replace(/^standard$/i, tx("Tiêu chuẩn", "Standard"));
@@ -103,6 +102,7 @@ export function MetaCompsPanel({
       }
       return {
         comp: { ...c, levelling },
+        key: compKey(c),
         displayName,
         isSituational,
         tierLetter: getCompTier(c.avg_placement).letter,
@@ -116,7 +116,7 @@ export function MetaCompsPanel({
     const q = normalizeViSearch(filter);
     const filtered = [];
     for (const row of indexedComps) {
-      if (hideSituational && row.isSituational) continue;
+      if (hideSituational && row.isSituational && row.key !== pinnedKey) continue;
       if (tierFilter !== "ALL" && row.tierLetter !== tierFilter) continue;
       if (playstyleFilter !== "ALL") {
         if (playstyleFilter === "FAST8" && !row.lvlLower.includes("fast 8")) continue;
@@ -128,11 +128,16 @@ export function MetaCompsPanel({
       filtered.push(row);
     }
 
-    if (sortBy === "games") {
-      return filtered.sort((a, b) => b.comp.pick_count - a.comp.pick_count);
-    }
-    return filtered.sort((a, b) => a.comp.avg_placement - b.comp.avg_placement);
-  }, [indexedComps, filter, tierFilter, playstyleFilter, hideSituational, sortBy]);
+    return filtered.sort((a, b) => {
+      if (a.key !== b.key) {
+        if (a.key === pinnedKey) return -1;
+        if (b.key === pinnedKey) return 1;
+      }
+      return sortBy === "games"
+        ? b.comp.pick_count - a.comp.pick_count
+        : a.comp.avg_placement - b.comp.avg_placement;
+    });
+  }, [indexedComps, filter, tierFilter, playstyleFilter, hideSituational, sortBy, pinnedKey]);
 
   return (
     <section
@@ -233,9 +238,18 @@ export function MetaCompsPanel({
         />
       ) : (
         <div className="hex-meta-list">
-          {visibleComps.map(({ comp, displayName }) => (
+          {visibleComps.map(({ comp, displayName, key }) => (
             <MetaCompRow
-              key={comp.cluster_id}
+              key={key}
+              pinned={key === pinnedKey}
+              onPin={() => {
+                if (key === pinnedKey) {
+                  setPinnedComp(null);
+                } else {
+                  setPinnedComp(comp);
+                  if (overlayMode) onClose?.();
+                }
+              }}
               comp={comp}
               displayName={displayName}
               assets={assets}

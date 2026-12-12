@@ -222,3 +222,9 @@ export const IconSettings = ({ size = 16, strokeWidth = 1.8, className }: IconPr
     <circle cx="15" cy="17" r="3" />
   </svg>
 );
+
+export const IconPin = ({ size = 15, strokeWidth = 1.8, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="m14 3 7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8.5 15.5 3 21" />
+  </svg>
+);

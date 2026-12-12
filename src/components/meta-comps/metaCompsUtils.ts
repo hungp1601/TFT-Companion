@@ -99,6 +99,13 @@ export interface DDragonAssets {
 
 export { getCompTier } from "./compTier";
 
+export function compName(comp: MetaComp, assets: DDragonAssets | null) {
+  return comp.name.split(",").map((part) => {
+    const tok = part.trim();
+    return assets?.traits[tok]?.name ?? assets?.champions[tok]?.name ?? cleanToken(tok);
+  }).join(" ");
+}
+
 export function cleanToken(raw: string): string {
   return raw
     .replace(/^[A-Z0-9]+_/, "")

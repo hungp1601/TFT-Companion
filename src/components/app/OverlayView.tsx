@@ -7,6 +7,8 @@ import { AugmentTierOverlay } from "../AugmentTierOverlay";
 import { LobbyOverlayPanel } from "../LobbyOverlayPanel";
 import { MetaCompsPanel } from "../MetaCompsPanel";
 import { MetaItemsPanel } from "../MetaItemsPanel";
+import { PinnedComp } from "../meta-comps/PinnedComp";
+import { usePinnedCompKey } from "../meta-comps/compPin";
 import { PinnedWidget } from "../PinnedWidget";
 import { TeamBuilderPanel } from "../TeamBuilderPanel";
 import { IconGrid, IconHexagon, IconHome, IconSword, IconUsers } from "../icons";
@@ -45,6 +47,7 @@ export function OverlayView({
   updateInfo,
 }: OverlayViewProps) {
   const { t } = useI18n();
+  const pinnedCompKey = usePinnedCompKey();
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const activeTrigger = useRef<HTMLButtonElement>(null);
   const builderEnabled = isTeamBuilderEnabled();
@@ -267,6 +270,7 @@ export function OverlayView({
       </div>
 
       <AugmentTierOverlay />
+      {pinnedCompKey && <PinnedComp pin={pinnedCompKey} hidden={anyOverlayDrawerOpen} />}
       {drawer === "comps" && <MetaCompsPanel overlayMode onClose={closeDrawer} />}
       {builderEnabled && drawer === "builder" && (
         <TeamBuilderPanel overlayMode onClose={closeDrawer} />
