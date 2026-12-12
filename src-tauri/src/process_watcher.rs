@@ -1,3 +1,4 @@
+use crate::hlog;
 use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -6,7 +7,12 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use crate::hlog;
+
+static ATTACHED: AtomicBool = AtomicBool::new(false);
+
+pub fn is_attached() -> bool {
+    ATTACHED.load(Ordering::Acquire)
+}
 
 static FORCE_ATTACH_ENV: OnceLock<bool> = OnceLock::new();
 
@@ -86,23 +92,13 @@ pub fn is_tft_process_running() -> bool {
 }
 
 /// Window geometry + optional native window ID (CGWindowID on macOS).
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct TftWindowRect {
     pub x: i32,
     pub y: i32,
     pub width: i32,
     pub height: i32,
     pub window_id: Option<u32>,
-}
-
-/// Check whether TFT's active target window is on-screen on the current Space.
-/// While an in-game TFT window exists (e.g. Fullscreen Space 2), only the game window
-/// counts — a background LeagueClientUx lobby on Desktop Space 1 will NOT keep the overlay visible.
-#[cfg(target_os = "macos")]
-pub fn is_active_tft_window_on_screen() -> bool {
-    let roles = macos_riot_pid_roles();
-    let has_game_proc = roles.values().any(|&(is_game, _)| is_game);
-    get_macos_tft_window_rect_with_options(true, has_game_proc).is_some()
 }
 
 /// Check whether TFT's game window is currently visible on-screen on ANY monitor
@@ -168,6 +164,11 @@ pub fn get_tft_game_window_id() -> Option<u32> {
 
 #[cfg(target_os = "windows")]
 fn get_tft_geometry() -> Option<(i32, i32, i32, i32)> {
+    windows_geometry(false)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_geometry(game_only: bool) -> Option<(i32, i32, i32, i32)> {
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GetWindowRect, IsWindowVisible, IsIconic,
     };
@@ -188,6 +189,8 @@ fn get_tft_geometry() -> Option<(i32, i32, i32, i32)> {
                 }
             }
         }
+
+        if game_only { return None; }
 
         // Fallback: RCLIENT (Riot Client lobby)
         let class_name2: Vec<u16> = "RCLIENT\0".encode_utf16().collect();
@@ -221,7 +224,7 @@ fn get_macos_tft_game_window_only() -> Option<TftWindowRect> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn classify_macos_app(bundle_id: &str, app_name: &str) -> (bool, bool) {
+pub(crate) fn classify_macos_app(bundle_id: &str, app_name: &str) -> (bool, bool) {
     let b = bundle_id.to_ascii_lowercase();
     let n = app_name.to_ascii_lowercase();
     if n.contains("helper") || n.contains("crash") || b.contains("helper") || b.contains("crash") {
@@ -327,10 +330,8 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
     let cache_idx = ((on_screen_only as usize) << 1) | (game_only as usize);
     if let Ok(guard) = MACOS_RECT_CACHE.lock() {
         if let Some((ts, _, _, cached)) = guard[cache_idx] {
-            // A found window is reused for > 2x the 300ms focus-tracker poll, so most polls skip the
-            // CGWindowList scan. "Not found" expires fast so the overlay reappears promptly when
-            // you switch back to TFT's Space (leaving it is caught by the focus check, not this cache).
-            let ttl_ms = if cached.is_some() { 700 } else { 250 };
+            // Keep the overlay's on-screen check fresh across minimize and Space changes.
+            let ttl_ms = if on_screen_only || cached.is_none() { 250 } else { 700 };
             if ts.elapsed() < Duration::from_millis(ttl_ms) {
                 return cached;
             }
@@ -347,8 +348,7 @@ fn get_macos_tft_window_rect_with_options(on_screen_only: bool, game_only: bool)
     let pid_roles = macos_riot_pid_roles();
 
     // Try on-screen windows first; if TFT is in a Fullscreen Space on another Space/monitor
-    // (e.g. while user clicks "Launch Overlay" on Dashboard), fall back to all windows so the
-    // overlay immediately snaps to TFT's exact monitor & size instead of staying at 320x400.
+    // fall back to all windows so a Space change does not look like game exit.
     // Crucially, an on-screen Lobby window must NOT short-circuit an off-screen Game window.
     let option_passes: &[u32] = if on_screen_only {
         &[kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements]
@@ -504,123 +504,106 @@ fn get_tft_geometry() -> Option<(i32, i32, i32, i32)> {
 
 // ── Watcher thread ───────────────────────────────────────
 
-pub fn spawn_watcher(
-    app_handle: AppHandle,
-    interval_ms: u64,
-    running: Arc<AtomicBool>,
-) -> Arc<AtomicBool> {
-    let running_clone = running.clone();
-
-    thread::spawn(move || {
-        let interval = Duration::from_millis(interval_ms);
-        let mut last_process_running: Option<bool> = None;
-        let mut last_geometry: Option<(i32, i32, i32, i32)> = None;
-        let mut pending_geometry: Option<(i32, i32, i32, i32)> = None;
-        let mut detach_since: Option<Instant> = None;
-        let mut puuid_clear_emitted = false;
-        let mut poll_count: u64 = 0;
-
-        eprintln!("[HexForge::Watcher] Started — polling every {}ms", interval_ms);
-        hlog!("Watcher started — polling every {}ms", interval_ms);
-
-        while running_clone.load(Ordering::Relaxed) {
-            poll_count += 1;
-            let process_running = is_tft_process_running();
-            let geometry = if process_running { get_tft_geometry() } else { None };
-
-            // Log every 10th poll + every state change (verbose for debugging)
-            if poll_count % 10 == 0 || last_process_running != Some(process_running) {
-                hlog!("Watcher poll#{} — process_running={}, geometry={:?}", poll_count, process_running,
-                    geometry.map(|(x,y,w,h)| format!("({},{}){}x{}",x,y,w,h)));
-            }
-
-            // Debounce geometry changes: on macOS, swiping between Fullscreen Spaces causes
-            // CGWindowListCopyWindowInfo to report transient mid-animation X offsets (e.g. 122, 1769, 2604).
-            // Require 2 consecutive identical polls before snapping to a changed rect (instant on first attach at 0,0).
-            let state_changed = last_process_running != Some(process_running);
-            let stable_geometry = match geometry {
-                Some(g) if Some(g) == last_geometry => {
-                    pending_geometry = None;
-                    Some(g)
-                }
-                Some(g) if last_geometry.is_none() && g.0 == 0 && g.1 == 0 => {
-                    pending_geometry = None;
-                    Some(g)
-                }
-                Some(g) if pending_geometry == Some(g) => {
-                    pending_geometry = None;
-                    Some(g)
-                }
-                Some(g) => {
-                    pending_geometry = Some(g);
-                    None
-                }
-                None => {
-                    pending_geometry = None;
-                    None
-                }
-            };
-            let geom_changed = process_running && stable_geometry.is_some() && stable_geometry != last_geometry;
-
-            if state_changed || geom_changed {
-                if process_running {
-                    if let Some((gx, gy, gw, gh)) = stable_geometry {
-                        last_geometry = Some((gx, gy, gw, gh));
-                        hlog!("Watcher — TFT geometry active ({},{}) {}x{} (emitting tft-attached)", gx, gy, gw, gh);
-                        // Directly reposition overlay in Rust if it is currently visible
-                        crate::sync_overlay_to_rect(&app_handle, gx, gy, gw, gh);
-                        let payload = TftStatePayload {
-                            state: TftState::Attached {
-                                x: gx,
-                                y: gy,
-                                width: gw,
-                                height: gh,
-                            },
-                        };
-                        let _ = app_handle.emit("tft-attached", &payload);
-                    } else if state_changed {
-                        hlog!("Watcher — process DETECTED, waiting for real window geometry");
-                        let payload = TftStatePayload {
-                            state: TftState::Attached {
-                                x: 0,
-                                y: 0,
-                                width: 0,
-                                height: 0,
-                            },
-                        };
-                        let _ = app_handle.emit("tft-attached", &payload);
-                    }
-                    detach_since = None;
-                    puuid_clear_emitted = false;
-                } else {
-                    hlog!("Watcher — process LOST (emitting tft-detached)");
-                    last_geometry = None;
-                    let payload = TftStatePayload { state: TftState::Detached };
-                    let _ = app_handle.emit("tft-detached", &payload);
-                    detach_since = Some(Instant::now());
-                    puuid_clear_emitted = false;
-                }
-                last_process_running = Some(process_running);
-            }
-
-            // Emit clear-puuid after 30s of being detached
-            if let Some(since) = detach_since {
-                if since.elapsed() >= Duration::from_secs(30) && !puuid_clear_emitted {
-                    let clear_payload = ClearPuuidPayload { reason: "TFT closed for 30s" };
-                    let _ = app_handle.emit("clear-puuid", &clear_payload);
-                    puuid_clear_emitted = true;
-                    hlog!("Watcher — PUUID cleared (TFT gone for 30s)");
-                }
-            }
-
-            thread::sleep(interval);
+/// A game on another Space is still attached, but cannot host the HUD there.
+/// Never use the lobby fallback used by the manual capture commands.
+fn game_window() -> (Option<TftWindowRect>, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if is_force_attach_enabled() {
+            let rect = get_macos_tft_game_window_only().unwrap_or(TftWindowRect {
+                x: 0, y: 0, width: 1920, height: 1080, window_id: None,
+            });
+            return (Some(rect), true);
         }
+        if let Some(rect) = get_macos_tft_window_rect_with_options(true, true) {
+            return (Some(rect), true);
+        }
+        (get_macos_tft_game_window_only(), false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "windows")]
+        let geometry = windows_geometry(true);
+        #[cfg(not(target_os = "windows"))]
+        let geometry = get_tft_geometry();
+        let rect = geometry.map(|(x, y, width, height)| TftWindowRect {
+            x, y, width, height, window_id: None,
+        });
+        (rect, rect.is_some())
+    }
+}
 
-        eprintln!("[HexForge::Watcher] Stopped");
-        hlog!("Watcher stopped — {} total polls", poll_count);
+#[derive(Default)]
+struct GameTracker {
+    attached: Option<TftWindowRect>,
+    pending: Option<TftWindowRect>,
+}
+
+impl GameTracker {
+    // Debounce mid-animation positions during fullscreen Space changes. The
+    // first window and a replacement game window can be used immediately.
+    fn update(&mut self, observed: Option<TftWindowRect>) -> bool {
+        let observed = observed.filter(|r| r.width >= 400 && r.height >= 300);
+        if let (Some(current), Some(next)) = (self.attached, observed) {
+            if current.window_id == next.window_id && current != next && self.pending != observed {
+                self.pending = observed;
+                return false;
+            }
+        }
+        self.pending = None;
+        let changed = self.attached != observed;
+        self.attached = observed;
+        changed
+    }
+}
+
+pub fn spawn_watcher(app_handle: AppHandle, running: Arc<AtomicBool>) {
+    thread::spawn(move || {
+        let mut tracker = GameTracker::default();
+        let mut detach_since = None;
+        let mut first_poll = true;
+
+        while running.load(Ordering::Relaxed) {
+            let process_running = is_tft_process_running();
+            let (observed, on_screen) = if process_running {
+                game_window()
+            } else {
+                (None, false)
+            };
+            let changed = tracker.update(observed);
+            let rect = tracker.attached;
+            if changed || first_poll {
+                ATTACHED.store(rect.is_some(), Ordering::Release);
+                if let Some(TftWindowRect { x, y, width, height, .. }) = rect {
+                    detach_since = None;
+                    let payload = TftStatePayload {
+                        state: TftState::Attached { x, y, width, height },
+                    };
+                    let _ = app_handle.emit("tft-attached", payload);
+                } else {
+                    detach_since = Some(Instant::now());
+                    let _ = app_handle.emit("tft-detached", TftStatePayload { state: TftState::Detached });
+                }
+            }
+
+            // Focus can change without any geometry change. Serialize this with
+            // dashboard requests on the UI thread, including on a second match.
+            if changed || rect.is_some() {
+                let app = app_handle.clone();
+                let _ = app_handle.run_on_main_thread(move || {
+                    crate::overlay::follow_game(&app, rect, on_screen, changed);
+                });
+            }
+            first_poll = false;
+            if detach_since.is_some_and(|since| since.elapsed() >= Duration::from_secs(30)) {
+                let _ = app_handle.emit("clear-puuid", ClearPuuidPayload { reason: "TFT closed for 30s" });
+                detach_since = None;
+            }
+
+            thread::sleep(Duration::from_millis(if process_running { 300 } else { 1000 }));
+        }
+        hlog!("Watcher stopped");
     });
-
-    running
 }
 
 #[cfg(test)]

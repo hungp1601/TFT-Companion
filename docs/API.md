@@ -112,7 +112,7 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 
 | Command | Description |
 |---------|-------------|
-| `show_overlay` | Hides dashboard, switches macOS policy to `Accessory`, snaps `NSPanel` overlay to TFT |
+| `is_tft_attached` | Returns whether the watcher has a game window, including a window on another Space. The lobby alone returns false. |
 | `show_dashboard` | Hides overlay, restores macOS `Regular` policy, focuses dashboard window |
 | `resize_overlay` | Updates overlay window dimensions |
 | `set_panel_size` | Updates Rust hit-test click-through rectangle (`PANEL_HIT_RECT`) for active overlay UI |
@@ -133,8 +133,8 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 
 | Event Name | Emitter | Payload / Behavior |
 |------------|---------|--------------------|
-| `tft-attached` | `process_watcher.rs` | `{ state: { Attached: { x, y, width, height } } }` — snaps overlay to game |
-| `tft-detached` | `process_watcher.rs` | `{ state: "Detached" }` — hides overlay & restores dashboard |
+| `tft-attached` | `process_watcher.rs` | `{ state: { Attached: { x, y, width, height } } }` — game window attached or resized |
+| `tft-detached` | `process_watcher.rs` | `{ state: "Detached" }` — game closed, dashboard restored |
 | `clear-puuid` | `process_watcher.rs` | `{ reason }` — clears active player state after detach timeout |
 | `augments-detected` | `augment_scanner.rs` / `lib.rs` | `AugmentScanPayload` — renders floating tier badges above the 3 cards |
 | `augments-cleared` | `augment_scanner.rs` / `lib.rs` | `()` — dismisses floating OCR badges when selection closes |

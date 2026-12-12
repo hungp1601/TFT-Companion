@@ -43,7 +43,7 @@ function App() {
   const windowLabel = useWindowLabel();
   const isOverlay = windowLabel === "overlay";
   const labelReady = !inTauri || windowLabel !== "unknown";
-  const { state: tftState } = useTftWatcher({ autoManageWindow: isOverlay, enabled: labelReady });
+  const tftState = useTftWatcher(inTauri && labelReady && !isOverlay);
   const updateInfo = useAppUpdater(labelReady && !isOverlay);
   const wasInGameRef = useRef(false);
 
@@ -234,10 +234,6 @@ function App() {
       .catch(() => {});
   };
 
-  const handleLaunchOverlay = () => {
-    tauriInvoke("show_overlay");
-  };
-
   const handleBackToDashboard = () => {
     tauriInvoke("show_dashboard");
   };
@@ -364,7 +360,6 @@ function App() {
           themeMode={themeMode}
           onSelectTheme={setThemeMode}
           inTauri={inTauri}
-          onLaunchOverlay={handleLaunchOverlay}
         />
       )}
 

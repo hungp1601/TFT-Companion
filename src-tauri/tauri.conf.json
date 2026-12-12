@@ -20,7 +20,7 @@
         "decorations": true,
         "transparent": false,
         "alwaysOnTop": false,
-        "focus": true,
+        "focus": false,
         "visible": true,
         "skipTaskbar": false,
         "resizable": true,

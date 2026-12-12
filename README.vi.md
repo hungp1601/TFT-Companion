@@ -142,7 +142,7 @@ npm run tauri build    # Đóng gói .app và .dmg tại src-tauri/target/releas
 | Thao tác | Cách thực hiện |
 |----------|----------------|
 | Quét Lõi / Lò rèn ngay | `Option + A` (`⌥A`) |
-| Mở Overlay | Nút **Launch Overlay** hoặc nhấp đúp icon trên Menu Bar |
+| Overlay trong trận | Để HexForge chạy. Overlay tự hiện khi bạn vào TFT, ẩn khi chuyển sang ứng dụng khác và hiện lại khi quay về. Dashboard tự mở lại khi kết thúc trận. |
 | Quay lại Dashboard | Nút **Dashboard** trên thanh pill hoặc menu trên Menu Bar |
 | Di chuyển thanh pill | Kéo thả thanh pill nổi trên màn hình |
 | Đổi ngôn ngữ | Nút `VI / EN` trên góc phải Dashboard |

@@ -38,8 +38,8 @@ flowchart TB
 
     subgraph Backend["Rust Native Backend (src-tauri)"]
         Lib["lib.rs\nAppState • Menu Bar Tray • Global Shortcut (⌥A) • Single Instance"]
-        Watcher["process_watcher.rs\nNSWorkspace + CGWindowList\n2s poll + dual-monitor visibility"]
-        OverlayCtl["overlay.rs\nNSPanel Fullscreen Auxiliary (macOS)\nHit-test Click-through & Focus Tracker"]
+        Watcher["process_watcher.rs\nNSWorkspace + CGWindowList\n300 ms in game, 1 s idle"]
+        OverlayCtl["overlay.rs\nNSPanel Fullscreen Auxiliary (macOS)\nClick-through and focus handling"]
         Scanner["augment_scanner.rs\nAdaptive 400ms/180ms Auto-Scan\nFuzzy Match (strsim) + Meta Enrichment"]
         SwiftOCR["AugmentScannerLib.swift (C FFI)\nScreenCaptureKit + Apple Vision OCR\nHeader Hash Fast-Gate (EN + VI)"]
         Meta["meta_data.rs\nAuto Lazy-Sync (30m)\nMetaTFT Comps/Items + Data Dragon"]
@@ -104,7 +104,7 @@ flowchart TB
 | `PinnedWidget.tsx` | Compact draggable rank + live game status pill |
 | `MacOsSetupCard.tsx` | Screen Recording permission status & one-click macOS setup + OCR vertical offset calibration |
 | `GameTooltip.tsx`, `LegalFooter.tsx`, `PlatformStatus.tsx` | Hover tooltips, Riot legal disclaimer, server status |
-| `hooks/useTftWatcher.tsx` | Listens for `tft-attached` / `tft-detached` and syncs overlay state |
+| `hooks/useTftWatcher.tsx` | Reads the current attachment state and updates the dashboard indicator from watcher events |
 | `hooks/useAppUpdater.tsx` | Checks GitHub Releases via `tauri-plugin-updater` for silent/one-click updates |
 | `hooks/useDraggable.ts` | Smooth pointer dragging for the floating overlay pill |
 | `i18n/index.tsx` | Vietnamese (`vi.json`) & English (`en.json`) localization synced across both WebViews |
@@ -122,9 +122,14 @@ sequenceDiagram
     participant UI as Overlay WebView
 
     TFT->>PW: Game launches / enters Fullscreen Space
-    PW->>OV: tft-attached {x, y, width, height}
+    PW->>OV: Focused game window and bounds
     OV->>OV: Switch to Accessory policy + NSPanel level 1000
     OV->>UI: Snap & show transparent click-through overlay
+
+    TFT->>PW: Loses focus or leaves current Space
+    PW->>OV: Hide HUD without opening Dashboard
+    TFT->>PW: Visible and focused again
+    PW->>OV: Restore HUD at current bounds
 
     loop Every 400ms (180ms when cards shown)
         OCR->>TFT: ScreenCaptureKit frame + header hash check
@@ -139,6 +144,6 @@ sequenceDiagram
     end
 
     TFT->>PW: Game exits
-    PW->>OV: tft-detached
+    PW->>OV: No game window
     OV->>OV: Hide overlay, restore Regular policy & Dashboard
 ```

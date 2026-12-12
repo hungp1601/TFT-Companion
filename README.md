@@ -142,7 +142,7 @@ npm run tauri build    # Release .app and .dmg in src-tauri/target/release/bundl
 | Action | Trigger |
 |--------|---------|
 | Scan Augments / Item Armory now | `Option + A` (`⌥A`) |
-| Open Overlay | **Launch Overlay** button or double-click Menu Bar icon |
+| In-game overlay | Keep HexForge running. The overlay appears when TFT has focus, hides when you switch away, and returns when you switch back. The dashboard returns when the game closes. |
 | Return to Dashboard | **Dashboard** button in overlay pill or Menu Bar menu |
 | Move overlay pill | Drag the floating pill bar |
 | Switch language | `VI / EN` toggle in Dashboard header |

@@ -11,12 +11,10 @@ pub fn reset_panel_state_cache() {
     }
 }
 
-
-/// Show overlay, hide dashboard — called from frontend "Launch Overlay" button
+/// Snapshot for dashboard WebViews that loaded after the initial watcher event.
 #[tauri::command]
-pub fn show_overlay(app_handle: tauri::AppHandle) {
-    hlog!("Command: show_overlay");
-    crate::show_overlay(&app_handle);
+pub fn is_tft_attached() -> bool {
+    crate::process_watcher::is_attached()
 }
 
 /// Show dashboard, hide overlay — called from overlay "Back to Dashboard" button

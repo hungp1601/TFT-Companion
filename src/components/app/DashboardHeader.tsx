@@ -14,7 +14,6 @@ interface DashboardHeaderProps {
   themeMode: ThemeMode;
   onSelectTheme: (mode: ThemeMode) => void;
   inTauri: boolean;
-  onLaunchOverlay: () => void;
 }
 
 export function DashboardHeader({
@@ -24,7 +23,6 @@ export function DashboardHeader({
   themeMode,
   onSelectTheme,
   inTauri,
-  onLaunchOverlay,
 }: DashboardHeaderProps) {
   const { locale, setLocale, t } = useI18n();
   const status = !inTauri ? t("header.preview")
@@ -100,22 +98,6 @@ export function DashboardHeader({
           <option value="vi" title="Tiếng Việt">VI</option>
           <option value="en" title="English">EN</option>
         </select>
-        {inTauri && (
-          <button
-            type="button"
-            className={`hex-primary-cta ${
-              tftState === "attached" ? "" : "hex-primary-cta-muted"
-            }`}
-            onClick={onLaunchOverlay}
-            title={
-              tftState === "attached"
-                ? t("action.launchOverlayReadyTip")
-                : t("action.launchOverlayWaitTip")
-            }
-          >
-            {t("action.launchOverlay")}
-          </button>
-        )}
       </div>
     </header>
   );
