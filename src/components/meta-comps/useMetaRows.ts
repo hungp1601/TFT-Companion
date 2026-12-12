@@ -13,7 +13,7 @@ type SyncState =
 
 // These rankings read the same local cache and share one sync command. Traits
 // have their own remote stats endpoint and do not depend on the desktop app.
-export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number) {
+export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number, enabled = true) {
   const { t, tx } = useI18n();
   const [rows, setRows] = useState<MetaRows[K][]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "preview">("loading");
@@ -33,6 +33,7 @@ export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number
   }, [section, limit]);
 
   useEffect(() => {
+    if (!enabled) return;
     void readCache();
     let alive = true;
     const listener = import("@tauri-apps/api/event")
@@ -47,7 +48,7 @@ export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number
       request.current++;
       void listener.then((unlisten) => unlisten?.());
     };
-  }, [readCache]);
+  }, [readCache, enabled]);
 
   const refresh = async () => {
     setSync({ kind: "syncing" });

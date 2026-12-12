@@ -449,6 +449,7 @@ pub fn run() {
             commands::capture_tft_board_ocr,
             commands::get_round_sessions,
             commands::get_active_round_session,
+            commands::get_stage_context,
             commands::get_last_combat_board,
             commands::capture_round_now,
             commands::delete_round_session,

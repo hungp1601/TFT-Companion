@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
+import { traitBase } from "./guideUtils";
 import { GameTooltip } from "../GameTooltip";
 import { fetchProAugments, type ProAugmentPick } from "./compDetails";
 import { cleanToken, invokeCmd, type DDragonAssets, type MetaComp } from "./metaCompsUtils";
@@ -31,11 +32,6 @@ function loadGlobalTiers(): Promise<Record<string, string>> {
       });
   }
   return globalTiersPromise;
-}
-
-function traitBase(raw: string): string {
-  const i = raw.lastIndexOf("_");
-  return i > 0 && /^\d+$/.test(raw.slice(i + 1)) ? raw.slice(0, i) : raw;
 }
 
 function AugmentIcon({

@@ -12,6 +12,26 @@ use super::{combat_board, now_ms, ActiveTrackerState, ACTIVE_STATE};
 use crate::db;
 use crate::{hlog, AppState};
 
+/// Only expose the confirmed round and level to the pinned guide. Reading the
+/// entire round history on every gold or HP update would hit SQLite mid-match.
+#[derive(serde::Serialize)]
+pub struct StageContext {
+    stage: String,
+    level: Option<i64>,
+}
+
+pub fn stage_context() -> Option<StageContext> {
+    let guard = ACTIVE_STATE.lock().ok()?;
+    let state = guard.as_ref()?;
+    if state.missed_live_ticks > 0 {
+        return None;
+    }
+    Some(StageContext {
+        stage: state.last_stage.clone()?,
+        level: state.last_self_level,
+    })
+}
+
 /// What one tick needs to know about the open session.
 pub(super) struct SessionInfo {
     pub(super) id: String,

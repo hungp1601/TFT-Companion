@@ -108,7 +108,7 @@ function BoardRow({
   );
 }
 
-function PositioningBoard({
+export function PositioningBoard({
   units,
   details,
   assets,
@@ -200,18 +200,15 @@ function PositioningBoard({
   );
 }
 
-export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: MetaCompDetailProps) {
-  const { t } = useI18n();
+export function useCompDetails(compId: string) {
   const [details, setDetails] = useState<CompDetails | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  const [selection, setSelection] = useState<Tab>("early");
   const [attempt, setAttempt] = useState(0);
-  const [showBoards, setShowBoards] = useState(!overlay);
 
   useEffect(() => {
     let alive = true;
     setState("loading");
-    fetchCompDetails(comp.cluster_id)
+    fetchCompDetails(compId)
       .then((d) => {
         if (!alive) return;
         setDetails(d);
@@ -223,7 +220,16 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
     return () => {
       alive = false;
     };
-  }, [comp.cluster_id, attempt]);
+  }, [compId, attempt]);
+
+  return { details, state, retry: () => setAttempt((n) => n + 1) };
+}
+
+export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: MetaCompDetailProps) {
+  const { t } = useI18n();
+  const { details, state, retry } = useCompDetails(comp.cluster_id);
+  const [selection, setSelection] = useState<Tab>("early");
+  const [showBoards, setShowBoards] = useState(!overlay);
 
   if (state === "loading") {
     return <div className="hex-cd hex-cd-status" role="status">{t("comps.detail.loading")}</div>;
@@ -232,7 +238,7 @@ export function MetaCompDetail({ comp, assets, unitItems, overlay = false }: Met
     return (
       <div className="hex-cd hex-cd-status" role="alert">
         {t("comps.detail.failed")}{" "}
-        <button type="button" className="hex-filter-pill" onClick={() => setAttempt((n) => n + 1)}>
+        <button type="button" className="hex-filter-pill" onClick={retry}>
           {t("comps.detail.retry")}
         </button>
       </div>

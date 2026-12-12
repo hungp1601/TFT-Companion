@@ -92,6 +92,7 @@ export interface DDragonAssets {
   championMeta: Record<string, ChampionLookupMeta>;
   traitMeta: Record<string, TraitLookupMeta>;
   itemDescs: Record<string, string>;
+  recipes: Record<string, [string, string]>;
   augmentDescs: Record<string, string>;
   abilities: Record<string, ChampionAbility>;
   augments: Record<string, AugmentInfo>;
@@ -396,9 +397,14 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
     // Localized MetaTFT lookup first: DDragon's vi_VN item descriptions are empty, which
     // used to make every item tooltip fall back to the English lookup.
     const itemDescs: Record<string, string> = {};
+    const recipes: DDragonAssets["recipes"] = {};
     const ddItems: Record<string, DDragonAsset> = itemRes.data ?? {};
     for (const it of lookupRes?.items ?? []) {
       if (!it?.apiName || itemDescs[it.apiName]) continue;
+      const parts: unknown = it.composition;
+      if (Array.isArray(parts) && parts.length === 2 && parts.every((id) => typeof id === "string" && ddItems[id])) {
+        recipes[it.apiName] = [parts[0], parts[1]];
+      }
       const curves = toCurveRows(it.curveTable ?? it.curveValues);
       const stats = it.statLine
         ? renderTftText(String(it.statLine).replace(/<TFTCurveTable\b([^>]*)icon="([^"]+)"([^>]*)\/>/gi,
@@ -484,6 +490,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       championMeta,
       traitMeta,
       itemDescs,
+      recipes,
       augmentDescs,
       abilities,
       augments,

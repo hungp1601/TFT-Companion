@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { ComponentFilter, ItemRecipe } from "./meta-comps/ItemRecipe";
+import { matchesRecipe } from "./meta-comps/guideUtils";
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
@@ -48,6 +50,7 @@ export function MetaItemsPanel({
   const { t, tx, locale } = useI18n();
   const { rows: items, loadState, syncing, refresh, status } = useMetaRows("items", 200);
   const assets = useDDragonAssets();
+  const [parts, setParts] = useState<string[]>([]);
   const [selectedType, setSelectedType] = useState<string>("All");
   const [search, setSearch] = useState(() => (overlayMode ? savedOverlayItemsSearch : ""));
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
@@ -60,6 +63,7 @@ export function MetaItemsPanel({
   const resetFilters = () => {
     updateSearch("");
     setSelectedType("All");
+    setParts([]);
   };
 
   const indexedItems = useMemo(() => {
@@ -82,16 +86,24 @@ export function MetaItemsPanel({
       });
   }, [items, assets]);
 
+  const components = useMemo(() => {
+    const recipes = indexedItems
+      .filter(({ item }) => selectedType === "All" || item.item_type === selectedType)
+      .flatMap(({ item }) => assets?.recipes[item.item_name] ?? []);
+    return [...new Set(recipes)].sort();
+  }, [indexedItems, assets, selectedType]);
+
   const filtered = useMemo(() => {
     const q = normalizeViSearch(search);
     const out: MetaItem[] = [];
     for (const row of indexedItems) {
       if (selectedType !== "All" && row.item.item_type !== selectedType) continue;
+      if (!matchesRecipe(assets?.recipes[row.item.item_name], parts)) continue;
       if (q && !row.searchText.includes(q)) continue;
       out.push(row.item);
     }
     return out;
-  }, [indexedItems, selectedType, search]);
+  }, [indexedItems, selectedType, search, parts, assets]);
 
   return (
     <section
@@ -123,12 +135,16 @@ export function MetaItemsPanel({
               className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
               title={t(`items.type${typeKey}`)}
               aria-pressed={selectedType === typeKey}
-              onClick={() => setSelectedType(typeKey)}
+              onClick={() => { setSelectedType(typeKey); setParts([]); }}
             >
               {t(`items.type${typeKey}`)}
             </button>
           ))}
         </div>
+      )}
+
+      {assets && components.length > 0 && (
+        <ComponentFilter assets={assets} components={components} selected={parts} onChange={setParts} />
       )}
 
       {items.length === 0 || filtered.length === 0 ? (
@@ -146,10 +162,10 @@ export function MetaItemsPanel({
               <tr>
                 <th>{t("items.colItem")}</th>
                 <th>{t("items.colTier")}</th>
-                <th>{t("items.colAvg")}</th>
+                <th title={t("items.colAvg")}>{t("items.colAvg")}</th>
                 {!overlayMode && <th>{t("items.colWin")}</th>}
                 {!overlayMode && <th>{t("items.colGames")}</th>}
-                <th>{t("items.colPopularUnits")}</th>
+                <th title={t("items.colPopularUnits")}>{t("items.colPopularUnits")}</th>
               </tr>
             </thead>
             <tbody>
@@ -188,9 +204,10 @@ export function MetaItemsPanel({
                           ) : (
                             <span className="hex-item-icon-placeholder" />
                           )}
-                          <span className="hex-item-name" title={displayName}>
-                            {displayName}
-                          </span>
+                          <div className="hex-item-description">
+                            <span className="hex-item-name" title={displayName}>{displayName}</span>
+                            {assets && <ItemRecipe item={it.item_name} assets={assets} />}
+                          </div>
                         </div>
                       </GameTooltip>
                     </td>
@@ -225,7 +242,7 @@ export function MetaItemsPanel({
                       </td>
                     )}
                     <td>
-                      <div className="hex-pop-units">
+                      <div className="hex-pop-units" aria-label={t("items.colPopularUnits")}>
                         {it.popular_units.length === 0 ? (
                           <span className="hex-muted-cell">—</span>
                         ) : (

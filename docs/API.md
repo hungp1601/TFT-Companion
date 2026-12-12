@@ -112,6 +112,7 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 
 | Command | Description |
 |---------|-------------|
+| `get_stage_context` | Returns the confirmed stage and optional player level from the active round tracker, or null when unavailable. |
 | `is_tft_attached` | Returns whether the watcher has a game window, including a window on another Space. The lobby alone returns false. |
 | `show_dashboard` | Hides overlay, restores macOS `Regular` policy, focuses dashboard window |
 | `resize_overlay` | Updates overlay window dimensions |
@@ -133,6 +134,7 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 
 | Event Name | Emitter | Payload / Behavior |
 |------------|---------|--------------------|
+| `shop-visible` | `round_tracker/mod.rs` | Normalized shop names sent only to the overlay during OCR updates. An empty array clears the highlights. |
 | `tft-attached` | `process_watcher.rs` | `{ state: { Attached: { x, y, width, height } } }` — game window attached or resized |
 | `tft-detached` | `process_watcher.rs` | `{ state: "Detached" }` — game closed, dashboard restored |
 | `clear-puuid` | `process_watcher.rs` | `{ reason }` — clears active player state after detach timeout |

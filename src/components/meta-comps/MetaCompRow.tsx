@@ -3,6 +3,7 @@ import { useI18n } from "../../i18n";
 import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
 import { GameTooltip } from "../GameTooltip";
 import { IconCheck, IconChevronDown, IconCopy, IconPin } from "../icons";
+import { compItems } from "./guideUtils";
 import { MetaCompDetail } from "./MetaCompDetail";
 import {
   cleanToken,
@@ -35,25 +36,16 @@ function traitStyleClass(style: number): string {
   return "hex-trait-bronze";
 }
 
-export function compItems(comp: MetaComp) {
-  const unitItems = new Map<string, string[]>();
-  for (const b of comp.builds) {
-    if (!unitItems.has(b.unit)) {
-      unitItems.set(b.unit, b.items.slice(0, 3));
-    }
-  }
-
-  return unitItems;
-}
-
 interface CompLineupProps {
   comp: MetaComp;
   assets: DDragonAssets | null;
   unitItems: Map<string, string[]>;
   limit?: number;
+  stars?: string[];
+  shop?: string[];
 }
 
-export function CompLineup({ comp, assets, unitItems, limit }: CompLineupProps) {
+export function CompLineup({ comp, assets, unitItems, limit, stars, shop }: CompLineupProps) {
   const sortedUnits = [...comp.units].sort((a, b) => {
     const aHas = unitItems.has(a) ? 1 : 0;
     const bHas = unitItems.has(b) ? 1 : 0;
@@ -89,7 +81,8 @@ export function CompLineup({ comp, assets, unitItems, limit }: CompLineupProps) 
         });
 
         return (
-          <div key={idx} className="hex-champ-tile">
+          <div key={idx} className="hex-champ-tile" data-in-shop={shop?.includes(unitId)}>
+            {stars?.includes(unitId) && <span className="hex-target-stars">★★★</span>}
             <GameTooltip
               data={{
                 title: champName,

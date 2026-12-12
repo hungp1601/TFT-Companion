@@ -8,7 +8,8 @@ import { LobbyOverlayPanel } from "../LobbyOverlayPanel";
 import { MetaCompsPanel } from "../MetaCompsPanel";
 import { MetaItemsPanel } from "../MetaItemsPanel";
 import { PinnedComp } from "../meta-comps/PinnedComp";
-import { usePinnedCompKey } from "../meta-comps/compPin";
+import { useMetaRows } from "../meta-comps/useMetaRows";
+import { compKey, usePinnedCompKey } from "../meta-comps/compPin";
 import { PinnedWidget } from "../PinnedWidget";
 import { TeamBuilderPanel } from "../TeamBuilderPanel";
 import { IconGrid, IconHexagon, IconHome, IconSword, IconUsers } from "../icons";
@@ -21,7 +22,7 @@ const drawers = [
   { id: "lobby", label: "lobby.title", Icon: IconUsers },
 ] as const;
 
-type Drawer = (typeof drawers)[number]["id"];
+type Drawer = (typeof drawers)[number]["id"] | "guide";
 
 interface OverlayViewProps {
   inTauri: boolean;
@@ -48,6 +49,8 @@ export function OverlayView({
 }: OverlayViewProps) {
   const { t } = useI18n();
   const pinnedCompKey = usePinnedCompKey();
+  const { rows, loadState } = useMetaRows("comps", 100, !!pinnedCompKey);
+  const pinnedComp = rows.find((row) => compKey(row) === pinnedCompKey);
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const activeTrigger = useRef<HTMLButtonElement>(null);
   const builderEnabled = isTeamBuilderEnabled();
@@ -58,6 +61,9 @@ export function OverlayView({
   pillPosRef.current = pillDrag.pos;
   const lastHitRectsKeyRef = useRef<string>("");
   const anyOverlayDrawerOpen = drawer !== null;
+  useEffect(() => {
+    if (!pinnedComp && drawer === "guide") setDrawer(null);
+  }, [pinnedComp, drawer]);
 
   function closeDrawer() {
     activeTrigger.current?.focus({ preventScroll: true });
@@ -269,8 +275,19 @@ export function OverlayView({
         </button>
       </div>
 
-      <AugmentTierOverlay />
-      {pinnedCompKey && <PinnedComp pin={pinnedCompKey} hidden={anyOverlayDrawerOpen} />}
+      <AugmentTierOverlay comp={pinnedComp} />
+      {pinnedCompKey && loadState !== "loading" && (
+        <PinnedComp
+          key={pinnedCompKey}
+          comp={pinnedComp}
+          failed={loadState === "error"}
+          hidden={anyOverlayDrawerOpen && drawer !== "guide"}
+          expanded={drawer === "guide"}
+          onExpand={() => setDrawer("guide")}
+          onClose={closeDrawer}
+          trigger={activeTrigger}
+        />
+      )}
       {drawer === "comps" && <MetaCompsPanel overlayMode onClose={closeDrawer} />}
       {builderEnabled && drawer === "builder" && (
         <TeamBuilderPanel overlayMode onClose={closeDrawer} />

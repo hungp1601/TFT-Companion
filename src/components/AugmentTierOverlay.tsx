@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./MetaCompsPanel";
+import { choiceMatch } from "./meta-comps/guideUtils";
+import { cleanToken, hexAssetUrl, useDDragonAssets, type MetaComp } from "./meta-comps/metaCompsUtils";
+import { IconPin } from "./icons";
 import { useI18n, type Locale } from "../i18n";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 
@@ -75,14 +77,12 @@ function cardLabel(
   return { main: t("augment.flex"), sub };
 }
 
-export function AugmentTierOverlay() {
+export function AugmentTierOverlay({ comp }: { comp?: MetaComp }) {
   const { t, locale } = useI18n();
   const [scan, setScan] = useState<AugmentScanPayload | null>(null);
-  const [assets, setAssets] = useState<DDragonAssets | null>(null);
+  const assets = useDDragonAssets();
 
   useEffect(() => {
-    loadDDragonAssets().then(setAssets).catch(() => {});
-
     let alive = true;
     let unlistenDetect: (() => void) | undefined;
     let unlistenClear: (() => void) | undefined;
@@ -138,6 +138,11 @@ export function AugmentTierOverlay() {
     const style = TIER_COLORS[slot.tier] ?? TIER_COLORS["?"];
     const play = cardLabel(slot, t, locale, scan.kind);
     const units = slot.popular_units ?? [];
+    const id = slot.matched_api_name;
+    const match = comp && id && choiceMatch(comp, id, scan.kind ?? "augment", assets?.augments[id]?.traits ?? []);
+    const matchLabel = match && (scan.kind === "item"
+      ? assets?.champions[match]?.name ?? cleanToken(match)
+      : assets?.traits[match]?.name ?? cleanToken(match));
 
     return (
       <div
@@ -158,6 +163,11 @@ export function AugmentTierOverlay() {
           </div>
         </div>
 
+        {matchLabel && (
+          <div className="hex-choice-match" title={t("guide.match", { name: matchLabel })}>
+            <IconPin size={12} /><span>{matchLabel}</span>
+          </div>
+        )}
         {units.length > 0 && (
           <div className="hex-augment-mini-units-wrap">
             <div className="hex-augment-mini-units">
