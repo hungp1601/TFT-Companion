@@ -20,7 +20,6 @@ import { DashboardHeader } from "./components/app/DashboardHeader";
 import { OverlayView } from "./components/app/OverlayView";
 import { ProfileTab } from "./components/app/ProfileTab";
 import { SettingsTab } from "./components/app/SettingsTab";
-import { CoffeeModal } from "./components/app/CoffeeModal";
 import "./styles/tokens.css";
 import "./styles/main.scss";
 
@@ -35,7 +34,6 @@ function App() {
   const [pinnedInGame, setPinnedInGame] = useState(false);
   const [apiMode, setApiMode] = useState("---");
   const [dbPath, setDbPath] = useState("---");
-  const [showCoffeeModal, setShowCoffeeModal] = useState(false);
   const [activeTab, setActiveTab] = useState<DashboardTab>("rankings");
   const [followedProfile, setFollowedProfile] = useState<FollowedProfile | null>(null);
   const [activePlatform, setActivePlatform] = useState<string>("vn2");
@@ -349,19 +347,6 @@ function App() {
 
   return (
     <div className="app-container dashboard-view">
-      {!inTauri && (
-        <div className="hex-browser-banner">
-          <span>Browser preview — mock API on port 1421.</span>
-          <a
-            className="hex-download-link"
-            href="http://raspberrypi.local:1421/download/"
-            target="_blank"
-          >
-            Download .exe
-          </a>
-        </div>
-      )}
-
       {pinned && player && (
         <PinnedWidget
           data={player}
@@ -378,13 +363,12 @@ function App() {
           tftState={tftState}
           themeMode={themeMode}
           onSelectTheme={setThemeMode}
-          onOpenCoffee={() => setShowCoffeeModal(true)}
           inTauri={inTauri}
           onLaunchOverlay={handleLaunchOverlay}
         />
       )}
 
-      <main className="hex-shell-main" style={pinned ? { paddingTop: 8 } : undefined}>
+      <main key={activeTab} id="dashboard-content" className="hex-shell-main" style={pinned ? { paddingTop: 8 } : undefined}>
         {!pinned && activeTab === "rankings" && <RankingsTab />}
 
         {!pinned && isTeamBuilderEnabled() && activeTab === "builder" && (
@@ -423,11 +407,9 @@ function App() {
             updateInfo={updateInfo}
           />
         )}
+        <LegalFooter />
       </main>
-
-      <LegalFooter />
       <UpdateBadge update={updateInfo} onOpenSettings={() => setActiveTab("settings")} />
-      {showCoffeeModal && <CoffeeModal onClose={() => setShowCoffeeModal(false)} />}
     </div>
   );
 }

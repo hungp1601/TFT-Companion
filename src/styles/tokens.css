@@ -8,10 +8,10 @@
   color-scheme: dark;
 
   /* ── Surface & Background Roles ──────────────────────── */
-  --bg-canvas: #0b0e17;
-  --bg-elevated: #111624;
-  --bg-surface: #151b2b;
-  --bg-surface-hover: #1b2236;
+  --bg-canvas: #0b101b;
+  --bg-elevated: #111928;
+  --bg-surface: #172132;
+  --bg-surface-hover: #202d42;
   --bg-surface-subtle: rgba(255, 255, 255, 0.04);
   --bg-input: rgba(7, 10, 18, 0.65);
   --bg-overlay-panel: rgba(11, 14, 23, 0.95);
@@ -22,19 +22,19 @@
   --border-default: rgba(255, 255, 255, 0.12);
   --border-control: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.22);
-  --border-accent: rgba(200, 168, 78, 0.45);
+  --border-accent: rgba(229, 190, 114, 0.45);
 
   /* ── Brand & Semantic Roles ──────────────────────────── */
-  --accent: #c8a84e;
-  --accent-hover: #d8ba63;
-  --accent-soft: rgba(200, 168, 78, 0.16);
-  --accent-soft-hover: rgba(200, 168, 78, 0.26);
-  --accent-ink: #0b0e17;
+  --accent: #ebca84;
+  --accent-hover: #f8da9a;
+  --accent-soft: rgba(229, 190, 114, 0.16);
+  --accent-soft-hover: rgba(229, 190, 114, 0.26);
+  --accent-ink: #0b101b;
 
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --text-faint: #7c8ba1;
+  --text-faint: #8999b2;
 
   --status-ok: #4ade80;
   --status-ok-soft: rgba(74, 222, 128, 0.14);
@@ -89,8 +89,8 @@
   --trait-silver-bg: rgba(148, 163, 184, 0.16);
   --trait-silver-border: rgba(148, 163, 184, 0.55);
   --trait-silver-text: #e2e8f0;
-  --trait-gold-bg: rgba(200, 168, 78, 0.18);
-  --trait-gold-border: rgba(200, 168, 78, 0.65);
+  --trait-gold-bg: rgba(229, 190, 114, 0.18);
+  --trait-gold-border: rgba(229, 190, 114, 0.65);
   --trait-gold-text: #f6d57a;
   --trait-prismatic-bg: rgba(56, 189, 248, 0.18);
   --trait-prismatic-border: rgba(125, 211, 252, 0.65);
@@ -104,7 +104,7 @@
   --bg-scrim: rgba(0, 0, 0, 0.55);
   --bg-qr-plate: #ffffff;
   --shadow-icon: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
-  --ink-on-badge: #0b0e17;
+  --ink-on-badge: #0b101b;
   --ink-on-dark: #f8fafc;
   --bg-emblem-chip: var(--bg-surface);
   --bg-emblem-chip-hover: var(--bg-surface-hover);
@@ -168,19 +168,19 @@
   color-scheme: light;
 
   /* ── Surface & Background Roles (Muted Soft Light) ───── */
-  --bg-canvas: #dce1ea;
-  --bg-elevated: #e4e8f0;
-  --bg-surface: #eceff5;
-  --bg-surface-hover: #e1e5ee;
+  --bg-canvas: #eff2f7;
+  --bg-elevated: #ffffff;
+  --bg-surface: #f7f9fc;
+  --bg-surface-hover: #e9eef6;
   --bg-surface-subtle: rgba(46, 52, 64, 0.06);
-  --bg-input: #e4e8f0;
+  --bg-input: #ffffff;
   --bg-overlay-panel: rgba(228, 232, 240, 0.96);
   --bg-overlay-card: rgba(236, 239, 245, 0.96);
 
   /* ── Border Roles (Crisp & Defined) ──────────────────── */
-  --border-subtle: rgba(46, 52, 64, 0.20);
-  --border-default: rgba(46, 52, 64, 0.32);
-  --border-control: rgba(46, 52, 64, 0.36);
+  --border-subtle: rgba(46, 52, 64, 0.12);
+  --border-default: rgba(46, 52, 64, 0.18);
+  --border-control: rgba(46, 52, 64, 0.23);
   --border-strong: rgba(46, 52, 64, 0.44);
   --border-accent: rgba(125, 86, 10, 0.58);
 
@@ -264,7 +264,7 @@
   --bg-scrim: rgba(15, 23, 42, 0.45);
   --bg-qr-plate: #ffffff;
   --shadow-icon: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.3));
-  --ink-on-badge: #0b0e17;
+  --ink-on-badge: #0b101b;
   --ink-on-dark: #f8fafc;
   --bg-emblem-chip: #334155;
   --bg-emblem-chip-hover: #1e293b;

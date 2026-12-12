@@ -2,7 +2,9 @@ import { isTeamBuilderEnabled } from "../../config/features";
 import type { ThemeMode } from "../../hooks/useTheme";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
 import { useI18n } from "../../i18n";
-import { IconCoffee, IconMonitor, IconMoon, IconSun } from "../icons";
+import { IconGrid, IconMonitor, IconMoon, IconProfile, IconRankings, IconSettings, IconSun } from "../icons";
+import { CoffeeModal } from "./CoffeeModal";
+import { handleTabKeyDown } from "./handleTabKeyDown";
 import type { DashboardTab } from "./appUtils";
 
 interface DashboardHeaderProps {
@@ -11,7 +13,6 @@ interface DashboardHeaderProps {
   tftState: TftConnectionState;
   themeMode: ThemeMode;
   onSelectTheme: (mode: ThemeMode) => void;
-  onOpenCoffee: () => void;
   inTauri: boolean;
   onLaunchOverlay: () => void;
 }
@@ -22,109 +23,82 @@ export function DashboardHeader({
   tftState,
   themeMode,
   onSelectTheme,
-  onOpenCoffee,
   inTauri,
   onLaunchOverlay,
 }: DashboardHeaderProps) {
   const { locale, setLocale, t } = useI18n();
-  const tftLoading = tftState === "searching";
+  const status = !inTauri ? t("header.preview")
+    : tftState === "attached" ? t("status.tftReady")
+    : tftState === "searching" ? t("status.tftChecking")
+    : t("status.tftWaiting");
 
-  const tabs: { id: DashboardTab; label: string }[] = [
-    { id: "rankings", label: t("nav.rankings") },
-    ...(isTeamBuilderEnabled() ? [{ id: "builder" as const, label: t("nav.builder") }] : []),
-    { id: "profile", label: t("nav.profile") },
-    { id: "settings", label: t("nav.settings") },
-  ];
-
-  const coffeeTip = t("header.coffeeTip");
+  const tabs = [
+    { id: "rankings", icon: IconRankings },
+    { id: "builder", icon: IconGrid },
+    { id: "profile", icon: IconProfile },
+    { id: "settings", icon: IconSettings },
+  ] as const;
 
   return (
     <header className="hex-shell-header">
-      <div className="hex-shell-left">
-        <div className="hex-shell-brand">
-          <img src="/icon.png" alt="" className="hex-shell-logo" />
-          <span className="hex-shell-title">HexForge</span>
+      <div className="hex-shell-brand">
+        <img src="/icon.png" alt="" className="hex-shell-logo" />
+        <div>
+          <div className="hex-shell-title">HexForge</div>
+          <div className="hex-connection" role="status" data-state={inTauri ? tftState : "preview"} title={status}>
+            {status}
+          </div>
         </div>
-        <span
-          className={`hex-tft-pill ${
-            tftState === "attached"
-              ? "hex-tft-pill-ok"
-              : tftLoading
-              ? "hex-tft-pill-wait"
-              : "hex-tft-pill-idle"
-          }`}
-        >
-          {tftState === "attached"
-            ? t("status.tftReady")
-            : tftLoading
-            ? t("status.tftChecking")
-            : t("status.tftWaiting")}
-        </span>
       </div>
 
       <nav className="hex-shell-tabs" role="tablist" aria-label={t("header.mainNav")}>
-        {tabs.map((tItem) => (
-          <button
-            key={tItem.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tItem.id}
-            className={`hex-shell-tab ${activeTab === tItem.id ? "hex-shell-tab-active" : ""}`}
-            onClick={() => onSelectTab(tItem.id)}
-          >
-            {tItem.label}
-          </button>
-        ))}
+        {tabs.map(({ id, icon: Icon }) => {
+          if (id === "builder" && !isTeamBuilderEnabled()) return null;
+          const label = t(`nav.${id}`);
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === id}
+              aria-controls="dashboard-content"
+              tabIndex={activeTab === id ? 0 : -1}
+              title={label}
+              className="hex-shell-tab"
+              onClick={() => onSelectTab(id)}
+              onKeyDown={handleTabKeyDown}
+            >
+              <Icon size={16} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </nav>
 
       <div className="hex-shell-actions">
         <div className="hex-theme-switcher" role="group" aria-label={t("header.themeGroup")}>
-          <button
-            type="button"
-            className={`hex-theme-btn ${themeMode === "system" ? "hex-theme-btn-active" : ""}`}
-            onClick={() => onSelectTheme("system")}
-            aria-label={t("header.themeSystem")}
-            title={t("header.themeSystem")}
-          >
-            <IconMonitor size={14} />
-          </button>
-          <button
-            type="button"
-            className={`hex-theme-btn ${themeMode === "light" ? "hex-theme-btn-active" : ""}`}
-            onClick={() => onSelectTheme("light")}
-            aria-label={t("header.themeLight")}
-            title={t("header.themeLight")}
-          >
-            <IconSun size={14} />
-          </button>
-          <button
-            type="button"
-            className={`hex-theme-btn ${themeMode === "dark" ? "hex-theme-btn-active" : ""}`}
-            onClick={() => onSelectTheme("dark")}
-            aria-label={t("header.themeDark")}
-            title={t("header.themeDark")}
-          >
-            <IconMoon size={14} />
-          </button>
+          {([
+            { mode: "system", icon: IconMonitor, label: t("header.themeSystem") },
+            { mode: "light", icon: IconSun, label: t("header.themeLight") },
+            { mode: "dark", icon: IconMoon, label: t("header.themeDark") },
+          ] as const).map(({ mode, icon: Icon, label }) => (
+            <button key={mode} type="button" className="hex-theme-btn"
+              aria-pressed={themeMode === mode} aria-label={label} title={label}
+              onClick={() => onSelectTheme(mode)}>
+              <Icon size={15} />
+            </button>
+          ))}
         </div>
-        <button
-          type="button"
-          className="hex-coffee-btn"
-          onClick={onOpenCoffee}
-          aria-label={coffeeTip}
-          title={coffeeTip}
-        >
-          <IconCoffee size={14} />
-        </button>
+        <CoffeeModal />
         <select
           aria-label={t("settings.language")}
           className="hex-lang-select"
           value={locale}
-          onChange={(e) => setLocale(e.target.value as "vi" | "en")}
+          onChange={(e) => setLocale(e.target.value === "vi" ? "vi" : "en")}
           title={t("settings.language")}
         >
-          <option value="vi">Tiếng Việt</option>
-          <option value="en">English</option>
+          <option value="vi" title="Tiếng Việt">VI</option>
+          <option value="en" title="English">EN</option>
         </select>
         {inTauri && (
           <button

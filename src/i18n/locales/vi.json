@@ -484,7 +484,7 @@
   "tbr.nextBreakpoint": "Mốc tiếp theo",
   "tbr.temporaryHolder": " — Tướng giữ bài tạm",
   "tbr.readyToBuildTeams": "Sẵn sàng ghép đội hình",
-  "tbr.pickAModeOn": "Chọn chế độ bên trái, bấm ",
+  "tbr.pickAModeOn": "Chọn chế độ, sau đó bấm ",
   "tbr.captureBoard": "Bắt đội hình",
   "tbr.orPasteATeam": " hoặc dán mã đội hình rồi bấm ",
   "tbr.buildTeams": "Ghép đội hình",
@@ -533,5 +533,15 @@
   "stat.manaregen": "Hồi Năng Lượng",
   "stat.omnivamp": "Hút Máu Toàn Phần",
   "stat.damageamp": "Khuếch Đại ST",
-  "stat.durability": "Bền Bỉ"
+  "stat.durability": "Bền Bỉ",
+  "tb.pickerEmpty": "Không tìm thấy tướng phù hợp",
+  "tb.clipboard": "Bộ nhớ tạm",
+  "header.preview": "Bản xem trước",
+  "settings.releases": "Tải ứng dụng máy tính",
+  "settings.previewHint": "Dùng ứng dụng máy tính để tự động cập nhật và lưu dữ liệu cục bộ.",
+  "profile.find": "Tìm người chơi",
+  "profile.prompt": "Nhập Riot ID để xem thứ hạng, lịch sử đấu và xu hướng xếp hạng.",
+  "profile.detect": "Tự nhận diện",
+  "profile.detectTip": "Tìm người chơi trong ứng dụng LMHT hoặc TFT đang chạy",
+  "profile.noClient": "Mở ứng dụng LMHT hoặc TFT rồi thử lại."
 }

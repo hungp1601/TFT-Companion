@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "../../hooks/useApi";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
 import { useI18n } from "../../i18n";
+import { IconProfile } from "../icons";
 import { MatchHistory } from "../MatchHistory";
 import type { DetailedMatch } from "../match-history/matchHistoryUtils";
 import { hexAssetUrl } from "../MetaCompsPanel";
@@ -61,15 +62,24 @@ export function ProfileTab({
 
   return (
     <div className="hex-tab-pane hex-profile-pane">
-      <PlayerSearch onPlayerResolved={onPlayerResolved} onError={onError} />
-      {error && <div className="hex-error">{error}</div>}
+      <section className={player ? "hex-profile-search" : "hex-profile-search hex-profile-start"}>
+        {!player && (
+          <>
+            <div className="hex-profile-emblem"><IconProfile size={32} strokeWidth={1.5} /></div>
+            <h1>{t("profile.find")}</h1>
+            <p>{t("profile.prompt")}</p>
+          </>
+        )}
+        <PlayerSearch onPlayerResolved={onPlayerResolved} onError={onError} />
+        {error && <div className="hex-error" role="alert">{error}</div>}
+      </section>
 
       {followedProfile && !isViewingFollowed && !pinned && (
         <div className="hex-followed-banner">
           <div className="hex-followed-banner-info">
             <span className="hex-followed-star">★</span>
             <span className="hex-followed-label">{t("profile.followedLabel")}:</span>
-            <strong>
+            <strong title={`${followedProfile.game_name}#${followedProfile.tag_line}`}>
               {followedProfile.game_name}#{followedProfile.tag_line}
             </strong>
             <span className="hex-followed-plat">{followedProfile.platform.toUpperCase()}</span>
@@ -97,7 +107,7 @@ export function ProfileTab({
       {player && !pinned && (
         <div className="hex-dashboard">
           <div className="hex-profile-header">
-            <div className="hex-profile-name" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="hex-profile-name">
               {player.profile_icon_id ? (
                 <img
                   src={hexAssetUrl("16.23.1", "profileicon", `${player.profile_icon_id}.png`)}
@@ -111,10 +121,8 @@ export function ProfileTab({
                   }}
                 />
               ) : null}
-              <span>
-                {player.game_name}#{player.tag_line}
-                <span className="hex-profile-level">Lv.{player.summoner_level}</span>
-              </span>
+              <span title={`${player.game_name}#${player.tag_line}`}>{player.game_name}#{player.tag_line}</span>
+              <span className="hex-profile-level">Lv.{player.summoner_level}</span>
             </div>
             <div className="hex-profile-header-actions">
               {isViewingFollowed ? (
