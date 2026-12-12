@@ -32,13 +32,12 @@ export function TeamBuilderAdvancedFilters({
   onCostBoundsChange,
 }: TeamBuilderAdvancedFiltersProps) {
   const { t } = useI18n();
+  const summary = t("tb.advSummary", { tank: minTank, dmg: minDame, kda: kdaStars });
   return (
     <details className="tb-advanced">
       <summary className="tb-advanced-summary">
-        <span>
-          {t("tb.advSummary", { tank: minTank, dmg: minDame, kda: kdaStars })}
-        </span>
-        <span className="tb-hint-text">▾</span>
+        <span title={summary}>{summary}</span>
+        <span className="tb-disclosure" aria-hidden="true" />
       </summary>
 
       <div className="tb-advanced-body">
@@ -48,11 +47,11 @@ export function TeamBuilderAdvancedFilters({
           </div>
           <div className="tb-adv-rows">
             <div className="tb-adv-row">
-              <span className="tb-field-label">Tank ≥</span>
+              <span className="tb-field-label">{t("tb.roleTank")} ≥</span>
               <Stepper label={t("tb.advMinTank")} value={minTank} min={0} max={6} onChange={onMinTankChange} />
             </div>
             <div className="tb-adv-row">
-              <span className="tb-field-label">Dame ≥</span>
+              <span className="tb-field-label">{t("tb.roleDame")} ≥</span>
               <Stepper label={t("tb.advMinDame")} value={minDame} min={0} max={6} onChange={onMinDameChange} />
             </div>
             <div className="tb-adv-row">
@@ -62,6 +61,7 @@ export function TeamBuilderAdvancedFilters({
                   <button
                     key={s}
                     type="button"
+                    aria-pressed={kdaStars === s}
                     className={`tb-seg-btn ${kdaStars === s ? "tb-seg-btn-active" : ""}`}
                     onClick={() => onKdaStarsChange(s)}
                   >
@@ -83,6 +83,7 @@ export function TeamBuilderAdvancedFilters({
                   <button
                     key={val}
                     type="button"
+                    aria-pressed={unlockFilter === val}
                     className={`tb-seg-btn ${unlockFilter === val ? "tb-seg-btn-active" : ""}`}
                     onClick={() => onUnlockFilterChange(val)}
                   >
@@ -98,6 +99,7 @@ export function TeamBuilderAdvancedFilters({
                   <button
                     key={j}
                     type="button"
+                    aria-pressed={forceJazz === j}
                     className={`tb-seg-btn ${forceJazz === j ? "tb-seg-btn-active" : ""}`}
                     onClick={() => onForceJazzChange(j)}
                   >

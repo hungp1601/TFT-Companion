@@ -24,58 +24,33 @@ interface ModeTabsProps {
 
 export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: ModeTabsProps) {
   const { t } = useI18n();
+  const tabs = [
+    { value: "smeech", label: t(compact ? "tb.modeSmeechShort" : "tb.modeSmeech"), Icon: IconUnlock },
+    { value: "ladder", label: t(compact ? "tb.modeLadderShort" : "tb.modeLadder"), Icon: IconLadder },
+    { value: "collab", label: t(compact ? "tb.modeCollabShort" : "tb.modeCollab"), Icon: IconCollab },
+    { value: "flex", label: t("tb.modeFlex"), Icon: IconEmblem },
+  ] as const;
+
   return (
     <div
       className={compact ? "tb-mode-tabs tb-mode-tabs-compact" : "tb-mode-tabs"}
       role="tablist"
       aria-label={t("tb.modeGroupAria")}
     >
-      {enabledModes.includes("smeech") && (
+      {tabs.map(({ value, label, Icon }) => (value === "flex" || enabledModes.includes(value)) && (
         <button
+          key={value}
           type="button"
           role="tab"
-          aria-selected={mode === "smeech"}
-          className={`tb-mode-tab ${!compact && mode === "smeech" ? "tb-mode-tab-active" : ""}`}
-          onClick={() => onSwitchMode("smeech")}
+          aria-selected={mode === value}
+          className="tb-mode-tab"
+          onClick={() => onSwitchMode(value)}
+          title={label}
         >
-          <IconUnlock />
-          <span>{compact ? t("tb.modeSmeechShort") : t("tb.modeSmeech")}</span>
+          <Icon />
+          <span>{label}</span>
         </button>
-      )}
-      {enabledModes.includes("ladder") && (
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "ladder"}
-          className={`tb-mode-tab ${!compact && mode === "ladder" ? "tb-mode-tab-active" : ""}`}
-          onClick={() => onSwitchMode("ladder")}
-        >
-          <IconLadder />
-          <span>{compact ? t("tb.modeLadderShort") : t("tb.modeLadder")}</span>
-        </button>
-      )}
-      {enabledModes.includes("collab") && (
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "collab"}
-          className={`tb-mode-tab ${!compact && mode === "collab" ? "tb-mode-tab-active" : ""}`}
-          onClick={() => onSwitchMode("collab")}
-        >
-          <IconCollab />
-          <span>{compact ? t("tb.modeCollabShort") : t("tb.modeCollab")}</span>
-        </button>
-      )}
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === "flex"}
-        className={`tb-mode-tab ${!compact && mode === "flex" ? "tb-mode-tab-active" : ""}`}
-        onClick={() => onSwitchMode("flex")}
-      >
-        <IconEmblem />
-        <span>{t("tb.modeFlex")}</span>
-      </button>
+      ))}
     </div>
   );
 }
@@ -168,7 +143,7 @@ export function TeamBuilderActionBar({
       {!overlayMode && (
         <div className="tb-wb-top">
           <div className="tb-heading-group">
-            <h2 className="tb-title">{t("tb.title")}</h2>
+            <h2 className="tb-title" title={t("tb.title")}>{t("tb.title")}</h2>
             <p className="tb-subtitle" title={modeSubtitle}>{modeSubtitle}</p>
           </div>
           <ModeTabs enabledModes={enabledModes} mode={mode} onSwitchMode={onSwitchMode} />
@@ -205,7 +180,7 @@ export function TeamBuilderActionBar({
         )}
 
         {mode === "ladder" && (
-          <div className="tb-adv-row">
+          <div className="tb-adv-row tb-ladder-options">
             <span className="tb-field-label">{t("tb.traitTier")}</span>
             <div className="tb-seg-group" role="group" aria-label={t("tb.ladderTierGroupAria")}>
               {TRAIT_LADDER_MILESTONES.map((m) => (
@@ -213,6 +188,7 @@ export function TeamBuilderActionBar({
                   key={m}
                   type="button"
                   className={`tb-seg-btn ${targetTraits === m ? "tb-seg-btn-active" : ""}`}
+                  aria-pressed={targetTraits === m}
                   onClick={() => onTargetTraitsChange(m)}
                 >
                   {m}
@@ -231,7 +207,7 @@ export function TeamBuilderActionBar({
           </div>
         )}
 
-        <div className="tb-rail-solve-row" style={{ marginLeft: "auto" }}>
+        <div className="tb-rail-solve-row tb-build-actions">
           <button
             type="button"
             className="tb-btn tb-btn-ghost"

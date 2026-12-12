@@ -42,10 +42,11 @@ export function TeamBuilderEmblemBar({
   onClearEmblems,
 }: TeamBuilderEmblemBarProps) {
   const { t } = useI18n();
+  const heading = t("tb.emblemsHeld", { count: emblemTraitIds.length });
   return (
     <div className="tb-emblem-bar">
-      <div className="tb-adv-group-title" style={{ marginBottom: 0 }}>
-        <span>{t("tb.emblemsHeld", { count: emblemTraitIds.length })}</span>
+      <div className="tb-adv-group-title">
+        <span title={heading}>{heading}</span>
         {emblemTraitIds.length > 0 && (
           <button type="button" className="tb-btn tb-btn-ghost tb-btn-sm" onClick={onClearEmblems}>
             {t("tb.clearSelection")}

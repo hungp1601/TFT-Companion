@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { tNow, useI18n } from "../../i18n";
 import { ChampionTile } from "../ChampionTile";
 import { BuilderChampion, TeamBuilderDataset } from "../../data/teamBuilderData";
@@ -105,6 +105,73 @@ export function roleLabel(
   return { short: "D", cls: "tb-role-dame", name: tNow("tb.roleDame") };
 }
 
+/** Keep focus on the input while navigating either builder listbox. */
+export function usePicker(id: string, count: number, onSelect: (index: number) => void) {
+  const [highlight, setHighlight] = useState<number | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const open = highlight !== null;
+  const index = Math.min(highlight ?? 0, count - 1);
+  const listId = `${id}-list`;
+  const close = () => setHighlight(null);
+  const show = () => {
+    setHighlight(0);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  };
+  const select = (i: number) => {
+    onSelect(i);
+    close();
+  };
+
+  // Reveal the list when the field sits at the bottom of a short drawer or phone.
+  useEffect(() => {
+    if (open) listRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape" && open) {
+      event.stopPropagation();
+      close();
+    } else if (event.key === "Enter" && open && index >= 0) {
+      event.preventDefault();
+      select(index);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!count) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const next = open ? (index + delta + count) % count : 0;
+      setHighlight(next);
+      listRef.current?.children[next]?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  return {
+    open,
+    show,
+    inputProps: {
+      role: "combobox",
+      autoComplete: "off",
+      "aria-expanded": open,
+      "aria-controls": open ? listId : undefined,
+      "aria-activedescendant": open && index >= 0 ? `${listId}-${index}` : undefined,
+      onKeyDown,
+      onFocus: show,
+      onBlur: close,
+      onClick: show,
+    },
+    listProps: { id: listId, ref: listRef, role: "listbox" },
+    optionProps: (i: number) => ({
+      id: `${listId}-${i}`,
+      role: "option",
+      tabIndex: -1,
+      "data-highlighted": i === index,
+      onMouseMove: () => setHighlight(i),
+      onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
+      onClick: () => select(i),
+    }),
+  };
+}
+
 interface ChampPickerProps {
   id: string;
   label: string;
@@ -129,19 +196,7 @@ export function ChampionPicker({
   extraAction,
 }: ChampPickerProps) {
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
-
+  const { t } = useI18n();
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const matches = useMemo(() => {
@@ -154,14 +209,69 @@ export function ChampionPicker({
     });
   }, [dataset.champions, query, selectedSet]);
 
+  const picker = usePicker(id, matches.length, (index) => {
+    onAdd(matches[index].id);
+    setQuery("");
+  });
+
   return (
-    <div className="tb-picker-box" ref={boxRef}>
+    <div className="tb-picker-box">
       <div className="tb-picker-head">
         <label htmlFor={id} className={`tb-picker-label ${labelClass}`}>
-          {label}
+          <span title={label}>{label}</span>
           <span className="tb-count-pill">{selectedIds.length}</span>
         </label>
         {extraAction}
+      </div>
+
+      <div className="tb-picker-input-wrap">
+        <input
+          id={id}
+          type="text"
+          className="tb-input"
+          value={query}
+          placeholder={placeholder}
+          title={query || placeholder}
+          {...picker.inputProps}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            picker.show();
+          }}
+        />
+
+        {picker.open && (
+          <div className="tb-picker-dropdown" {...picker.listProps} aria-label={label}>
+            {!matches.length && <div className="tb-picker-empty">{t("tb.pickerEmpty")}</div>}
+            {matches.map((u, index) => (
+              <button
+                key={u.id}
+                type="button"
+                {...picker.optionProps(index)}
+                aria-selected={false}
+                className="tb-picker-option"
+              >
+                {u.imageUrl && (
+                  <img
+                    src={u.imageUrl}
+                    alt=""
+                    className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
+                    loading="lazy"
+                  />
+                )}
+                <span title={u.name}>{u.name}</span>
+                <span className="tb-picker-opt-meta">
+                  <span>{u.cost}g</span>
+                  <span
+                    className={`tb-utier-${u.tier}`}
+                    style={{ padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}
+                  >
+                    {u.tier}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {selectedIds.length > 0 && (
@@ -185,67 +295,6 @@ export function ChampionPicker({
           })}
         </div>
       )}
-
-      <div className="tb-picker-input-wrap">
-        <input
-          id={id}
-          type="text"
-          className="tb-input"
-          value={query}
-          placeholder={placeholder}
-          onFocus={() => setOpen(true)}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setOpen(false);
-            if (e.key === "Enter" && matches.length > 0) {
-              e.preventDefault();
-              onAdd(matches[0].id);
-              setQuery("");
-            }
-          }}
-        />
-
-        {open && matches.length > 0 && (
-          <div className="tb-picker-dropdown" role="listbox" aria-label={label}>
-            {matches.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                role="option"
-                aria-selected={false}
-                className="tb-picker-option"
-                onClick={() => {
-                  onAdd(u.id);
-                  setQuery("");
-                  setOpen(false);
-                }}
-              >
-                {u.imageUrl && (
-                  <img
-                    src={u.imageUrl}
-                    alt=""
-                    className={`tb-chip-avatar tb-cost-${Math.min(u.cost, 5)}`}
-                    loading="lazy"
-                  />
-                )}
-                <span>{u.name}</span>
-                <span className="tb-picker-opt-meta">
-                  <span>{u.cost}g</span>
-                  <span
-                    className={`tb-utier-${u.tier}`}
-                    style={{ padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}
-                  >
-                    {u.tier}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

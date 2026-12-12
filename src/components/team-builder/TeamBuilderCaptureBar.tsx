@@ -64,11 +64,11 @@ export function TeamBuilderCaptureBar({
           </button>
           <button type="button" className="tb-btn tb-btn-sm" onClick={onPasteFromClipboard}>
             <IconClipboard />
-            <span>Clipboard</span>
+            <span>{t("tb.clipboard")}</span>
           </button>
         </div>
 
-        <div className="tb-code-input-wrap" style={{ flex: "1 1 240px" }}>
+        <div className="tb-code-input-wrap">
           <label htmlFor="tb-planner-code" className="tb-sr-only">
             {t("tb.pasteCode")}
           </label>
@@ -76,6 +76,7 @@ export function TeamBuilderCaptureBar({
             id="tb-planner-code"
             type="text"
             className="tb-input tb-input-mono"
+            title={plannerInput || t("tb.pastePlaceholder")}
             value={plannerInput}
             placeholder={t("tb.pastePlaceholder")}
             onChange={(e) => onPlannerInputChange(e.target.value)}
@@ -106,6 +107,7 @@ export function TeamBuilderCaptureBar({
 
       {plannerFeedback && (
         <div
+          role="status"
           className={`tb-code-feedback ${
             plannerFeedback.ok ? "tb-code-feedback-ok" : "tb-code-feedback-err"
           }`}
@@ -172,6 +174,7 @@ export function TeamBuilderCaptureBar({
 
       {captureMsg && (
         <div
+          role="status"
           className={`tb-code-feedback ${
             captureMsg.ok ? "tb-code-feedback-ok" : "tb-code-feedback-err"
           }`}
