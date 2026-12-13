@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { GameTooltip } from "./GameTooltip";
-import { loadDDragonAssets, toCachedCdnUrl, type DDragonAssets } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { META_TIER_COLORS } from "../styles/colorTokens";
-import { IconClose } from "./icons";
+import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
+import { useMetaRows } from "./meta-comps/useMetaRows";
+import { toCachedCdnUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -19,11 +20,6 @@ export interface MetaAugmentRow {
 
 const TIERS = ["S", "A", "B", "C", "D"] as const;
 
-async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
-}
-
 export function MetaAugmentsPanel({
   overlayMode = false,
   onClose,
@@ -32,64 +28,15 @@ export function MetaAugmentsPanel({
   onClose?: () => void;
 }) {
   const { locale, t } = useI18n();
-  const [augments, setAugments] = useState<MetaAugmentRow[]>([]);
-  const [assets, setAssets] = useState<DDragonAssets | null>(null);
+  const { rows: augments, loadState, syncing, refresh, status } = useMetaRows("augments");
+  const assets = useDDragonAssets();
   const [search, setSearch] = useState("");
   const [selectedTier, setSelectedTier] = useState<string>("All");
-  const [syncing, setSyncing] = useState(false);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
-  const [syncError, setSyncError] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
-  const loadAugments = async () => {
-    try {
-      const data = await invokeCmd<MetaAugmentRow[]>("get_meta_augments");
-      setAugments(data ?? []);
-      setLoadState("ready");
-    } catch {
-      setLoadState("error");
-    }
-  };
-
-  useEffect(() => {
-    let alive = true;
-    const safeLoadAugments = async () => {
-      try {
-        const data = await invokeCmd<MetaAugmentRow[]>("get_meta_augments");
-        if (!alive) return;
-        setAugments(data ?? []);
-        setLoadState("ready");
-      } catch {
-        if (alive) setLoadState("error");
-      }
-    };
-    void safeLoadAugments();
-    loadDDragonAssets().then((a) => { if (alive) setAssets(a); }).catch(() => {});
-    let unlisten: (() => void) | undefined;
-    import("@tauri-apps/api/event")
-      .then(({ listen }) => listen("meta-data-synced", () => { if (alive) void safeLoadAugments(); }))
-      .then((fn) => {
-        if (alive) unlisten = fn;
-        else fn();
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      unlisten?.();
-    };
-  }, []);
-
-  const handleRefresh = async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      await invokeCmd("sync_meta_data");
-      await loadAugments();
-    } catch (e) {
-      setSyncError(t("meta.syncFailed").replace("{err}", String(e)));
-    } finally {
-      setSyncing(false);
-    }
+  const resetFilters = () => {
+    setSearch("");
+    setSelectedTier("All");
   };
 
   const indexedAugments = useMemo(() => {
@@ -122,76 +69,42 @@ export function MetaAugmentsPanel({
       }
       style={overlayMode ? { left: drag.pos.x, top: drag.pos.y } : undefined}
     >
-      <div
-        className={`hex-meta-header ${overlayMode ? "hex-drag-handle" : ""} ${
-          drag.dragging ? "hex-dragging" : ""
-        }`}
-        onPointerDown={drag.onPointerDown}
-      >
-        <div>
-          <h3 className="hex-meta-title">
-            {t("augments.title")} ({augments.length})
-          </h3>
-          {syncError && !overlayMode && (
-            <div className="hex-meta-status hex-meta-status-error" role="alert">
-              {syncError}
-            </div>
-          )}
-        </div>
-        <div className="hex-meta-actions">
-          <input
-            type="text"
-            aria-label={t("augments.searchPlaceholder")}
-            className="hex-meta-filter"
-            placeholder={t("augments.searchPlaceholder")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onPointerDown={(e) => e.stopPropagation()}
-            autoFocus={overlayMode}
-          />
-          {!overlayMode && (
-            <button type="button" className="hex-small-btn" onClick={handleRefresh} disabled={syncing}>
-              {syncing ? t("action.syncing") : t("action.refresh")}
-            </button>
-          )}
-          {overlayMode && onClose && (
+      <MetaPanelHeader
+        section="augments"
+        count={augments.length || undefined}
+        search={search}
+        onSearch={setSearch}
+        onRefresh={refresh}
+        syncing={syncing}
+        status={status}
+        preview={loadState === "preview" && !overlayMode}
+        overlay={overlayMode ? { drag, onClose } : undefined}
+      />
+
+      {(augments.length > 0 || overlayMode) && (
+        <div className="hex-item-type-tabs" role="group" aria-label={t("augments.tierFilterLabel")}>
+          {["All", ...TIERS].map((tierKey) => (
             <button
+              key={tierKey}
               type="button"
-              className="hex-augment-close"
-              onClick={onClose}
-              aria-label={t("action.close")}
-              title={t("action.close")}
+              className={`hex-type-tab ${selectedTier === tierKey ? "hex-type-tab-active" : ""}`}
+              aria-pressed={selectedTier === tierKey}
+              onClick={() => setSelectedTier(tierKey)}
             >
-              <IconClose />
+              {tierKey === "All" ? t("items.typeAll") : overlayMode ? `Tier ${tierKey}` : tierKey}
             </button>
-          )}
+          ))}
         </div>
-      </div>
+      )}
 
-      <div className="hex-item-type-tabs" role="group" aria-label={t("augments.tierFilterLabel")}>
-        {["All", ...TIERS].map((tierKey) => (
-          <button
-            key={tierKey}
-            type="button"
-            className={`hex-type-tab ${selectedTier === tierKey ? "hex-type-tab-active" : ""}`}
-            aria-pressed={selectedTier === tierKey}
-            onClick={() => setSelectedTier(tierKey)}
-          >
-            {tierKey === "All" ? t("items.typeAll") : `Tier ${tierKey}`}
-          </button>
-        ))}
-      </div>
-
-      {augments.length === 0 ? (
-        <div className="hex-meta-empty" role="status">
-          {loadState === "loading"
-            ? t("meta.loading")
-            : loadState === "error"
-              ? t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")
-              : t("augments.empty")}
-        </div>
-      ) : grouped.length === 0 ? (
-        <div className="hex-meta-empty" role="status">{t("augments.noMatches")}</div>
+      {augments.length === 0 || grouped.length === 0 ? (
+        <MetaMessage
+          state={loadState}
+          error={t(overlayMode ? "meta.loadFailedOverlay" : "meta.loadFailed")}
+          empty={t(augments.length ? "augments.noMatches" : "augments.empty")}
+          onReset={augments.length ? resetFilters : undefined}
+          overlay={overlayMode}
+        />
       ) : (
         <div className={`hex-augments-board ${overlayMode ? "hex-augments-overlay-scroll" : ""}`}>
           {grouped.map((group) => {
@@ -200,7 +113,7 @@ export function MetaAugmentsPanel({
               <div key={group.tier} className="hex-augment-tier-row">
                 <div
                   className="hex-augment-tier-label"
-                  style={{ background: color }}
+                  style={{ color: overlayMode ? undefined : color, background: overlayMode ? color : undefined }}
                 >
                   <span>{group.tier}</span>
                   <small>{group.items.length}</small>
@@ -228,18 +141,18 @@ export function MetaAugmentsPanel({
                       >
                         <div className="hex-augment-tile">
                           <div className="hex-augment-tile-frame">
-                            {iconUrl ? (
+                            {iconUrl && (
                               <img
                                 src={iconUrl}
                                 alt={primaryName}
                                 className="hex-augment-tile-icon"
                                 loading="lazy"
+                                onError={(event) => { event.currentTarget.hidden = true; }}
                               />
-                            ) : (
-                              <span className="hex-augment-tile-fallback">{aug.tier}</span>
                             )}
+                            <span className="hex-augment-tile-fallback">{primaryName.slice(0, 2)}</span>
                           </div>
-                          <span className="hex-augment-tile-name">{primaryName}</span>
+                          <span className="hex-augment-tile-name" title={primaryName}>{primaryName}</span>
                         </div>
                       </GameTooltip>
                     );

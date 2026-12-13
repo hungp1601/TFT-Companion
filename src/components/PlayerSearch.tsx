@@ -82,7 +82,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         platform?: string | null;
       } | null>("detect_client_player");
       if (!detected) {
-        onError("League/TFT Client not detected. Open the game client first.");
+        onError(t("profile.noClient"));
         return;
       }
       const plat = detected.platform || "auto";
@@ -119,6 +119,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
     <form
       onSubmit={handleSubmit}
       className="hex-hud-interactive hex-player-search-form"
+      aria-busy={loading}
     >
       <select
         aria-label={t("profile.serverLabel")}
@@ -138,6 +139,14 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         placeholder={t("profile.gameNamePlaceholder")}
         value={gameName}
         onChange={(e) => setGameName(e.target.value)}
+        onPaste={(event) => {
+          const id = event.clipboardData.getData("text").trim();
+          const parts = /^([^#\n\r]+)#([^#\s]+)$/.exec(id);
+          if (!parts) return;
+          event.preventDefault();
+          setGameName(parts[1].trim());
+          setTagLine(parts[2]);
+        }}
         required
         className="hex-search-input hex-search-name"
       />
@@ -154,20 +163,19 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
         type="submit"
         disabled={loading}
         className="hex-primary-cta hex-btn-nowrap"
-        style={{ cursor: loading ? "wait" : "pointer" }}
       >
-        {loading ? "..." : t("profile.linkAccount")}
+        {loading && <span className="hex-spinner" />}
+        {t("profile.linkAccount")}
       </button>
       {isTauri() && (
         <button
           type="button"
           onClick={handleDetectClient}
           disabled={loading}
-          title="Auto-detect from running LoL/TFT Client"
+          title={t("profile.detectTip")}
           className="hex-small-btn hex-btn-nowrap"
-          style={{ cursor: loading ? "wait" : "pointer" }}
         >
-          Detect
+          {t("profile.detect")}
         </button>
       )}
     </form>

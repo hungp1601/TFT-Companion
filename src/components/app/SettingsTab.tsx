@@ -1,5 +1,6 @@
 import type { UpdateInfo } from "../../hooks/useAppUpdater";
 import { useI18n } from "../../i18n";
+import { IconActivity, IconRefresh } from "../icons";
 import { MacOsSetupCard } from "../MacOsSetupCard";
 
 interface SettingsTabProps {
@@ -14,16 +15,15 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo }: SettingsTa
 
   return (
     <div className="hex-tab-pane hex-settings-pane">
+      <h1>{t("nav.settings")}</h1>
       {inTauri && <MacOsSetupCard />}
       <section className="hex-meta-card">
         <div className="hex-meta-header">
-          <h3 className="hex-meta-title">{t("settings.updatesTitle")}</h3>
-          <span className="hex-diag-pill">
-            {updateInfo.currentVersion ? `v${updateInfo.currentVersion}` : "—"}
-          </span>
+          <h3><IconRefresh size={16} />{t("settings.updatesTitle")}</h3>
+          {updateInfo.currentVersion && <span className="hex-diag-pill">v{updateInfo.currentVersion}</span>}
         </div>
         <div className="hex-update-row">
-          <div className="hex-update-status">
+          <div className="hex-update-status" role="status">
             {updateInfo.status === "checking" && (
               <span className="hex-soft-refresh">
                 <span className="hex-spinner" />
@@ -51,7 +51,7 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo }: SettingsTa
               </span>
             )}
             {updateInfo.status === "idle" && (
-              <span className="hex-diag-lbl">{t("settings.updateIdleHint")}</span>
+              <span className="hex-diag-lbl">{t(inTauri ? "settings.updateIdleHint" : "settings.previewHint")}</span>
             )}
           </div>
           <div className="hex-update-actions">
@@ -75,25 +75,31 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo }: SettingsTa
                 {t("settings.updateReleaseNotes")}
               </button>
             )}
-            <button
-              type="button"
-              className="hex-small-btn"
-              onClick={() => void updateInfo.checkForUpdates(true)}
-              disabled={updateInfo.status === "checking" || updateInfo.downloading}
-            >
-              {t("settings.checkUpdates")}
-            </button>
+            {inTauri ? (
+              <button
+                type="button"
+                className="hex-small-btn"
+                onClick={() => void updateInfo.checkForUpdates(true)}
+                disabled={updateInfo.status === "checking" || updateInfo.downloading}
+              >
+                {t("settings.checkUpdates")}
+              </button>
+            ) : (
+              <a className="hex-small-btn" href={updateInfo.releaseUrl} target="_blank" rel="noopener noreferrer">
+                {t("settings.releases")} ↗
+              </a>
+            )}
           </div>
         </div>
       </section>
       <section className="hex-meta-card">
         <div className="hex-meta-header">
-          <h3 className="hex-meta-title">{t("settings.diagnostics")}</h3>
-          <span className="hex-diag-pill">{inTauri ? apiMode : "BROWSER"}</span>
+          <h3><IconActivity size={16} />{t("settings.diagnostics")}</h3>
+          <span className="hex-diag-pill" title={inTauri ? apiMode : undefined}>{inTauri ? apiMode : t("header.preview")}</span>
         </div>
         <div className="hex-diag-row">
           <span className="hex-diag-lbl">{t("settings.sqliteCache")}</span>
-          <code className="hex-diag-val">{inTauri ? dbPath : "N/A (Browser preview)"}</code>
+          <code className="hex-diag-val" title={inTauri ? dbPath : undefined}>{inTauri ? dbPath : "—"}</code>
         </div>
       </section>
     </div>

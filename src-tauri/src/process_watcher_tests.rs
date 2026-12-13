@@ -51,3 +51,36 @@ fn test_classify_macos_app_bundle_and_name() {
 fn test_get_tft_game_window_id_does_not_panic() {
     let _ = get_tft_game_window_id();
 }
+
+fn game(id: u32, x: i32) -> TftWindowRect {
+    TftWindowRect { x, y: 42, width: 1440, height: 900, window_id: Some(id) }
+}
+
+#[test]
+fn game_opens_after_lobby_and_reopens_at_identical_bounds() {
+    let mut tracker = GameTracker::default();
+    assert!(!tracker.update(None));
+    assert!(!tracker.update(Some(TftWindowRect { width: 0, ..game(1, 0) })));
+    let rect = game(1, -1440);
+    assert!(tracker.update(Some(rect)));
+    assert_eq!(tracker.attached, Some(rect));
+    assert!(!tracker.update(Some(rect)));
+    assert!(tracker.update(None));
+    assert_eq!(tracker.attached, None);
+    assert!(tracker.update(Some(rect)));
+    assert!(tracker.update(Some(game(2, -1440))));
+}
+
+#[test]
+fn space_animation_does_not_move_a_running_overlay_until_stable() {
+    let mut tracker = GameTracker::default();
+    assert!(tracker.update(Some(game(3, 0))));
+    assert!(!tracker.update(Some(game(3, 120))));
+    assert!(!tracker.update(Some(game(3, 880))));
+    assert_eq!(tracker.attached, Some(game(3, 0)));
+    assert!(tracker.update(Some(game(3, 880))));
+    assert_eq!(tracker.attached, Some(game(3, 880)));
+    assert!(!tracker.update(Some(game(3, 1250))));
+    assert!(tracker.update(None));
+    assert_eq!(tracker.attached, None);
+}

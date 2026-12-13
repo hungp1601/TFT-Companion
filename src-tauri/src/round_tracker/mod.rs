@@ -38,6 +38,7 @@ use sanitize::{
 use stage::confirm_stage_candidate;
 
 pub use combat_board::{get_last_combat_board, LastCombatBoardSnapshot};
+pub use session::{stage_context, StageContext};
 pub use augment::{
     discard_pending_augment_selection, finalize_augment_selection, has_pending_augment_selection,
     mark_augment_focus_lost, record_augment_offer,
@@ -303,6 +304,17 @@ async fn capture_round_tick_internal(
         }
         None => (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), false, Vec::new(), Vec::new()),
     };
+
+    // Reuse the existing OCR pass. An empty update clears stale matches on a
+    // reroll, hidden shop, armory, or unreadable frame.
+    if should_ocr {
+        let visible = if augment_scanner::is_overlay_cards_shown() {
+            &[][..]
+        } else {
+            shop_tokens.as_slice()
+        };
+        let _ = app.emit_to("overlay", "shop-visible", visible);
+    }
 
     let stage = match stage_opt {
         Some(s) => {

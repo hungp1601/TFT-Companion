@@ -1,49 +1,57 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n";
+import { handleTabKeyDown } from "./handleTabKeyDown";
+import { IconGrid, IconHexagon, IconSword, IconUsers } from "../icons";
 import { MetaAugmentsPanel } from "../MetaAugmentsPanel";
 import { MetaCompsPanel } from "../MetaCompsPanel";
 import { MetaItemsPanel } from "../MetaItemsPanel";
 import { MetaTraitsPanel } from "../MetaTraitsPanel";
 
-type RankingsSection = "comps" | "items" | "augments" | "traits";
+const sections = [
+  { id: "comps", Icon: IconUsers, Panel: MetaCompsPanel },
+  { id: "items", Icon: IconSword, Panel: MetaItemsPanel },
+  { id: "augments", Icon: IconHexagon, Panel: MetaAugmentsPanel },
+  { id: "traits", Icon: IconGrid, Panel: MetaTraitsPanel },
+] as const;
 
 // Survives switching to another top-level tab and back.
-let savedSection: RankingsSection = "comps";
+let savedIndex = 0;
 
 export function RankingsTab() {
   const { t } = useI18n();
-  const [section, setSection] = useState<RankingsSection>(savedSection);
-
-  const sections: { id: RankingsSection; label: string }[] = [
-    { id: "comps", label: t("nav.comps") },
-    { id: "items", label: t("nav.items") },
-    { id: "augments", label: t("nav.augments") },
-    { id: "traits", label: t("nav.traits") },
-  ];
+  const [active, setActive] = useState(savedIndex);
+  const { id, Panel } = sections[active];
 
   return (
     <div className="hex-tab-pane hex-rankings">
-      <div className="hex-item-type-tabs hex-rankings-tabs" role="tablist" aria-label={t("nav.rankings")}>
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            role="tab"
-            aria-selected={section === s.id}
-            className={`hex-type-tab ${section === s.id ? "hex-type-tab-active" : ""}`}
-            onClick={() => {
-              savedSection = s.id;
-              setSection(s.id);
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
+      <div className="hex-rankings-tabs" role="tablist" aria-label={t("nav.rankings")}>
+        {sections.map(({ id, Icon }, index) => {
+          const label = t(`nav.${id}`);
+          return (
+            <button
+              key={id}
+              id={`rankings-${id}`}
+              type="button"
+              role="tab"
+              tabIndex={active === index ? 0 : -1}
+              aria-selected={active === index}
+              aria-controls="rankings-panel"
+              title={label}
+              onClick={() => {
+                savedIndex = index;
+                setActive(index);
+              }}
+              onKeyDown={handleTabKeyDown}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </div>
-      {section === "comps" && <MetaCompsPanel />}
-      {section === "items" && <MetaItemsPanel />}
-      {section === "augments" && <MetaAugmentsPanel />}
-      {section === "traits" && <MetaTraitsPanel />}
+      <div id="rankings-panel" role="tabpanel" aria-labelledby={`rankings-${id}`}>
+        <Panel />
+      </div>
     </div>
   );
 }

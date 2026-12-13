@@ -296,6 +296,11 @@ pub fn get_round_sessions(
     crate::db::list_round_sessions(&conn, limit.unwrap_or(20)).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn get_stage_context() -> Option<crate::round_tracker::StageContext> {
+    crate::round_tracker::stage_context()
+}
+
 /// Return the currently recording live TFT round session, if any.
 #[tauri::command]
 pub fn get_active_round_session(

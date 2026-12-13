@@ -65,11 +65,11 @@ function compactDivLp(text: string, tier?: string): string {
   const t = (tier || extractTierFromText(text) || "").toUpperCase();
   const lpMatch = text.match(/(\d+)\s*LP/i);
   const divMatch = text.match(/\b(IV|III|II|I)\b/);
-  const lp = lpMatch ? `${lpMatch[1]} LP` : "";
+  const lp = lpMatch ? `${lpMatch[1]}LP` : "";
   if (t === "CHALLENGER" || t === "GRANDMASTER" || t === "MASTER") {
     return lp || t.slice(0, 1);
   }
-  if (divMatch && lp) return `${divMatch[1]} · ${lp}`;
+  if (divMatch && lp) return `${divMatch[1]} ${lp}`;
   if (divMatch) return divMatch[1];
   return lp || "—";
 }
@@ -77,6 +77,15 @@ function compactDivLp(text: string, tier?: string): string {
 function rankCrestUrl(tier?: string | null): string | null {
   if (!tier || tier.toUpperCase() === "UNRANKED") return null;
   return `https://cdn.metatft.com/file/metatft/ranks/${tier.toLowerCase()}.png`;
+}
+
+function LobbyColumn({ label, compact }: { label: string; compact: string }) {
+  return (
+    <th scope="col" title={label} aria-label={label}>
+      <span className="hex-lobby-full-label">{label}</span>
+      <span className="hex-lobby-short-label">{compact}</span>
+    </th>
+  );
 }
 
 // Module-level cache so closing & reopening the same lobby renders in 0ms
@@ -97,7 +106,8 @@ export function LobbyOverlayPanel({
   platform?: string;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, tx } = useI18n();
+  const unranked = tx("Chưa xếp hạng", "Unranked");
   const drag = useDraggable(true, { x: 14, y: 52 });
   const [data, setData] = useState<LobbyScoutResult | null>(() => cachedLobbyResult);
   const [loading, setLoading] = useState(() => !cachedLobbyResult);
@@ -191,27 +201,28 @@ export function LobbyOverlayPanel({
   }, [loadLobby]);
 
   return (
-    <div
-      className="hex-meta-card hex-meta-overlay-drawer hex-lobby-drawer hex-hud-interactive"
+    <section
+      className="hex-lobby-drawer hex-hud-interactive"
+      aria-label={t("lobby.title")}
       style={{ left: drag.pos.x, top: drag.pos.y }}
     >
       <div
         className={`hex-meta-header hex-drag-handle ${drag.dragging ? "hex-dragging" : ""}`}
         onPointerDown={drag.onPointerDown}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <h3 className="hex-meta-title">{t("lobby.title")}</h3>
+        <div className="hex-lobby-heading">
+          <h3 className="hex-meta-title" title={t("lobby.title")}>{t("lobby.title")}</h3>
           {data?.platform && (
-            <span className="hex-lobby-plat-pill">{data.platform}</span>
+            <span className="hex-lobby-plat-pill" title={data.platform}>{data.platform}</span>
           )}
           {data?.in_game && data.players.length > 0 && (
-            <span className="hex-lobby-count">{data.players.length}</span>
+            <span className="hex-lobby-count" title={t("round.lobbyCount", { count: data.players.length })}>{data.players.length}</span>
           )}
         </div>
         <div className="hex-meta-actions">
           <button
             type="button"
-            className="hex-lobby-icon-btn"
+            className="hex-lobby-icon-btn hex-lobby-record"
             onClick={() => void handleCaptureRoundNow()}
             disabled={capturingRound}
             title={
@@ -220,9 +231,8 @@ export function LobbyOverlayPanel({
                 : t("lobby.captureRoundTip")
             }
             aria-label={t("lobby.captureRoundAria")}
-            style={{ width: "auto", padding: "0 7px", gap: 4, fontSize: 11, fontWeight: 700 }}
           >
-            <IconRecord size={13} />
+            <IconRecord size={15} />
             {recordedRounds > 0 && <span>{recordedRounds}R</span>}
           </button>
           <button
@@ -233,44 +243,43 @@ export function LobbyOverlayPanel({
             title={t("action.refresh")}
             aria-label={t("action.refresh")}
           >
-            <IconRefresh size={14} strokeWidth={2.2} className={loading ? "hex-spin-icon" : undefined} />
+            <IconRefresh size={15} strokeWidth={2.2} className={loading ? "hex-spin-icon" : undefined} />
           </button>
           <button
             type="button"
             className="hex-augment-close"
             onClick={onClose}
-            aria-label="Close Lobby Overlay"
-            title="Close"
+            aria-label={t("action.close")}
+            aria-keyshortcuts="Escape"
+            title={`${t("action.close")} (Esc)`}
           >
-            <IconClose size={13} />
+            <IconClose size={16} />
           </button>
         </div>
       </div>
 
-      {error && <div className="hex-error" style={{ marginBottom: 8 }}>{error}</div>}
+      {error && <div className="hex-error" role="alert">{error}</div>}
 
       {loading && !data ? (
-        <div className="hex-lobby-empty">
+        <div className="hex-lobby-empty" role="status">
           <span className="hex-spinner" />
           <span>{t("lobby.loading")}</span>
         </div>
       ) : !data?.in_game || data.players.length === 0 ? (
-        <div className="hex-lobby-empty">
-          <div style={{ fontWeight: 600, color: "var(--text-primary)" }}>{t("lobby.notInGame")}</div>
-          <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-            {t("lobby.notInGameHint")}
-          </div>
+        <div className="hex-lobby-empty" role="status">
+          <strong title={t("lobby.notInGame")}>{t("lobby.notInGame")}</strong>
+          <span>{t("lobby.notInGameHint")}</span>
         </div>
       ) : (
         <div className="hex-lobby-table-wrap">
           <table className="hex-lobby-table">
             <thead>
               <tr>
-                <th>{t("lobby.colPlayer")}</th>
-                <th>{t("lobby.colRank")}</th>
-                <th>{t("lobby.colTop4Win")}</th>
-                <th>{t("lobby.colAvg")}</th>
-                <th>{t("lobby.colPrevSeason")}</th>
+                <th scope="col" title={t("lobby.colPlayer")}>{t("lobby.colPlayer")}</th>
+                <LobbyColumn label={t("lobby.colRank")} compact="Rank" />
+                <LobbyColumn label={t("lobby.colTop4Win")} compact="Top 4" />
+                <LobbyColumn label={t("lobby.colAvg")} compact={tx("TB", "Avg")} />
+                <LobbyColumn label={t("lobby.colPrevSeason")} compact={tx("Mùa trước", "Previous")} />
               </tr>
             </thead>
             <tbody>
@@ -287,25 +296,23 @@ export function LobbyOverlayPanel({
                   >
                     <td>
                       <div className="hex-lobby-player-cell">
-                        {p.profile_icon_id > 0 ? (
-                          <img
-                            src={hexAssetUrl("16.23.1", "profileicon", `${p.profile_icon_id}.png`)}
-                            alt=""
-                            className="hex-lobby-avatar"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).style.display = "none";
-                            }}
-                          />
-                        ) : (
-                          <span className="hex-lobby-avatar-placeholder" />
-                        )}
+                        <span className="hex-lobby-avatar" aria-hidden="true">
+                          {Array.from(p.game_name)[0]}
+                          {p.profile_icon_id > 0 && (
+                            <img
+                              src={hexAssetUrl("16.23.1", "profileicon", `${p.profile_icon_id}.png`)}
+                              alt=""
+                              onError={(e) => { e.currentTarget.hidden = true; }}
+                            />
+                          )}
+                        </span>
                         <div className="hex-lobby-name-wrap">
-                          <span className="hex-lobby-name">
-                            {p.game_name}
+                          <span className="hex-lobby-name" title={p.riot_id || p.game_name}>
+                            <span>{p.game_name}</span>
                             {p.is_self && <span className="hex-lobby-self-tag">{t("lobby.you")}</span>}
                           </span>
                           {p.tag_line && (
-                            <span className="hex-lobby-tag">#{p.tag_line}</span>
+                            <span className="hex-lobby-tag" title={`#${p.tag_line}`}>#{p.tag_line}</span>
                           )}
                         </div>
                       </div>
@@ -313,7 +320,7 @@ export function LobbyOverlayPanel({
                     <td>
                       <div
                         className="hex-lobby-rank-cell"
-                        title={p.rating_text || "Unranked"}
+                        title={p.rating_text || unranked}
                       >
                         {curCrest ? (
                           <img
@@ -325,7 +332,7 @@ export function LobbyOverlayPanel({
                             }}
                           />
                         ) : (
-                          <span className="hex-lobby-unranked-dot" title="Unranked">—</span>
+                          <span className="hex-lobby-unranked-dot" title={unranked}>—</span>
                         )}
                         <div>
                           <div
@@ -409,7 +416,7 @@ export function LobbyOverlayPanel({
                               {compactDivLp(prevText, prevTier || undefined)}
                             </div>
                             {prevSetShort && (
-                              <div className="hex-lobby-sub">{prevSetShort}</div>
+                              <div className="hex-lobby-sub" title={p.prev_season_set}>{prevSetShort}</div>
                             )}
                           </div>
                         </div>
@@ -424,6 +431,6 @@ export function LobbyOverlayPanel({
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

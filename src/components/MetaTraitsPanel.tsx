@@ -3,6 +3,8 @@ import { useI18n } from "../i18n";
 import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { GameTooltip } from "./GameTooltip";
+import { IconChevronDown } from "./icons";
+import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { TraitChip, traitTooltipData } from "./TraitChip";
 import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./meta-comps/metaCompsUtils";
 
@@ -57,7 +59,7 @@ function loadTraitStats(force = false): Promise<RawTraitStats> {
 }
 
 export function MetaTraitsPanel() {
-  const { t } = useI18n();
+  const { t, tx, locale } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [stats, setStats] = useState<RawTraitStats | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -67,27 +69,16 @@ export function MetaTraitsPanel() {
   const [minPlay, setMinPlay] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const load = (force = false) => {
-    setLoadState("loading");
-    loadTraitStats(force)
-      .then((s) => {
-        setStats(s);
-        setLoadState("ready");
-      })
-      .catch(() => setLoadState("error"));
-  };
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    loadDDragonAssets()
-      .then((a) => {
-        if (alive) setAssets(a);
-      })
-      .catch(() => {});
-    loadTraitStats()
-      .then((s) => {
+    setLoadState("loading");
+    Promise.all([loadDDragonAssets(), loadTraitStats(refresh > 0)])
+      .then(([data, stats]) => {
         if (!alive) return;
-        setStats(s);
+        setAssets(data);
+        setStats(stats);
         setLoadState("ready");
       })
       .catch(() => {
@@ -96,7 +87,14 @@ export function MetaTraitsPanel() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [refresh, locale]);
+
+  const resetFilters = () => {
+    setSearch("");
+    setTypeFilter("all");
+    setMinPlay(true);
+    setSortBy("avg");
+  };
 
   const rows = useMemo<TraitTierRow[]>(() => {
     if (!stats || !assets) return [];
@@ -180,26 +178,15 @@ export function MetaTraitsPanel() {
 
   return (
     <section className="hex-meta-card">
-      <div className="hex-meta-header">
-        <div>
-          <h3 className="hex-meta-title">
-            {t("traits.title")} {assets ? `(Patch ${assets.version})` : ""}
-          </h3>
-        </div>
-        <div className="hex-meta-actions">
-          <input
-            type="text"
-            aria-label={t("traits.searchPlaceholder")}
-            className="hex-meta-filter"
-            placeholder={t("traits.searchPlaceholder")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <button type="button" className="hex-small-btn" onClick={() => load(true)}>
-            {t("action.refresh")}
-          </button>
-        </div>
-      </div>
+      <MetaPanelHeader
+        section="traits"
+        version={assets?.version}
+        search={search}
+        onSearch={setSearch}
+        onRefresh={() => setRefresh((n) => n + 1)}
+        syncing={loadState === "loading" && refresh > 0}
+        status={rows.length && loadState === "error" ? { error: true, text: t("traits.loadFailed") } : undefined}
+      />
 
       <div className="hex-comps-filter-bar">
         <div className="hex-filter-group" role="group" aria-label={t("traits.typeLabel")}>
@@ -215,6 +202,7 @@ export function MetaTraitsPanel() {
               key={v}
               type="button"
               className={`hex-filter-pill ${typeFilter === v ? "active" : ""}`}
+              title={label}
               aria-pressed={typeFilter === v}
               onClick={() => setTypeFilter(v)}
             >
@@ -226,7 +214,7 @@ export function MetaTraitsPanel() {
           className="hex-filter-select"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortKey)}
-          aria-label={t("comps.sortLabel")}
+          aria-label={tx("Sắp xếp tộc hệ", "Sort traits")}
         >
           <option value="avg">{t("traits.sortAvg")}</option>
           <option value="top4">{t("traits.sortTop4")}</option>
@@ -236,6 +224,7 @@ export function MetaTraitsPanel() {
         <button
           type="button"
           className={`hex-filter-pill ${minPlay ? "active" : ""}`}
+          title={t("traits.hideRare")}
           aria-pressed={minPlay}
           onClick={() => setMinPlay((v) => !v)}
         >
@@ -243,12 +232,16 @@ export function MetaTraitsPanel() {
         </button>
       </div>
 
-      {rows.length === 0 ? (
-        <div className="hex-meta-empty" role="status">
-          {loadState === "error" ? t("traits.loadFailed") : t("meta.loading")}
-        </div>
-      ) : visible.length === 0 ? (
-        <div className="hex-meta-empty">{t("traits.noMatches")}</div>
+      {rows.length === 0 || visible.length === 0 ? (
+        <MetaMessage
+          state={rows.length ? "ready" : loadState}
+          error={t("traits.loadFailed")}
+          empty={rows.length ? t("traits.noMatches") : tx(
+            "Chưa có thống kê tộc hệ. Bấm Làm mới để thử lại.",
+            "Trait stats are unavailable. Refresh to try again."
+          )}
+          onReset={rows.length ? resetFilters : undefined}
+        />
       ) : (
         <div className="hex-items-table-wrap hex-traits-table-wrap">
           <table className="hex-items-table">
@@ -289,15 +282,23 @@ export function MetaTraitsPanel() {
                               meta,
                             })}
                           />
-                          <span className="hex-item-name">{name}</span>
+                          <span className="hex-item-name" title={name}>{name}</span>
+                          <button
+                            type="button"
+                            className="hex-trait-toggle"
+                            aria-label={`${name} (${r.minUnits})`}
+                            aria-expanded={open}
+                          >
+                            <IconChevronDown size={14} />
+                          </button>
                         </div>
                       </td>
-                      <td className="hex-num-cell" style={{ color: avgColor(r.avg) }}>
+                      <td data-label={t("items.colAvg")} className="hex-num-cell" style={{ color: avgColor(r.avg) }}>
                         {r.avg.toFixed(2)}
                       </td>
-                      <td className="hex-num-cell">{pct(r.top4)}</td>
-                      <td className="hex-num-cell">{pct(r.win)}</td>
-                      <td className="hex-num-cell hex-muted-cell">{pct(r.playRate)}</td>
+                      <td data-label="Top 4" className="hex-num-cell">{pct(r.top4)}</td>
+                      <td data-label="Top 1" className="hex-num-cell">{pct(r.win)}</td>
+                      <td data-label={t("traits.colPlay")} className="hex-num-cell hex-muted-cell">{pct(r.playRate)}</td>
                       <td>
                         <div className="hex-pop-units">
                           {units.slice(0, 10).map((uId) => {

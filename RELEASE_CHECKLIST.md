@@ -20,11 +20,12 @@
 
 - [ ] **Dashboard**: Opens cleanly (`1200x800`), Meta Comps / Items / Augments auto-sync from MetaTFT
 - [ ] **Language toggle**: `VI / EN` switches cleanly and syncs to Overlay
-- [ ] **Overlay launch**: Clicking **Launch Overlay** hides Dashboard, switches to `Accessory`, floats `NSPanel` above desktop and native macOS Fullscreen TFT
+- [ ] **Automatic overlay** starts when TFT gains focus, including when HexForge starts first. The League lobby alone keeps the dashboard visible.
+- [ ] **Overlay lifecycle** hides the panel on app or Space switch, resumes on return, restores the dashboard on game exit and attaches again on the next match.
 - [ ] **Overlay search**: Typing in Comps / Items / Augments search `<input>` works without leaving Fullscreen Space; `Escape` closes drawer and returns focus to TFT
 - [ ] **Click-through**: Clicks outside the floating pill/drawer pass through to TFT
 - [ ] **Vision OCR**: `Option + A` (`⌥A`) and auto-scan detect Augment / Item Armory cards when Screen Recording is granted
-- [ ] **Menu Bar tray**: Show Overlay / Show Dashboard / Quit all work
+- [ ] **Menu Bar tray**: Show Dashboard and Quit work. Returning to TFT restores the overlay.
 - [ ] **GDPR wipe**: `request_account_deletion` clears local player/match cache
 
 ## 4. Publish

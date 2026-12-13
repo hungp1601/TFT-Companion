@@ -101,6 +101,7 @@ export function FlexEmblemResults({
             <button
               key={val}
               type="button"
+              aria-pressed={sort === val}
               className={`tb-seg-btn ${sort === val ? "tb-seg-btn-active" : ""}`}
               onClick={() => setSort(val)}
             >
@@ -112,7 +113,7 @@ export function FlexEmblemResults({
 
       {sorted.length === 0 ? (
         <div className="tb-state-box">
-          <p className="tb-state-title">{t("flex.noResults")}</p>
+          <p className="tb-subtitle">{t("flex.noResults")}</p>
         </div>
       ) : (
         <div className={`tb-results-list ${solving ? "tb-results-stale" : ""}`}>
@@ -121,6 +122,11 @@ export function FlexEmblemResults({
             // Green only when the emblems actually lift breakpoints, not merely find a holder.
             const emblemOk = r.emblemsHeld === 0 || r.breakdown.emblems >= 60;
             const dmg = r.unitIds.length - r.tanks;
+            const matchLabel = r.metaMatch && t("flex.metaMatch", {
+              name: compDisplayName(r.metaMatch.name, dataset),
+              tier: r.metaMatch.tier,
+              n: r.metaMatch.overlap,
+            });
             return (
               <article key={key} className={`tb-card tb-card-hex tb-card-accent-${r.grade}`}>
                 <div className="tb-score-rail">
@@ -149,12 +155,9 @@ export function FlexEmblemResults({
                           {t("flex.unlocksCount", { count: r.unlocks })}
                         </span>
                       )}
-                      {r.metaMatch && (
-                        <span className="tb-pill" title={t("flex.metaMatchTip")}>
-                          {t("flex.metaMatch")
-                            .replace("{name}", compDisplayName(r.metaMatch.name, dataset))
-                            .replace("{tier}", r.metaMatch.tier)
-                            .replace("{n}", String(r.metaMatch.overlap))}
+                      {matchLabel && (
+                        <span className="tb-pill" title={`${t("flex.metaMatchTip")} · ${matchLabel}`}>
+                          {matchLabel}
                         </span>
                       )}
                     </div>
@@ -205,7 +208,7 @@ export function FlexEmblemResults({
                                 </span>
                               )}
                             </div>
-                            <span className="tb-unit-name">{u.name}</span>
+                            <span className="tb-unit-name" title={u.name}>{u.name}</span>
                           </div>
                         </GameTooltip>
                       );

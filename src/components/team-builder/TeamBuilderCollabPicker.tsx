@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { CollabPreset, TeamBuilderDataset } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
-import { normalizeSearch } from "./teamBuilderControls";
+import { normalizeSearch, usePicker } from "./teamBuilderControls";
 
 interface TeamBuilderCollabPickerProps {
   dataset: TeamBuilderDataset;
@@ -27,19 +27,6 @@ export function TeamBuilderCollabPicker({
   onClearCollab,
 }: TeamBuilderCollabPickerProps) {
   const { t } = useI18n();
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
-
   const filteredCollabSets = useMemo(() => {
     const tokens = normalizeSearch(collabSearch).split(" ").filter(Boolean);
     if (tokens.length === 0) return dataset.collabSets;
@@ -54,8 +41,12 @@ export function TeamBuilderCollabPicker({
     });
   }, [dataset, collabSearch]);
 
+  const picker = usePicker("tb-collab-search", filteredCollabSets.length, (index) => {
+    onSelectPreset(filteredCollabSets[index]);
+  });
+
   return (
-    <div className="tb-collab-panel" ref={boxRef}>
+    <div className="tb-collab-panel">
       <div className="tb-adv-row">
         <span className="tb-field-label">{t("tb.collabTier")}</span>
         <div className="tb-seg-group">
@@ -64,6 +55,7 @@ export function TeamBuilderCollabPicker({
               key={m}
               type="button"
               className={`tb-seg-btn ${minCollab === m ? "tb-seg-btn-active" : ""}`}
+              aria-pressed={minCollab === m}
               onClick={() => onMinCollabChange(m)}
             >
               {m} Collab
@@ -79,29 +71,21 @@ export function TeamBuilderCollabPicker({
             className="tb-input"
             value={collabSearch}
             placeholder={t("tb.collabSearchPlaceholder")}
-            onFocus={() => setDropdownOpen(true)}
-            onClick={() => setDropdownOpen(true)}
+            title={collabSearch || t("tb.collabSearchPlaceholder")}
+            {...picker.inputProps}
             onChange={(e) => {
               onCollabSearchChange(e.target.value);
-              setDropdownOpen(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setDropdownOpen(false);
-              if (e.key === "Enter" && filteredCollabSets.length > 0) {
-                e.preventDefault();
-                onSelectPreset(filteredCollabSets[0]);
-                setDropdownOpen(false);
-              }
+              picker.show();
             }}
           />
-          {dropdownOpen && (
-            <div className="tb-collab-dropdown" role="listbox" aria-label={t("tb.collabListAria")}>
+          {picker.open && (
+            <div className="tb-collab-dropdown" {...picker.listProps} aria-label={t("tb.collabListAria")}>
               {filteredCollabSets.length === 0 ? (
-                <div className="tb-hint-text" style={{ padding: "8px 10px" }}>
+                <div className="tb-picker-empty">
                   {t("tb.collabEmpty")}
                 </div>
               ) : (
-                filteredCollabSets.map((preset) => {
+                filteredCollabSets.map((preset, index) => {
                   const active = selectedCollabPresetId === preset.id;
                   const names = preset.unitIds
                     .map((id) => dataset.championById[id]?.name ?? id)
@@ -110,13 +94,9 @@ export function TeamBuilderCollabPicker({
                     <button
                       key={preset.id}
                       type="button"
-                      role="option"
+                      {...picker.optionProps(index)}
                       aria-selected={active}
                       className={`tb-collab-item ${active ? "tb-collab-item-active" : ""}`}
-                      onClick={() => {
-                        onSelectPreset(preset);
-                        setDropdownOpen(false);
-                      }}
                       title={names}
                     >
                       <span className="tb-collab-thumbs">
@@ -133,7 +113,7 @@ export function TeamBuilderCollabPicker({
                                   loading="lazy"
                                 />
                               )}
-                              <span className="tb-collab-unit-name">{u.name}</span>
+                              <span className="tb-collab-unit-name" title={u.name}>{u.name}</span>
                             </span>
                           );
                         })}
@@ -169,7 +149,7 @@ export function TeamBuilderCollabPicker({
                       title={u.name}
                     />
                   )}
-                  <span className="tb-collab-unit-name">{u.name}</span>
+                  <span className="tb-collab-unit-name" title={u.name}>{u.name}</span>
                 </span>
               );
             })}

@@ -414,10 +414,11 @@ export function TeamBuilderPanel({
 
   const levelChoices = mode === "ladder" ? [4, 5, 6, 7, 8, 9, 10] : [5, 6, 7, 8, 9, 10];
 
+  const stateClass = overlayMode ? "tb-state-box hex-hud-interactive" : "tb-state-box";
   if (loadError) {
     return (
-      <div className="tb-state-box">
-        <p className="tb-state-title">{t("tb.loadErrorTitle")}</p>
+      <div className={stateClass}>
+        <p className="tb-state-title" title={t("tb.loadErrorTitle")}>{t("tb.loadErrorTitle")}</p>
         <span>{loadError}</span>
         <button type="button" className="tb-btn" onClick={() => window.location.reload()}>
           {t("tb.retryLoad")}
@@ -428,9 +429,9 @@ export function TeamBuilderPanel({
 
   if (!dataset) {
     return (
-      <div className="tb-state-box">
+      <div className={stateClass}>
         <span className="hex-spinner" />
-        <p className="tb-state-title">{t("tb.loadingData")}</p>
+        <p className="tb-state-title" title={t("tb.loadingData")}>{t("tb.loadingData")}</p>
       </div>
     );
   }

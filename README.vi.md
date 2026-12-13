@@ -18,8 +18,12 @@ Phần lớn công cụ hỗ trợ TFT phụ thuộc vào Overwolf và không ch
 - **Overlay nổi trên macOS Fullscreen Space**: Chuyển `NSWindow` của overlay thành `NSPanel` không kích hoạt (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) để hiển thị ổn định trên màn hình game toàn màn hình.
 - **Xuyên chuột có chọn lọc**: Click ngoài khu vực panel đi thẳng xuống game. Khi mở ô tìm kiếm trong drawer overlay, app tạm bật nhập liệu bàn phím rồi trả focus về TFT ngay khi đóng.
 - **Quét Lõi nâng cấp & Lò rèn Trang bị 5 ô bằng Apple Vision OCR**: `AugmentScannerLib.swift` được link tĩnh qua C FFI (không tạo tiến trình con). Dùng `ScreenCaptureKit` và Apple `Vision` để nhận diện màn hình chọn Lõi và Lò rèn Trang bị thường / Tạo Tác / Ánh Sáng (4–5 ô) bằng cả Tiếng Việt và Tiếng Anh.
-  - Chu kỳ quét `1200 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `600 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
+  - Chu kỳ quét `400 ms` khi chơi bình thường kèm bỏ qua khung hình không đổi (`skipped_unchanged`), rút xuống `180 ms` khi đang mở thẻ chọn để cập nhật nhanh lúc reroll.
   - Phím tắt toàn cục `Option + A` (`⌥A`) để quét ngay lập tức.
+- **Ghim đội hình** từ Xếp hạng → Đội hình hoặc bảng Đội hình trong trận. Đội hình đã ghim nằm đầu danh sách khi khớp bộ lọc. Lớp phủ hiển thị tướng và trang bị qua các phiên. Kéo thanh tiêu đề để di chuyển, bấm × để bỏ ghim hoặc ghim đội hình khác để thay thế.
+- **Hướng dẫn đội hình** — Mở **Hướng dẫn** để theo dõi cấp hiện tại hoặc xem trước cấp khác, xem cách xếp bài và ghép trang bị, đánh dấu tướng cần lên 3 sao và lưu ghi chú trên máy. Bạn có thể thu gọn mà không cần bỏ ghim. Các mốc lên cấp dựa trên dữ liệu MetaTFT.
+- **Gợi ý trong trận** — Khi đã cấp quyền ghi màn hình, viền xanh đánh dấu tướng trong đội hình xuất hiện ở cửa hàng. Biểu tượng ghim trên lõi và trang bị cho biết tộc hệ hoặc tướng phù hợp. Tắt gợi ý theo vòng và cửa hàng trong **Hướng dẫn → Cấp độ**.
+- **Công thức trang bị** — Chọn một hoặc hai thành phần trong **Trang bị** để lọc. Chọn cùng một thành phần hai lần để tìm công thức ghép đôi. Dùng nút đặt lại để xoá bộ lọc.
 - **Tự động ghi hình trận đấu gọn nhẹ (macOS)**: Tự nhận biết đầu/hết trận (`TFTClient-Mac-Shipping`, bỏ qua sảnh chờ) và ghi MP4 H.264 phần cứng vào `~/Movies/HexForge Replays/` (mặc định **Siêu nhẹ 720p 10fps ~150 MB / 30 phút**, tuỳ chỉnh trong Cài đặt).
 - **Cache dữ liệu meta & icon cục bộ**: Tự động đồng bộ MetaTFT (Comps, Items, Augment Tiers) và Data Dragon (EN + VI) vào SQLite (WAL mode) mỗi 30 phút, kết hợp snapshot `RwLock` trên RAM. Icon được lưu cục bộ qua giao thức `hexasset://`.
 - **Team Builder tương tác & Chụp bàn cờ trực tiếp**: Xếp đội hình Set 19 trên bàn cờ lục giác ngay tại Dashboard hoặc Overlay với tính mốc Tộc/Hệ, gắn đồ, nâng sao, nhập/xuất mã đội hình (`02...TFTSet19`) và chụp nhanh đội hình đang giao tranh. Xem thêm [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md).
@@ -141,7 +145,7 @@ npm run tauri build    # Đóng gói .app và .dmg tại src-tauri/target/releas
 | Thao tác | Cách thực hiện |
 |----------|----------------|
 | Quét Lõi / Lò rèn ngay | `Option + A` (`⌥A`) |
-| Mở Overlay | Nút **Launch Overlay** hoặc nhấp đúp icon trên Menu Bar |
+| Overlay trong trận | Để HexForge chạy. Overlay tự hiện khi bạn vào TFT, ẩn khi chuyển sang ứng dụng khác và hiện lại khi quay về. Dashboard tự mở lại khi kết thúc trận. |
 | Quay lại Dashboard | Nút **Dashboard** trên thanh pill hoặc menu trên Menu Bar |
 | Di chuyển thanh pill | Kéo thả thanh pill nổi trên màn hình |
 | Đổi ngôn ngữ | Nút `VI / EN` trên góc phải Dashboard |

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AugmentScanPayload } from "./AugmentTierOverlay";
+import { IconMonitor } from "./icons";
 import { useI18n } from "../i18n";
 
 interface MacOsPermissionStatus {
@@ -177,7 +178,7 @@ export function MacOsSetupCard() {
   return (
     <section className="hex-macos-card">
       <div className="hex-meta-header">
-        <h3 className="hex-meta-title">{t("settings.macosTitle")}</h3>
+        <h3><IconMonitor size={16} />{t("settings.macosTitle")}</h3>
         <span
           className={`hex-perm-badge ${perm.screen_recording ? "hex-perm-ok" : "hex-perm-warn"}`}
         >
@@ -200,7 +201,7 @@ export function MacOsSetupCard() {
       <div className="hex-macos-controls">
         <label className="hex-macos-toggle">
           <input type="checkbox" checked={autoScan} onChange={handleToggleAutoScan} />
-          <span>{t("settings.autoScanLabel")}</span>
+          <span title={t("settings.autoScanLabel")}>{t("settings.autoScanLabel")}</span>
         </label>
         <span className="hex-hotkey-pill">{t("settings.hotkeyLabel")}</span>
       </div>
@@ -214,7 +215,7 @@ export function MacOsSetupCard() {
                 checked={recStatus.enabled}
                 onChange={handleToggleAutoRecord}
               />
-              <span>{t("settings.autoRecordLabel")}</span>
+              <span title={t("settings.autoRecordLabel")}>{t("settings.autoRecordLabel")}</span>
             </label>
             {recStatus.is_recording && (
               <span className="hex-rec-badge">● {t("settings.recordingLive")}</span>
@@ -281,7 +282,7 @@ export function MacOsSetupCard() {
           <div className="hex-macos-testrow">
             <input
               type="text"
-              aria-label="Test screenshot file path"
+              aria-label={t("settings.testImagePlaceholder")}
               className="hex-macos-input"
               placeholder={t("settings.testImagePlaceholder")}
               value={testImage}

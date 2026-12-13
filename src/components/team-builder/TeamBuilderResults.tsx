@@ -78,19 +78,19 @@ export function TeamBuilderResults({
       {/* Swap Suggestions */}
       {swaps.length > 0 && (
         <div className="tb-swap-panel">
-          <h3 className="tb-swap-title">{t("tbr.quickOneUnitSwaps")}</h3>
+          <h3 className="tb-swap-title" title={t("tbr.quickOneUnitSwaps")}>{t("tbr.quickOneUnitSwaps")}</h3>
           <div className="tb-swap-grid">
             {swaps.map((sw, idx) => (
               <div key={idx} className="tb-swap-card">
                 <div className="tb-swap-pair">
                   {sw.remove.map((u) => (
-                    <span key={u.id} style={{ color: "var(--status-danger)" }}>
+                    <span key={u.id} title={u.name} style={{ color: "var(--status-danger)" }}>
                       −{u.name}
                     </span>
                   ))}
                   <span className="tb-hint-text">→</span>
                   {sw.add.map((u) => (
-                    <span key={u.id} style={{ color: "var(--status-ok)", fontWeight: 600 }}>
+                    <span key={u.id} title={u.name} style={{ color: "var(--status-ok)", fontWeight: 600 }}>
                       +{u.name}
                     </span>
                   ))}
@@ -111,7 +111,7 @@ export function TeamBuilderResults({
 
       {noTeamFits && (
         <div className="tb-goal-warning" role="status">
-          <p className="tb-goal-warning-title">
+          <p className="tb-goal-warning-title" title={t("tbr.noFitNoTeam", { targetTraits })}>
             {t("tbr.noFitNoTeam", { targetTraits })}
           </p>
           <span>
@@ -122,7 +122,7 @@ export function TeamBuilderResults({
 
       {noTeamFits && (removalsLoading || (removals && removals.length > 0)) && (
         <div className="tb-swap-panel">
-          <h3 className="tb-swap-title">{t("tbr.capturedUnitsToDrop")}</h3>
+          <h3 className="tb-swap-title" title={t("tbr.capturedUnitsToDrop")}>{t("tbr.capturedUnitsToDrop")}</h3>
           {removalsLoading ? (
             <span className="tb-hint-text">{t("tbr.tryingWithoutEachCaptured")}</span>
           ) : (
@@ -131,7 +131,7 @@ export function TeamBuilderResults({
                 <div key={r.remove.map((u) => u.id).join("|")} className="tb-swap-card">
                   <div className="tb-swap-pair">
                     {r.remove.map((u) => (
-                      <span key={u.id} style={{ color: "var(--status-danger)" }}>
+                      <span key={u.id} title={u.name} style={{ color: "var(--status-danger)" }}>
                         −{u.name}
                       </span>
                     ))}
@@ -198,6 +198,7 @@ export function TeamBuilderResults({
                 <button
                   key={val}
                   type="button"
+                  aria-pressed={sortMode === val}
                   className={`tb-seg-btn ${sortMode === val ? "tb-seg-btn-active" : ""}`}
                   onClick={() => onSortModeChange(val)}
                 >
@@ -209,7 +210,7 @@ export function TeamBuilderResults({
 
           {sortedResults.length === 0 ? (
             <div className="tb-state-box">
-              <p className="tb-state-title">{t("tbr.noTeamSatisfiesEvery")}</p>
+              <p className="tb-state-title" title={t("tbr.noTeamSatisfiesEvery")}>{t("tbr.noTeamSatisfiesEvery")}</p>
               <span>
                 {t("tbr.tryFewerTankDamage")}
               </span>
@@ -349,7 +350,7 @@ export function TeamBuilderResults({
                                     </span>
                                   )}
                                 </div>
-                                <span className="tb-unit-name">{u.name}</span>
+                                <span className="tb-unit-name" title={u.name}>{u.name}</span>
                               </div>
                             </GameTooltip>
                           );
@@ -427,7 +428,7 @@ export function TeamBuilderResults({
 
       {sortedResults === null && !solving && (
         <div className="tb-state-box">
-          <p className="tb-state-title">{t("tbr.readyToBuildTeams")}</p>
+          <p className="tb-state-title" title={t("tbr.readyToBuildTeams")}>{t("tbr.readyToBuildTeams")}</p>
           <span>
             {t("tbr.pickAModeOn")}
             <strong>{t("tbr.captureBoard")}</strong>

@@ -80,110 +80,20 @@ fn warn_if_production_mock(api_mode: &api::ApiMode) {
     }
 }
 
-/// Reposition and resize the overlay window to match TFT's exact monitor & bounds.
-/// Coordinates are logical points on macOS and physical pixels on Windows/Linux.
-pub fn sync_overlay_to_rect(handle: &tauri::AppHandle, x: i32, y: i32, width: i32, height: i32) {
-    if width < 400 || height < 300 {
-        return;
-    }
-    if let Some(overlay) = handle.get_webview_window("overlay") {
-        #[cfg(target_os = "macos")]
-        {
-            let _ = overlay.set_position(tauri::LogicalPosition::new(x as f64, y as f64));
-            let _ = overlay.set_size(tauri::LogicalSize::new(width as f64, height as f64));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = overlay.set_position(tauri::PhysicalPosition::new(x, y));
-            let _ = overlay.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
-        }
-        overlay::set_cached_overlay_origin(x, y);
-        overlay::order_front_overlay(&overlay);
-        hlog!("Overlay snapped to TFT rect ({},{}) {}x{}", x, y, width, height);
-    }
-}
-
-/// Show overlay window, hide dashboard — called on TFT attach / Launch Overlay.
-pub fn show_overlay(handle: &tauri::AppHandle) {
-    commands::reset_panel_state_cache();
-    overlay::set_overlay_visible(true);
-    if let Some(dashboard) = handle.get_webview_window("dashboard") {
-        let _ = dashboard.hide();
-    }
-    // CRITICAL on macOS: Only an Accessory app (no Dock presence while in overlay mode)
-    // is permitted by macOS WindowServer to float an NSPanel above another app's
-    // native Fullscreen Space (like TFTClient-Mac-Shipping). A Regular app stays
-    // trapped on the adjacent Desktop Space.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
-    }
-    if let Some(overlay) = handle.get_webview_window("overlay") {
-        // Immediately snap overlay to the exact screen & size where TFT is running;
-        // if TFT isn't open yet, expand to the active monitor's full logical size
-        // (so the transparent overlay never stays stuck at the 320x400 config default).
-        if let Some(rect) = process_watcher::get_tft_window_rect() {
-            sync_overlay_to_rect(handle, rect.x, rect.y, rect.width, rect.height);
-        } else {
-            let monitor = handle
-                .get_webview_window("dashboard")
-                .and_then(|d| d.current_monitor().ok().flatten())
-                .or_else(|| overlay.current_monitor().ok().flatten())
-                .or_else(|| overlay.primary_monitor().ok().flatten());
-            if let Some(m) = monitor {
-                let pos = m.position();
-                let size = m.size();
-                #[cfg(target_os = "macos")]
-                {
-                    let scale = m.scale_factor().max(1.0);
-                    sync_overlay_to_rect(
-                        handle,
-                        (pos.x as f64 / scale).round() as i32,
-                        (pos.y as f64 / scale).round() as i32,
-                        (size.width as f64 / scale).round() as i32,
-                        (size.height as f64 / scale).round() as i32,
-                    );
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    sync_overlay_to_rect(
-                        handle,
-                        pos.x,
-                        pos.y,
-                        size.width as i32,
-                        size.height as i32,
-                    );
-                }
-            }
-        }
-        let _ = overlay.set_ignore_cursor_events(true);
-        let _ = overlay.show();
-        overlay::configure_macos_overlay_window(&overlay);
-        // Spawn hit-test polling so clicks outside widgets pass through
-        overlay::spawn_hit_test_loop(overlay.clone());
-        // Spawn focus tracker so alt-tab automatically enables passthrough
-        overlay::spawn_focus_tracker(overlay);
-    }
-}
-
-/// Hide overlay window, show dashboard — called on TFT detach.
+/// Explicit requests (tray, second launch or the HUD home button) take focus.
+/// Automatic restoration on game exit must not steal focus from another app.
 pub fn show_dashboard(handle: &tauri::AppHandle) {
-    commands::reset_panel_state_cache();
-    overlay::set_overlay_visible(false);
-    if let Some(overlay) = handle.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = handle.set_activation_policy(tauri::ActivationPolicy::Regular);
-    }
-    if let Some(dashboard) = handle.get_webview_window("dashboard") {
-        let _ = dashboard.show();
-        let _ = dashboard.set_focus();
-    }
+    let app = handle.clone();
+    let _ = handle.run_on_main_thread(move || {
+        overlay::restore_dashboard(&app);
+        if let Some(dashboard) = app.get_webview_window("dashboard") {
+            let _ = dashboard.unminimize();
+            let _ = dashboard.set_focus();
+        }
+    });
 }
 
-/// Build the system tray icon and menu with show/hide/quit.
+/// Keep dashboard access available while the game is in fullscreen.
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::menu::{Menu, MenuItem};
 
@@ -193,18 +103,16 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (w, h) = rgba.dimensions();
     let icon = tauri::image::Image::new_owned(rgba.into_raw(), w, h);
 
-    let show = MenuItem::with_id(app, "show", "Show Overlay", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "Show Dashboard", true, None::<&str>)?;
+    let dashboard = MenuItem::with_id(app, "dashboard", "Show Dashboard", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit HexForge", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
+    let menu = Menu::with_items(app, &[&dashboard, &quit])?;
 
     tauri::tray::TrayIconBuilder::new()
         .icon(icon)
         .tooltip("HexForge Companion")
         .menu(&menu)
         .on_menu_event(|handler, event| match event.id().as_ref() {
-            "show" => show_overlay(handler),
-            "hide" => show_dashboard(handler),
+            "dashboard" => show_dashboard(handler),
             "quit" => handler.exit(0),
             _ => {}
         })
@@ -212,7 +120,7 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             if matches!(event, tauri::tray::TrayIconEvent::DoubleClick {
                 button: tauri::tray::MouseButton::Left, ..
             }) {
-                show_overlay(tray.app_handle());
+                show_dashboard(tray.app_handle());
             }
         })
         .build(app)?;
@@ -367,26 +275,12 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::Builder::new()
-            .callback(|app, _args, _cwd| {
-                if let Some(dashboard) = app.get_webview_window("dashboard") {
-                    let _ = dashboard.show();
-                    let _ = dashboard.set_focus();
-                }
-            })
+            .callback(|app, _args, _cwd| show_dashboard(app))
             .build()
         )
         .setup(move |app| {
-            // Auto-show overlay on startup if TFT/League is already running; otherwise show dashboard
-            if process_watcher::is_tft_process_running() {
-                show_overlay(app.handle());
-            } else {
-                show_dashboard(app.handle());
-            }
-
-            // Start TFT process watcher
             let handle = app.handle().clone();
-            process_watcher::spawn_watcher(handle.clone(), 2000, watcher_flag_setup.clone());
-            eprintln!("[HexForge] Process watcher started (polling every 2s)");
+            process_watcher::spawn_watcher(handle.clone(), watcher_flag_setup.clone());
 
             // Start optional background augment auto-scanner
             augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag_setup.clone());
@@ -519,7 +413,7 @@ pub fn run() {
             commands::get_platform_status,
             commands::get_active_game_status,
             commands::refresh_matches,
-            commands::show_overlay,
+            commands::is_tft_attached,
             commands::show_dashboard,
             commands::resize_overlay,
             commands::set_panel_size,
@@ -555,6 +449,7 @@ pub fn run() {
             commands::capture_tft_board_ocr,
             commands::get_round_sessions,
             commands::get_active_round_session,
+            commands::get_stage_context,
             commands::get_last_combat_board,
             commands::capture_round_now,
             commands::delete_round_session,

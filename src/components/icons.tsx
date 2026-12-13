@@ -201,3 +201,30 @@ export const IconRecord = ({ size = 13, strokeWidth = 2.2, className }: IconProp
     <circle cx="12" cy="12" r="3" fill="currentColor" />
   </svg>
 );
+
+export const IconRankings = ({ size = 16, strokeWidth = 1.8, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="M3 9h6v11H3zM9 4h6v16H9zM15 12h6v8h-6z" />
+  </svg>
+);
+
+export const IconProfile = ({ size = 16, strokeWidth = 1.8, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <circle cx="12" cy="7.5" r="4" />
+    <path d="M4.5 21v-1a6 6 0 0 1 6-6h3a6 6 0 0 1 6 6v1" />
+  </svg>
+);
+
+export const IconSettings = ({ size = 16, strokeWidth = 1.8, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+    <circle cx="9" cy="7" r="3" />
+    <circle cx="15" cy="17" r="3" />
+  </svg>
+);
+
+export const IconPin = ({ size = 15, strokeWidth = 1.8, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="m14 3 7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8.5 15.5 3 21" />
+  </svg>
+);

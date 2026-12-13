@@ -7,6 +7,7 @@ use crate::process_watcher;
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::heuristics::infer_qualitative_tier_and_category;
@@ -16,7 +17,7 @@ use super::{
 };
 
 /// Last enriched scan, keyed by the meta snapshot it was matched against and the exact Swift slot
-/// output. While cards stay on screen the auto-scanner polls every 350ms and Swift returns identical
+/// output. While cards stay on screen the auto-scanner polls every 180ms and Swift returns identical
 /// slots (band cache), so dictionary matching + comp lookup would otherwise redo the same work.
 #[cfg(target_os = "macos")]
 struct EnrichMemo {
@@ -116,12 +117,12 @@ fn run_augment_scan_opts(
             }
         };
 
-    if !swift_out.ok || swift_out.skipped_unchanged {
+    if !swift_out.ok || swift_out.skipped_unchanged || swift_out.slots.is_empty() {
         return AugmentScanPayload {
             ok: swift_out.ok,
             error: swift_out.error,
             kind: "augment".into(),
-            is_augment_screen: false,
+            is_augment_screen: swift_out.ok && swift_out.is_augment_screen,
             skipped_unchanged: swift_out.skipped_unchanged,
             header_hash: swift_out.header_hash,
             header_text: swift_out.header_text,
@@ -303,9 +304,28 @@ fn run_augment_scan_opts(
     }
 }
 
-/// Background auto-scan loop with adaptive polling:
-/// - 1200ms during normal gameplay (~3-5% of 1 core on Apple Silicon)
-/// - 600ms while augment/item cards are visible so picks/rerolls update & clear fast
+const IDLE_DELAY: Duration = Duration::from_millis(1200);
+const GAME_INTERVAL: Duration = Duration::from_millis(400);
+const CARD_INTERVAL: Duration = Duration::from_millis(180);
+
+// A header can appear before the choices fade in. Only a confirmed negative frame
+// is safe to skip by header alone, even if we haven't matched enough cards to show.
+fn next_poll(payload: &AugmentScanPayload, elapsed: Duration) -> (Duration, Option<&str>) {
+    if !payload.ok {
+        return (IDLE_DELAY, None);
+    }
+    let (interval, hash) = if payload.is_augment_screen {
+        (CARD_INTERVAL, None)
+    } else {
+        let hash = (!payload.header_hash.is_empty()).then_some(payload.header_hash.as_str());
+        (GAME_INTERVAL, hash)
+    };
+    // Count capture and recognition toward the interval. Never queue concurrent
+    // scans or spin if a slow Vision pass overruns its budget.
+    let wait = interval.saturating_sub(elapsed).max(Duration::from_millis(50));
+    (wait, hash)
+}
+
 /// Uses on-screen TFT window visibility (not frontmost focus) so dual-monitor users
 /// can click Chrome/IDE on the other screen without cards flashing off.
 pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
@@ -313,21 +333,24 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
         let mut last_signature = String::new();
         let mut last_detected_kind = String::new();
         let mut last_header_hash: Option<String> = None;
+        let mut delay = Duration::ZERO;
         while running.load(Ordering::Relaxed) {
-            let sleep_ms = if OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
-                350
-            } else {
-                1200
-            };
-            std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+            std::thread::sleep(delay);
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            let started = Instant::now();
+            delay = IDLE_DELAY;
 
             // Auto-scan off: stay idle, except to follow cards the user opened with Alt+A until the
             // selection closes (otherwise they would stay on screen forever).
             if !is_auto_scan_enabled() && !OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
+                last_header_hash = None;
                 continue;
             }
             let tft_running = process_watcher::is_tft_process_running();
             if !tft_running || !process_watcher::is_tft_game_window_on_screen() {
+                last_header_hash = None;
                 // Immediately hide augment/item cards when TFT is minimized or on a hidden Space.
                 // Do NOT finalize augment selection on Alt-Tab/Space switch — user hasn't picked yet.
                 if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || !last_signature.is_empty() {
@@ -338,7 +361,6 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                     }
                     last_signature.clear();
                     last_detected_kind.clear();
-                    last_header_hash = None;
                     let _ = app_handle.emit("augments-cleared", ());
                     hlog!("Auto-scan cleared cards (TFT not on screen)");
                 }
@@ -360,9 +382,9 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 true,
                 prev_hash_arg,
             );
-            if !payload.header_hash.is_empty() {
-                last_header_hash = Some(payload.header_hash.clone());
-            }
+            let (wait, hash) = next_poll(&payload, started.elapsed());
+            delay = wait;
+            last_header_hash = hash.map(str::to_owned);
             if payload.skipped_unchanged {
                 continue;
             }
@@ -444,4 +466,53 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame() -> AugmentScanPayload {
+        AugmentScanPayload {
+            ok: true,
+            error: None,
+            kind: "augment".into(),
+            is_augment_screen: false,
+            skipped_unchanged: false,
+            header_hash: "abc".into(),
+            header_text: String::new(),
+            slots: vec![],
+            elapsed_ms: 0,
+        }
+    }
+
+    #[test]
+    fn polls_game_on_schedule_and_skips_only_negative_headers() {
+        let mut scan = frame();
+        for unchanged in [false, true] {
+            scan.skipped_unchanged = unchanged;
+            assert_eq!(
+                next_poll(&scan, Duration::from_millis(80)),
+                (Duration::from_millis(320), Some("abc"))
+            );
+        }
+    }
+
+    #[test]
+    fn retries_an_empty_choice_band_even_with_an_unchanged_header() {
+        let mut scan = frame();
+        scan.is_augment_screen = true;
+        assert_eq!(
+            next_poll(&scan, Duration::from_millis(30)),
+            (Duration::from_millis(150), None)
+        );
+        assert_eq!(next_poll(&scan, Duration::from_secs(1)), (Duration::from_millis(50), None));
+    }
+
+    #[test]
+    fn capture_failure_backs_off_and_drops_stale_hash() {
+        let mut scan = frame();
+        scan.ok = false;
+        assert_eq!(next_poll(&scan, Duration::ZERO), (IDLE_DELAY, None));
+    }
 }

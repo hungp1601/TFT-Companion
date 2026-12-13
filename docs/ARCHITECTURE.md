@@ -38,9 +38,9 @@ flowchart TB
 
     subgraph Backend["Rust Native Backend (src-tauri)"]
         Lib["lib.rs\nAppState • Menu Bar Tray • Global Shortcut (⌥A) • Single Instance"]
-        Watcher["process_watcher.rs\nNSWorkspace + CGWindowList\n2s poll + dual-monitor visibility"]
-        OverlayCtl["overlay.rs\nNSPanel Fullscreen Auxiliary (macOS)\nHit-test Click-through & Focus Tracker"]
-        Scanner["augment_scanner.rs\nAdaptive 1200ms/600ms Auto-Scan\nFuzzy Match (strsim) + Meta Enrichment"]
+        Watcher["process_watcher.rs\nNSWorkspace + CGWindowList\n300 ms in game, 1 s idle"]
+        OverlayCtl["overlay.rs\nNSPanel Fullscreen Auxiliary (macOS)\nClick-through and focus handling"]
+        Scanner["augment_scanner.rs\nAdaptive 400ms/180ms Auto-Scan\nFuzzy Match (strsim) + Meta Enrichment"]
         SwiftOCR["AugmentScannerLib.swift (C FFI)\nScreenCaptureKit + Apple Vision OCR\nHeader Hash Fast-Gate (EN + VI)"]
         Meta["meta_data.rs\nAuto Lazy-Sync (30m)\nMetaTFT Comps/Items + Data Dragon"]
         RiotAPI["api.rs\nRiot API Client (Mock / Direct / Proxy)"]
@@ -79,7 +79,7 @@ flowchart TB
 | `commands.rs` | 32 `#[tauri::command]` handlers covering Riot Account/Match/League APIs, overlay control, meta data queries, OCR trigger/calibration, and GDPR deletion |
 | `overlay.rs` | Converts macOS `NSWindow` to non-activating `NSPanel` (`level=1000`, `FullScreenAuxiliary`, `CanJoinAllSpaces`), manages `ActivationPolicy::Accessory`, hit-test click-through loop, and dynamic keyboard focus for overlay search inputs |
 | `process_watcher.rs` | Detects TFT process & window geometry via `NSWorkspace` + `CGWindowList`; emits `tft-attached` / `tft-detached` |
-| `augment_scanner.rs` | Adaptive background OCR loop (`1200 ms` idle / `600 ms` when cards open), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
+| `augment_scanner.rs` | Adaptive background OCR loop (`400 ms` in game / `180 ms` when cards open), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
 | `meta_data.rs` | Fetches and parses MetaTFT Comps/Items/Augment Tiers + Data Dragon (EN & VI), stores in SQLite and maintains an in-memory `RwLock` snapshot cache |
 | `api.rs` | Rate-limited Riot API client supporting 3 runtime modes: `Mock` (offline), `Direct` (`.env` `RGAPI_KEY`), and `Proxy` (`RIOT_PROXY_URL`) |
 | `db.rs` | SQLite initialization (WAL pragma), schema migrations, player/match/meta tables, and cascade GDPR wipe |
@@ -104,7 +104,7 @@ flowchart TB
 | `PinnedWidget.tsx` | Compact draggable rank + live game status pill |
 | `MacOsSetupCard.tsx` | Screen Recording permission status & one-click macOS setup + OCR vertical offset calibration |
 | `GameTooltip.tsx`, `LegalFooter.tsx`, `PlatformStatus.tsx` | Hover tooltips, Riot legal disclaimer, server status |
-| `hooks/useTftWatcher.tsx` | Listens for `tft-attached` / `tft-detached` and syncs overlay state |
+| `hooks/useTftWatcher.tsx` | Reads the current attachment state and updates the dashboard indicator from watcher events |
 | `hooks/useAppUpdater.tsx` | Checks GitHub Releases via `tauri-plugin-updater` for silent/one-click updates |
 | `hooks/useDraggable.ts` | Smooth pointer dragging for the floating overlay pill |
 | `i18n/index.tsx` | Vietnamese (`vi.json`) & English (`en.json`) localization synced across both WebViews |
@@ -122,11 +122,16 @@ sequenceDiagram
     participant UI as Overlay WebView
 
     TFT->>PW: Game launches / enters Fullscreen Space
-    PW->>OV: tft-attached {x, y, width, height}
+    PW->>OV: Focused game window and bounds
     OV->>OV: Switch to Accessory policy + NSPanel level 1000
     OV->>UI: Snap & show transparent click-through overlay
 
-    loop Every 1200ms (600ms when cards shown)
+    TFT->>PW: Loses focus or leaves current Space
+    PW->>OV: Hide HUD without opening Dashboard
+    TFT->>PW: Visible and focused again
+    PW->>OV: Restore HUD at current bounds
+
+    loop Every 400ms (180ms when cards shown)
         OCR->>TFT: ScreenCaptureKit frame + header hash check
         alt Header unchanged
             OCR-->>OCR: Skip OCR (fast-gate)
@@ -139,6 +144,6 @@ sequenceDiagram
     end
 
     TFT->>PW: Game exits
-    PW->>OV: tft-detached
+    PW->>OV: No game window
     OV->>OV: Hide overlay, restore Regular policy & Dashboard
 ```

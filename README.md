@@ -18,8 +18,12 @@ Most TFT overlays depend on Overwolf and do not run natively on macOS. HexForge 
 - **macOS Fullscreen Space overlay**: Converts the overlay `NSWindow` to a non-activating `NSPanel` (`FullScreenAuxiliary`, `CanJoinAllSpaces`, `NSScreenSaverWindowLevel`, `ActivationPolicy::Accessory`) so it stays visible above native fullscreen TFT.
 - **Click-through with selective input**: Clicks outside active overlay panels pass through to the game. Opening a search field inside an overlay drawer temporarily enables keyboard focus and returns it to TFT when closed.
 - **On-device Augment & 5-Slot Item/Radiant Armory OCR**: `AugmentScannerLib.swift` is statically linked via C FFI (no subprocess spawning). Uses `ScreenCaptureKit` and Apple `Vision` to detect Augment selections and 4/5-slot Artifact, Radiant, and Craftable Item Armories in English and Vietnamese.
-  - Polls every `1200 ms` during normal play with header-hash skipping (`skipped_unchanged`), tightening to `600 ms` while selection cards are open so rerolls update quickly.
+  - Polls every `400 ms` during normal play with header-hash skipping (`skipped_unchanged`), tightening to `180 ms` while selection cards are open so rerolls update quickly.
   - Global shortcut `Option + A` (`⌥A`) triggers an immediate scan.
+- **Pin a comp** from Rankings → Comps or the in-game Comps drawer. The pin moves a matching comp to the top and keeps its champions and items on the overlay between sessions. Drag the header to move it, click × to unpin, or pin another comp to replace it.
+- **Pinned guide** — Open **Guide** on the pinned lineup to follow the current level or preview another one. See positioning and item recipes, mark three-star targets and keep notes on this Mac. Collapse the lineup without removing the pin. The level schedule uses MetaTFT data and shows typical timings.
+- **Shop and choice highlights** — With screen recording allowed, green outlines mark pinned units read in the shop. Pin badges on augment or armory choices show a matching trait or item holder. Turn off shop highlights or stage tips in **Guide → Levels**.
+- **Item recipes** — Select one or two components in **Items** to filter the rankings. Pick the same component twice for a double recipe. The reset arrow clears the pair.
 - **Lightweight Auto Match Recorder (macOS)**: Automatically detects match start/end (`TFTClient-Mac-Shipping`, ignoring lobby) and records hardware-encoded H.264 MP4 replays to `~/Movies/HexForge Replays/` (`Lite 720p 10fps ~150 MB/30m` default, or Balanced/High in Settings).
 - **Local meta cache & icon cache**: Syncs MetaTFT comps/items/augment tiers and Riot Data Dragon (EN + VI) into SQLite (WAL mode) every 30 minutes, with an in-memory `RwLock` snapshot. Icons are cached on disk via a custom `hexasset://` URI scheme.
 - **Interactive Team Builder & Live Board Capture**: Plan Set 19 comps on a full hex board in both Dashboard and Overlay with live trait synergies, item slots, star levels, Riot Team Code (`02...TFTSet19`) import/export, and 1-click combat board capture. See [docs/TEAM_BUILDER_AND_ROUND_TRACKER.md](docs/TEAM_BUILDER_AND_ROUND_TRACKER.md).
@@ -141,7 +145,7 @@ npm run tauri build    # Release .app and .dmg in src-tauri/target/release/bundl
 | Action | Trigger |
 |--------|---------|
 | Scan Augments / Item Armory now | `Option + A` (`⌥A`) |
-| Open Overlay | **Launch Overlay** button or double-click Menu Bar icon |
+| In-game overlay | Keep HexForge running. The overlay appears when TFT has focus, hides when you switch away, and returns when you switch back. The dashboard returns when the game closes. |
 | Return to Dashboard | **Dashboard** button in overlay pill or Menu Bar menu |
 | Move overlay pill | Drag the floating pill bar |
 | Switch language | `VI / EN` toggle in Dashboard header |

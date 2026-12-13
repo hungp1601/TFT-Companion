@@ -27,7 +27,7 @@ Captured on the running `/Applications/HexForge Companion.app` (Dashboard visibl
 
 The following metrics are architectural characteristics from source code and have **not** been formally benchmarked under load yet:
 
-- **In-game OCR CPU & latency** (`augment_scanner.rs` + `AugmentScannerLib.swift`): polls every `1200 ms` during normal play with perceptual header-hash skip (`skipped_unchanged`), switching to `600 ms` while selection cards are open.
+- **In-game OCR CPU & latency** (`augment_scanner.rs` + `AugmentScannerLib.swift`): polls every `400 ms` during normal play with perceptual header-hash skip (`skipped_unchanged`), switching to `180 ms` while selection cards are open.
 - **Cold-start time to first interactive paint**: not timed with a stopwatch/trace.
 - **Overlay hidden thread idle CPU**: `overlay.rs` guards hit-test and focus loops with an `OVERLAY_VISIBLE` `AtomicBool`, not individually profiled with Instruments.
 - **Direct Riot API latency**: depends on region and network conditions.
