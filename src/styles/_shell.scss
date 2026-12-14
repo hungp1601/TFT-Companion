@@ -353,7 +353,6 @@
   option { background: var(--bg-elevated); color: var(--text-primary); }
 }
 .hex-search-name { flex: 1 1 180px; min-width: 140px; }
-.hex-search-tag { width: 100px; flex: 0 0 100px; }
 .hex-rank-card {
   display: flex;
   flex-direction: column;
@@ -572,15 +571,32 @@
 }
 .hex-profile-header { flex-wrap: wrap; }
 .hex-profile-name { display: flex; align-items: center; gap: 8px; }
+.hex-copy-name-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  &:hover { color: var(--text-primary); border-color: var(--border-accent); background: var(--accent-soft); }
+  &.hex-copy-name-done { color: var(--status-ok); border-color: var(--status-ok-border); }
+}
 .hex-profile-name, .hex-followed-banner-info {
   min-width: 0;
   max-width: 100%;
   > [title] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   > :not([title]) { flex-shrink: 0; white-space: nowrap; }
 }
+.hex-profile-name > .hex-copy-name-btn { flex-shrink: 0; min-width: 24px; overflow: visible; }
 @media (max-width: 640px) {
   .hex-profile-search {
-    .hex-player-search-form { display: grid; grid-template-columns: 1fr minmax(0, 2fr) 1fr; }
+    .hex-player-search-form { display: grid; grid-template-columns: 1fr minmax(0, 3fr); }
     :is(input, select, button) { width: 100%; min-width: 0; padding-inline: 6px; }
     button { grid-column: 1 / -1; }
   }

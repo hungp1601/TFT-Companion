@@ -66,8 +66,7 @@ const SERVERS = [
 export function PlayerSearch({ onPlayerResolved, onError }: Props) {
   const { t } = useI18n();
   const [server, setServer] = useState("auto");
-  const [gameName, setGameName] = useState("");
-  const [tagLine, setTagLine] = useState("");
+  const [riotId, setRiotId] = useState("");
   const [loading, setLoading] = useState(false);
 
   const handleDetectClient = async () => {
@@ -87,8 +86,7 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
       }
       const plat = detected.platform || "auto";
       setServer(plat);
-      setGameName(detected.game_name);
-      setTagLine(detected.tag_line);
+      setRiotId(`${detected.game_name}#${detected.tag_line}`);
       const player = await invokePlayer(detected.game_name, detected.tag_line, plat);
       onPlayerResolved(player, player.platform || plat);
     } catch (err) {
@@ -100,9 +98,16 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const gn = gameName.trim();
-    const tl = tagLine.trim();
-    if (loading || !gn || !tl) return;
+    if (loading) return;
+    // Riot IDs are "Name#TAG"; the name may itself contain spaces, so split at the last "#".
+    const id = riotId.trim();
+    const hash = id.lastIndexOf("#");
+    const gn = hash > 0 ? id.slice(0, hash).trim() : "";
+    const tl = hash > 0 ? id.slice(hash + 1).trim() : "";
+    if (!gn || !tl) {
+      onError(t("profile.riotIdInvalid"));
+      return;
+    }
     setLoading(true);
     onError(null);
     try {
@@ -135,29 +140,14 @@ export function PlayerSearch({ onPlayerResolved, onError }: Props) {
       </select>
       <input
         type="text"
-        aria-label={t("profile.gameNamePlaceholder")}
-        placeholder={t("profile.gameNamePlaceholder")}
-        value={gameName}
-        onChange={(e) => setGameName(e.target.value)}
-        onPaste={(event) => {
-          const id = event.clipboardData.getData("text").trim();
-          const parts = /^([^#\n\r]+)#([^#\s]+)$/.exec(id);
-          if (!parts) return;
-          event.preventDefault();
-          setGameName(parts[1].trim());
-          setTagLine(parts[2]);
-        }}
+        aria-label={t("profile.riotIdPlaceholder")}
+        placeholder={t("profile.riotIdPlaceholder")}
+        value={riotId}
+        onChange={(e) => setRiotId(e.target.value)}
         required
+        spellCheck={false}
+        autoComplete="off"
         className="hex-search-input hex-search-name"
-      />
-      <input
-        type="text"
-        aria-label={t("profile.tagPlaceholder")}
-        placeholder={t("profile.tagPlaceholder")}
-        value={tagLine}
-        onChange={(e) => setTagLine(e.target.value)}
-        required
-        className="hex-search-input hex-search-tag"
       />
       <button
         type="submit"

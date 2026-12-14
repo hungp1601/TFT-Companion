@@ -72,13 +72,15 @@ export function useTeamBuilderSolve(
     setRoadmaps({});
   };
 
-  const runSolve = (overrides?: Partial<SolverInput>) => {
+  /** `skipSwaps`: the player just took a swap, so don't offer a new round of them. */
+  const runSolve = (overrides?: Partial<SolverInput>, opts?: { skipSwaps?: boolean }) => {
     if (!dataset) return;
     const req = buildSolverInput(overrides);
     if (req.mode === "collab" && req.collabIds.length < req.minCollab) return;
     clearTimers();
     const gen = ++solveGenRef.current;
     setSolving(true);
+    if (opts?.skipSwaps) setSwaps([]);
     setRemovals(null);
     setRemovalsLoading(false);
     setOpenRoadmapId(null);
@@ -87,7 +89,7 @@ export function useTeamBuilderSolve(
       solveTimerRef.current = null;
       if (gen !== solveGenRef.current) return;
       const solved = solveTeams(dataset, req);
-      const swapList = computeSwapSuggestions(dataset, req);
+      const swapList = opts?.skipSwaps ? [] : computeSwapSuggestions(dataset, req);
       if (gen !== solveGenRef.current) return;
       lastSolvedInputRef.current = req;
       setResults(solved);

@@ -253,8 +253,8 @@ export function TeamBuilderPanel({
   const resultsStale = solvedKey !== null && solvedKey !== solverInputKey(buildSolverInput());
 
   // The flex tab has its own solver and Build button; ignore builder solves there.
-  const runSolve: typeof runBuilderSolve = (overrides) => {
-    if (!flexActive) runBuilderSolve(overrides);
+  const runSolve: typeof runBuilderSolve = (overrides, opts) => {
+    if (!flexActive) runBuilderSolve(overrides, opts);
   };
 
   const applyPlannerCode = (raw: string) => {
@@ -644,7 +644,7 @@ export function TeamBuilderPanel({
           onApplySwap={(sw) => {
             const nextInc = sw.resultingUnitIds.filter((id) => !carrySet.has(id));
             setIncludeIds(nextInc);
-            runSolve({ includeIds: nextInc });
+            runSolve({ includeIds: nextInc }, { skipSwaps: true });
           }}
           onApplyRemoval={(r) => {
             setIncludeIds(r.resultingIncludeIds);
@@ -654,6 +654,10 @@ export function TeamBuilderPanel({
             const nextInc = team.units.map((u) => u.id).filter((id) => !carrySet.has(id));
             setIncludeIds(nextInc);
             runSolve({ includeIds: nextInc });
+          }}
+          onLowerTarget={(target) => {
+            setTargetTraits(target);
+            runSolve({ targetTraits: target });
           }}
           onToggleRoadmap={toggleRoadmap}
           onCopyTeam={(team) => void handleCopyTeam(team)}

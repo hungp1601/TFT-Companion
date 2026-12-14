@@ -105,12 +105,62 @@ function scoreToTier(score: number): string {
 }
 
 interface GraphPoint {
-  matchId: string;
+  key: string;
+  /** Placement of the game, or the day's average placement. */
   placement: number;
   score: number;
   delta: number;
   estimated: boolean;
   timestamp: number;
+  /** Games behind this point: 1 per game, or the day's game count. */
+  games: number;
+}
+
+function toMs(ts: number): number {
+  return ts < 1e12 ? ts * 1000 : ts;
+}
+
+/** Local calendar day, e.g. "2026-12-14". */
+function dayKey(ts: number): string {
+  const d = new Date(toMs(ts));
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+interface DaySpan {
+  key: string;
+  /** Index of the day's first and last game in the chronological points. */
+  start: number;
+  end: number;
+  games: number;
+  delta: number;
+  avgPlacement: number;
+  timestamp: number;
+}
+
+/** Splits chronological per-game points into runs of games played on the same local day. */
+function buildDays(points: GraphPoint[]): DaySpan[] {
+  const days: DaySpan[] = [];
+  points.forEach((p, i) => {
+    const key = dayKey(p.timestamp);
+    const last = days[days.length - 1];
+    if (last && last.key === key) {
+      last.end = i;
+      last.games += 1;
+      last.delta += p.delta;
+      last.avgPlacement += (p.placement - last.avgPlacement) / last.games;
+    } else {
+      days.push({
+        key,
+        start: i,
+        end: i,
+        games: 1,
+        delta: p.delta,
+        avgPlacement: p.placement,
+        timestamp: p.timestamp,
+      });
+    }
+  });
+  return days;
 }
 
 export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphProps = {}) {
@@ -168,12 +218,13 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
       const exact = typeof m.lp_delta === "number";
       const delta = exact ? (m.lp_delta as number) : (EST_LP_BY_PLACE[m.placement] ?? 0);
       reversed.push({
-        matchId: m.match_id,
+        key: m.match_id,
         placement: m.placement,
         score: running,
         delta,
         estimated: !exact,
         timestamp: m.game_datetime,
+        games: 1,
       });
       running = Math.max(0, running - delta);
     }
@@ -182,18 +233,19 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     const totalDelta = chronological.reduce((sum, p) => sum + p.delta, 0);
     return { points: chronological, hasExactLp: hasExact, netDelta: totalDelta };
   }, [shownMatches, tftRank, gameCount]);
+  const days = useMemo(() => buildDays(points), [points]);
 
-  if (points.length < 2 || (mode === "lp" && ranksLoading && !tftRank)) {
+  if (points.length === 0 || (mode === "lp" && ranksLoading && !tftRank)) {
     return null;
   }
 
   const accent = rankTierColor(tftRank?.tier, "var(--accent)");
   const W = 680;
-  const H = 168;
+  const H = 184;
   const PAD_L = 96;
   const PAD_R = 16;
   const PAD_T = 16;
-  const PAD_B = 24;
+  const PAD_B = 38;
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
 
@@ -210,8 +262,17 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     maxY += 100;
   }
 
+  // Each game takes one slot; a new day adds a wider gap, so games of the same day sit together.
+  const DAY_GAP = 1.6;
+  const slotOf: number[] = [];
+  let slot = 0;
+  points.forEach((p, i) => {
+    if (i > 0) slot += dayKey(points[i - 1].timestamp) === dayKey(p.timestamp) ? 1 : DAY_GAP;
+    slotOf.push(slot);
+  });
+  const totalSlots = slot;
   const getX = (i: number) =>
-    PAD_L + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
+    PAD_L + (totalSlots === 0 ? plotW / 2 : (slotOf[i] / totalSlots) * plotW);
 
   const getY = (p: GraphPoint) => {
     if (mode === "placement") {
@@ -252,9 +313,19 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
 
   const formatShortDate = (ts: number) => {
     if (!ts) return "";
-    const d = new Date(ts < 1e12 ? ts * 1000 : ts);
+    const d = new Date(toMs(ts));
     return `${d.getDate()}/${d.getMonth() + 1}`;
   };
+
+  // Day bands span from halfway into the gap before a day to halfway into the gap after it.
+  const halfGap = totalSlots === 0 ? 0 : ((DAY_GAP / 2) / totalSlots) * plotW;
+  const bands = days.map((d, k) => {
+    const x1 = k === 0 ? PAD_L : getX(d.start) - halfGap;
+    const x2 = k === days.length - 1 ? W - PAD_R : getX(d.end) + halfGap;
+    return { ...d, x1, x2, mid: (x1 + x2) / 2 };
+  });
+  const hoveredDay =
+    hoverIdx !== null ? days.find((d) => hoverIdx >= d.start && hoverIdx <= d.end) ?? null : null;
 
   const hovered = hoverIdx !== null ? points[hoverIdx] : null;
   const top4Y = PAD_T + (3.5 / 7) * plotH;
@@ -307,6 +378,22 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
               </strong>{" "}
               · {scoreToLabel(hovered.score)} (
               {hovered.delta >= 0 ? `+${hovered.delta}` : hovered.delta})
+              {hoveredDay && (
+                <span style={{ color: "var(--text-muted)" }}>
+                  {" "}
+                  — {formatShortDate(hoveredDay.timestamp)}:{" "}
+                  {t("chart.dayGames", { count: hoveredDay.games })},{" "}
+                  {t("chart.avgPlace", { value: hoveredDay.avgPlacement.toFixed(1) })},{" "}
+                  <span
+                    style={{
+                      color:
+                        hoveredDay.delta >= 0 ? "var(--status-ok)" : "var(--status-danger)",
+                    }}
+                  >
+                    {hoveredDay.delta >= 0 ? `+${hoveredDay.delta}` : hoveredDay.delta}
+                  </span>
+                </span>
+              )}
             </span>
           )}
           <div className="hex-tier-filters" style={{ margin: 0 }}>
@@ -387,6 +474,19 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
           />
         )}
 
+        {bands.map((b, k) => (
+          <rect
+            key={`band-${b.key}`}
+            x={b.x1}
+            y={PAD_T}
+            width={Math.max(0, b.x2 - b.x1)}
+            height={plotH}
+            fill={k % 2 === 0 ? "var(--text-primary)" : "transparent"}
+            fillOpacity={k % 2 === 0 ? 0.035 : 0}
+            stroke={hoveredDay?.key === b.key ? "var(--border-subtle)" : "none"}
+          />
+        ))}
+
         <path d={areaPath} fill="url(#hexRankAreaGrad)" />
         <polyline
           fill="none"
@@ -403,7 +503,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
           const isHover = hoverIdx === i;
           return (
             <g
-              key={p.matchId}
+              key={p.key}
               style={{ cursor: "pointer" }}
               onMouseEnter={() => setHoverIdx(i)}
             >
@@ -420,12 +520,35 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
           );
         })}
 
-        <text x={PAD_L} y={H - 4} fontSize="10" fill="var(--text-faint)">
-          {formatShortDate(points[0].timestamp) || "Oldest"}
-        </text>
-        <text x={W - PAD_R} y={H - 4} textAnchor="end" fontSize="10" fill="var(--text-faint)">
-          {formatShortDate(points[points.length - 1].timestamp) || "Latest"}
-        </text>
+        {bands.map((b) => {
+          // Skip labels for days too narrow to fit them; hovering still shows the day.
+          if (b.x2 - b.x1 < 30) return null;
+          return (
+            <g key={`label-${b.key}`}>
+              <text
+                x={b.mid}
+                y={PAD_T + plotH + 14}
+                textAnchor="middle"
+                fontSize="10"
+                fill={hoveredDay?.key === b.key ? "var(--text-secondary)" : "var(--text-faint)"}
+              >
+                {formatShortDate(b.timestamp)}
+              </text>
+              {mode === "lp" && (
+                <text
+                  x={b.mid}
+                  y={PAD_T + plotH + 27}
+                  textAnchor="middle"
+                  fontSize="10"
+                  fontWeight={700}
+                  fill={b.delta >= 0 ? "var(--status-ok)" : "var(--status-danger)"}
+                >
+                  {b.delta >= 0 ? `+${b.delta}` : b.delta}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </svg>
     </div>
   );

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApi } from "../../hooks/useApi";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
 import { useI18n } from "../../i18n";
-import { IconProfile } from "../icons";
+import { IconCheck, IconCopy, IconProfile } from "../icons";
+import { copyTextToClipboard } from "../meta-comps/metaCompsUtils";
 import { MatchHistory } from "../MatchHistory";
 import type { DetailedMatch } from "../match-history/matchHistoryUtils";
 import { hexAssetUrl } from "../MetaCompsPanel";
-import { PlatformStatus } from "../PlatformStatus";
 import { PlayerSearch } from "../PlayerSearch";
 import { PlayerStats } from "../PlayerStats";
 import { RankDisplay, type RankDisplayRankInfo } from "../RankDisplay";
@@ -59,6 +59,19 @@ export function ProfileTab({
 }: ProfileTabProps) {
   const { t } = useI18n();
   const inspectReqRef = useRef(0);
+  const [nameCopied, setNameCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+  const riotId = player ? `${player.game_name}#${player.tag_line}` : "";
+  const handleCopyName = async () => {
+    if (!riotId || !(await copyTextToClipboard(riotId))) return;
+    setNameCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setNameCopied(false), 1500);
+  };
+  useEffect(() => setNameCopied(false), [riotId]);
 
   return (
     <div className="hex-tab-pane hex-profile-pane">
@@ -121,7 +134,16 @@ export function ProfileTab({
                   }}
                 />
               ) : null}
-              <span title={`${player.game_name}#${player.tag_line}`}>{player.game_name}#{player.tag_line}</span>
+              <span title={riotId}>{riotId}</span>
+              <button
+                type="button"
+                className={`hex-copy-name-btn ${nameCopied ? "hex-copy-name-done" : ""}`}
+                onClick={() => void handleCopyName()}
+                aria-label={nameCopied ? t("action.copied") : t("profile.copyRiotId")}
+                title={nameCopied ? t("action.copied") : t("profile.copyRiotId")}
+              >
+                {nameCopied ? <IconCheck size={13} strokeWidth={2.5} /> : <IconCopy size={13} />}
+              </button>
               <span className="hex-profile-level">Lv.{player.summoner_level}</span>
             </div>
             <div className="hex-profile-header-actions">
@@ -265,7 +287,6 @@ function ProfileWidgets({
 
   return (
     <>
-      <PlatformStatus refreshKey={refreshKey} />
       <RankDisplay ranks={ranks} loading={ranksLoading} refreshKey={refreshKey} />
       <RankGraph ranks={ranks} ranksLoading={ranksLoading} matches={matches} />
       <PlayerStats refreshKey={refreshKey} />

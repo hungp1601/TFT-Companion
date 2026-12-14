@@ -41,6 +41,8 @@ interface TeamBuilderResultsProps {
   onApplyRemoval: (r: RemovalSuggestion) => void;
   /** Take the suggested board after a removal as-is. */
   onPickRemovalTeam: (team: SolvedTeam) => void;
+  /** Rebuild with a lower trait target; absent where lowering it makes no sense. */
+  onLowerTarget?: (target: number) => void;
   onToggleRoadmap: (team: SolvedTeam) => void;
   onCopyTeam: (team: SolvedTeam) => void;
 }
@@ -69,6 +71,7 @@ export function TeamBuilderResults({
   onApplySwap,
   onApplyRemoval,
   onPickRemovalTeam,
+  onLowerTarget,
   onToggleRoadmap,
   onCopyTeam,
 }: TeamBuilderResultsProps) {
@@ -80,6 +83,37 @@ export function TeamBuilderResults({
   const bestTraits = sortedResults?.reduce((m, t) => Math.max(m, t.activeTraitCount), 0) ?? 0;
   const noTeamFits =
     traitGoal && !solving && sortedResults !== null && sortedResults.length > 0 && goalMetCount === 0;
+  /** Hover card for a champion portrait: cost, tier, role, traits, ability. */
+  const unitTooltip = (u: BuilderChampion, isCarry = carrySet.has(u.id)): TooltipData => {
+    const r = roleLabel(u.role, isCarry);
+    const traitList = u.allTraits
+      .map((tid) => dataset.traits[tid]?.name)
+      .filter((x): x is string => Boolean(x));
+    const descParts = [
+      `${t("tbr.role")}: ${r.name}`,
+      `${t("tbr.tierScore")}: ${u.tierScore}/100${
+        u.avgPlace != null ? ` · ${t("tbr.avgPlace")} ${u.avgPlace.toFixed(2)}` : ""
+      }${u.top4Rate != null ? ` · Top4 ${(u.top4Rate * 100).toFixed(0)}%` : ""}`,
+    ];
+    if (u.unlockable && u.unlockCondition) {
+      descParts.push(`${t("tbr.unlock")}: ${u.unlockCondition}`);
+    }
+    return {
+      title: u.name,
+      subtitle: `${u.cost} ${t("tbr.gold")}`,
+      badge: `Tier ${u.tier}`,
+      badgeColor: META_TIER_COLORS[u.tier] ?? "var(--meta-d)",
+      icon: u.imageUrl || null,
+      tags: traitList,
+      description: descParts.join("\n"),
+      ability: assets?.abilities[u.id],
+    };
+  };
+
+  // Smeech unlocks at 9 traits, so its target never drops below that.
+  const lowerTargetTo = mode === "smeech" ? Math.max(9, bestTraits) : bestTraits;
+  const lowerTarget =
+    onLowerTarget && bestTraits > 0 && lowerTargetTo < targetTraits ? lowerTargetTo : null;
 
   return (
     <div className="tb-main-stage">
@@ -92,11 +126,23 @@ export function TeamBuilderResults({
               <div key={idx} className="tb-swap-card">
                 <div className="tb-swap-pair">
                   {sw.remove.map((u) => (
-                    <MiniUnit key={u.id} unit={u} variant="drop" label={t("tbr.dropUnit", { name: u.name })} />
+                    <NamedUnit
+                      key={u.id}
+                      unit={u}
+                      variant="drop"
+                      label={t("tbr.dropUnit", { name: u.name })}
+                      tooltip={unitTooltip(u)}
+                    />
                   ))}
                   <span className="tb-hint-text" aria-hidden="true">→</span>
                   {sw.add.map((u) => (
-                    <MiniUnit key={u.id} unit={u} variant="add" label={t("tbr.buyUnit", { name: u.name })} />
+                    <NamedUnit
+                      key={u.id}
+                      unit={u}
+                      variant="add"
+                      label={t("tbr.buyUnit", { name: u.name })}
+                      tooltip={unitTooltip(u)}
+                    />
                   ))}
                   <span className="tb-count-pill">{sw.resultingTraits} {t("tbr.traits")}</span>
                 </div>
@@ -114,95 +160,19 @@ export function TeamBuilderResults({
       )}
 
       {noTeamFits && (
-        <div className="tb-goal-warning" role="status">
-          <p className="tb-goal-warning-title" title={t("tbr.noFitNoTeam", { targetTraits })}>
-            {t("tbr.noFitNoTeam", { targetTraits })}
-          </p>
-          <span>
-            {t("tbr.withTheCurrentSettings", { bestTraits, targetTraits })}
-          </span>
-        </div>
-      )}
-
-      {noTeamFits && (removalsLoading || (removals && removals.length > 0)) && (
-        <div className="tb-swap-panel">
-          <h3 className="tb-swap-title">{t("tbr.dropTitle", { targetTraits })}</h3>
-          {removalsLoading ? (
-            <span className="tb-hint-text">{t("tbr.tryingWithoutEachCaptured")}</span>
-          ) : (
-            <>
-              <span className="tb-hint-text">{t("tbr.dropHint")}</span>
-              <div className="tb-drop-list">
-                {removals!.map((r) => {
-                  const kept = (u: BuilderChampion) => carrySet.has(u.id) || includeSet.has(u.id);
-                  const board = r.team
-                    ? [...r.team.units].sort(
-                        (a, b) => Number(kept(b)) - Number(kept(a)) || b.cost - a.cost
-                      )
-                    : [];
-                  const added = board.filter((u) => !kept(u)).length;
-                  return (
-                    <div key={r.remove.map((u) => u.id).join("|")} className="tb-drop-card">
-                      <div className="tb-drop-head">
-                        <span className="tb-drop-label">{t("tbr.dropLabel")}</span>
-                        {r.remove.map((u) => (
-                          <MiniUnit key={u.id} unit={u} variant="drop" label={t("tbr.dropUnit", { name: u.name })} />
-                        ))}
-                        <span className="tb-hint-text" aria-hidden="true">→</span>
-                        <span className={`tb-pill ${r.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
-                          {r.reachableTraits}/{targetTraits} {t("tbr.traits")}
-                          {r.meetsGoal ? t("tbr.targetMet") : ""}
-                        </span>
-                        {added > 0 && (
-                          <span className="tb-hint-text">{t("tbr.dropNewUnits", { count: added })}</span>
-                        )}
-                      </div>
-                      {r.team && (
-                        <div className="tb-drop-board" aria-label={t("tbr.dropBoardAria")}>
-                          {board.map((u) => (
-                            <MiniUnit
-                              key={u.id}
-                              unit={u}
-                              variant={kept(u) ? "keep" : "add"}
-                              label={kept(u) ? u.name : t("tbr.buyUnit", { name: u.name })}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      <div className="tb-drop-actions">
-                        {r.team && (
-                          <button
-                            type="button"
-                            className="tb-btn tb-btn-sm tb-btn-primary"
-                            onClick={() => onPickRemovalTeam(r.team!)}
-                            title={t("tbr.pickThisTeamTip")}
-                          >
-                            <IconCheck />
-                            <span>{t("tbr.pickThisTeam")}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="tb-btn tb-btn-sm tb-btn-ghost"
-                          onClick={() => onApplyRemoval(r)}
-                          title={t("tbr.dropRebuildTip")}
-                        >
-                          {t("tbr.dropRebuild")}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {noTeamFits && !removalsLoading && removals !== null && removals.length === 0 && (
-        <span className="tb-hint-text">
-          {t("tbr.droppingCapturedUnitsDoes")}
-        </span>
+        <FixSuggestions
+          targetTraits={targetTraits}
+          bestTraits={bestTraits}
+          removals={removals}
+          removalsLoading={removalsLoading}
+          carrySet={carrySet}
+          includeSet={includeSet}
+          lowerTarget={lowerTarget}
+          onPickRemovalTeam={onPickRemovalTeam}
+          onApplyRemoval={onApplyRemoval}
+          onLowerTarget={onLowerTarget}
+          unitTooltip={unitTooltip}
+        />
       )}
 
       {/* Results Header & List */}
@@ -351,30 +321,7 @@ export function TeamBuilderResults({
                           const isOwned = includeSet.has(u.id);
                           const isCollab = collabSet.has(u.id);
                           const r = roleLabel(u.role, isCarry);
-                          const traitList = u.allTraits
-                            .map((tid) => dataset.traits[tid]?.name)
-                            .filter((x): x is string => Boolean(x));
-
-                          const descParts = [
-                            `${t("tbr.role")}: ${r.name}`,
-                            `${t("tbr.tierScore")}: ${u.tierScore}/100${
-                              u.avgPlace != null ? ` · ${t("tbr.avgPlace")} ${u.avgPlace.toFixed(2)}` : ""
-                            }${u.top4Rate != null ? ` · Top4 ${(u.top4Rate * 100).toFixed(0)}%` : ""}`,
-                          ];
-                          if (u.unlockable && u.unlockCondition) {
-                            descParts.push(`${t("tbr.unlock")}: ${u.unlockCondition}`);
-                          }
-
-                          const tooltipData: TooltipData = {
-                            title: u.name,
-                            subtitle: `${u.cost} ${t("tbr.gold")}`,
-                            badge: `Tier ${u.tier}`,
-                            badgeColor: META_TIER_COLORS[u.tier] ?? "var(--meta-d)",
-                            icon: u.imageUrl || null,
-                            tags: traitList,
-                            description: descParts.join("\n"),
-                            ability: assets?.abilities[u.id],
-                          };
+                          const tooltipData = unitTooltip(u, isCarry);
 
                           return (
                             <GameTooltip key={u.id} data={tooltipData}>
@@ -492,6 +439,168 @@ export function TeamBuilderResults({
   );
 }
 
+/**
+ * Shown when no board reaches the trait target: one clickable card per way out.
+ * Clicking a card takes its board; the units to sell and to buy are shown with portraits and names.
+ */
+function FixSuggestions({
+  targetTraits,
+  bestTraits,
+  removals,
+  removalsLoading,
+  carrySet,
+  includeSet,
+  lowerTarget,
+  onPickRemovalTeam,
+  onApplyRemoval,
+  onLowerTarget,
+  unitTooltip,
+}: {
+  targetTraits: number;
+  bestTraits: number;
+  removals: RemovalSuggestion[] | null;
+  removalsLoading: boolean;
+  carrySet: Set<string>;
+  includeSet: Set<string>;
+  lowerTarget: number | null;
+  onPickRemovalTeam: (team: SolvedTeam) => void;
+  onApplyRemoval: (r: RemovalSuggestion) => void;
+  onLowerTarget?: (target: number) => void;
+  unitTooltip: (u: BuilderChampion) => TooltipData;
+}) {
+  const { t } = useI18n();
+  const kept = (u: BuilderChampion) => carrySet.has(u.id) || includeSet.has(u.id);
+  const list = removals ?? [];
+
+  return (
+    <section className="tb-fix-panel" aria-labelledby="tb-fix-title">
+      <div className="tb-fix-head">
+        <h3 id="tb-fix-title" className="tb-fix-title">
+          {t("tbr.fixTitle", { targetTraits, bestTraits })}
+        </h3>
+        <span className="tb-hint-text">
+          {removalsLoading
+            ? t("tbr.tryingWithoutEachCaptured")
+            : list.length > 0
+            ? t("tbr.fixHint")
+            : includeSet.size > 0 && removals !== null
+            ? t("tbr.droppingCapturedUnitsDoes")
+            : t("tbr.fixHintNoDrop")}
+        </span>
+      </div>
+
+      {list.length > 0 && (
+        <div className="tb-fix-list">
+          {list.map((r) => {
+            const board = r.team
+              ? [...r.team.units].sort(
+                  (a, b) => Number(kept(b)) - Number(kept(a)) || b.cost - a.cost
+                )
+              : [];
+            const buy = board.filter((u) => !kept(u));
+            const pick = () => (r.team ? onPickRemovalTeam(r.team) : onApplyRemoval(r));
+            return (
+              <div
+                key={r.remove.map((u) => u.id).join("|")}
+                className={`tb-fix-card ${r.meetsGoal ? "tb-fix-card-ok" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="tb-fix-card-main"
+                  onClick={pick}
+                  title={t("tbr.pickThisTeamTip")}
+                >
+                  <span className="tb-fix-step">
+                    <span className="tb-fix-step-label tb-fix-sell">{t("tbr.fixSell")}</span>
+                    <span className="tb-fix-units">
+                      {r.remove.map((u) => (
+                        <NamedUnit
+                          key={u.id}
+                          unit={u}
+                          variant="drop"
+                          label={t("tbr.dropUnit", { name: u.name })}
+                          tooltip={unitTooltip(u)}
+                        />
+                      ))}
+                    </span>
+                  </span>
+                  {buy.length > 0 && (
+                    <span className="tb-fix-step">
+                      <span className="tb-fix-step-label tb-fix-buy">
+                        {t("tbr.fixBuy", { count: buy.length })}
+                      </span>
+                      <span className="tb-fix-units">
+                        {buy.map((u) => (
+                          <NamedUnit
+                            key={u.id}
+                            unit={u}
+                            variant="add"
+                            label={t("tbr.buyUnit", { name: u.name })}
+                            tooltip={unitTooltip(u)}
+                          />
+                        ))}
+                      </span>
+                    </span>
+                  )}
+                  <span className="tb-fix-result">
+                    <span className={`tb-pill ${r.meetsGoal ? "tb-pill-ok" : "tb-pill-warn"}`}>
+                      {r.reachableTraits}/{targetTraits} {t("tbr.traits")}
+                    </span>
+                    <span className="tb-fix-cta">
+                      <IconCheck />
+                      {t("tbr.fixUse")}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="tb-fix-alt"
+                  onClick={() => onApplyRemoval(r)}
+                  title={t("tbr.dropRebuildTip")}
+                >
+                  {t("tbr.dropRebuild")}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {lowerTarget !== null && onLowerTarget && (
+        <div className="tb-fix-other">
+          <button type="button" className="tb-btn tb-btn-sm" onClick={() => onLowerTarget(lowerTarget)}>
+            {t("tbr.fixLowerTarget", { target: lowerTarget })}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Champion portrait with its name below and the champion's hover card, for suggestion cards. */
+function NamedUnit({
+  unit,
+  variant,
+  label,
+  tooltip,
+}: {
+  unit: BuilderChampion;
+  variant: "drop" | "add";
+  label: string;
+  tooltip: TooltipData;
+}) {
+  return (
+    <GameTooltip data={tooltip}>
+      <span className="tb-named-unit">
+        <MiniUnit unit={unit} variant={variant} label={label} />
+        <span className="tb-named-unit-name" aria-hidden="true">
+          {unit.name}
+        </span>
+      </span>
+    </GameTooltip>
+  );
+}
+
 /** Small champion portrait for suggestion cards: dropped, kept, or newly bought. */
 function MiniUnit({
   unit,
@@ -505,7 +614,6 @@ function MiniUnit({
   return (
     <span
       className={`tb-mini-unit tb-cost-${Math.min(unit.cost, 5)} tb-mini-unit-${variant}`}
-      title={`${label} · ${unit.cost}g`}
       role="img"
       aria-label={label}
     >
