@@ -1,10 +1,13 @@
 import type { BuilderChampion, TeamBuilderDataset } from "../data/teamBuilderData";
+import { rolldownProfile } from "../data/rolldown";
 import { getCompTier } from "../components/meta-comps/compTier";
 import type { MetaComp } from "../components/meta-comps/metaCompsUtils";
 
 export type CarryType = "any" | "ad" | "ap";
 
-export const FLEX_LEVELS = [4, 5, 6, 7, 8, 9] as const;
+export const FLEX_LEVELS = [4, 5, 6, 7, 8, 9, 10] as const;
+/** Level the Flex tab starts on. */
+export const FLEX_DEFAULT_LEVEL = 8;
 
 export interface FlexInput {
   /** Trait ids of the emblems held; a trait appears once per emblem. */
@@ -64,15 +67,34 @@ export type FlexMetaComp = Pick<MetaComp, "cluster_id" | "name" | "units" | "avg
 
 export const FLEX_WEIGHTS = { traits: 0.3, units: 0.22, carry: 0.16, meta: 0.16, emblems: 0.16 };
 
-/** Highest cost worth fielding at a level, plus caps on the top two costs. */
-const LEVEL_RULES: Record<number, { maxCost: number; max4: number; max5: number; tanks: number }> = {
-  4: { maxCost: 3, max4: 0, max5: 0, tanks: 2 },
-  5: { maxCost: 3, max4: 0, max5: 0, tanks: 2 },
-  6: { maxCost: 4, max4: 2, max5: 0, tanks: 2 },
-  7: { maxCost: 4, max4: 4, max5: 0, tanks: 3 },
-  8: { maxCost: 5, max4: 5, max5: 2, tanks: 3 },
-  9: { maxCost: 5, max4: 6, max5: 4, tanks: 4 },
-};
+interface LevelRules {
+  /** Highest cost worth fielding at the level. */
+  maxCost: number;
+  max3: number;
+  max4: number;
+  max5: number;
+  /** Most expensive carry the level's roll-down can 2-star. */
+  carryMaxCost: number;
+  tanks: number;
+}
+
+const LEVEL_TANKS: Record<number, number> = { 4: 2, 5: 2, 6: 2, 7: 3, 8: 3, 9: 4, 10: 4 };
+
+/** Cost caps follow the shared roll-down profile, so Flex and the builder agree per level. */
+function levelRules(level: number): LevelRules | null {
+  const tanks = LEVEL_TANKS[level];
+  if (tanks === undefined) return null;
+  const p = rolldownProfile(level);
+  const maxCost = p.max5 > 0 ? 5 : p.max4 > 0 ? 4 : 3;
+  return { maxCost, max3: p.max3, max4: p.max4, max5: p.max5, carryMaxCost: p.carryMaxCost, tanks };
+}
+
+/**
+ * A unit priced above the level's roll-down stays 1-star: as the carry it is worth about half,
+ * and on the board its tier counts for less.
+ */
+const OVER_ROLLDOWN_CARRY_MULT = 0.45;
+const OVER_ROLLDOWN_UNIT_MULT = 0.8;
 
 /**
  * Trait points per carrier past the last breakpoint of a scaling trait (e.g. Beach Pop: every
@@ -183,7 +205,7 @@ function buildModel(
 interface LevelCtx {
   m: Model;
   level: number;
-  rules: (typeof LEVEL_RULES)[number];
+  rules: LevelRules;
   carryType: CarryType;
   /** Unit indices always on the board (carries first). */
   locked: number[];
@@ -300,7 +322,7 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
   let dmgUnits = 0;
   for (const i of board) {
     const u = m.units[i];
-    tierSum += u.tierScore;
+    tierSum += u.cost > c.rules.carryMaxCost ? u.tierScore * OVER_ROLLDOWN_UNIT_MULT : u.tierScore;
     if (u.unlockable) unlocks++;
     if (u.role === "tank") {
       tanks++;
@@ -315,7 +337,10 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
     if (c.hasCarryPref ? !c.carryPref[i] : !carryMatches(u, c.carryType)) continue;
     const v = Math.max(
       c.hasCarryPref ? 0.01 : 0,
-      (u.tierScore / 100) * (COST_CARRY_WEIGHT[u.cost] ?? 1) * (u.role === "dame" ? 1 : 0.75)
+      (u.tierScore / 100) *
+        (COST_CARRY_WEIGHT[u.cost] ?? 1) *
+        (u.role === "dame" ? 1 : 0.75) *
+        (u.cost > c.rules.carryMaxCost ? OVER_ROLLDOWN_CARRY_MULT : 1)
     );
     if (v > carryVal) {
       carryVal = v;
@@ -468,23 +493,28 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
 
   const pick = (arr: number[]) => arr[Math.floor(rand() * arr.length)];
   const inBoard = new Uint8Array(m.units.length);
+  let c3 = 0;
   let c4 = 0;
   let c5 = 0;
   const costAdd = (i: number, d: number) => {
     const cost = m.units[i].cost;
-    if (cost === 4) c4 += d;
+    if (cost === 3) c3 += d;
+    else if (cost === 4) c4 += d;
     else if (cost >= 5) c5 += d;
   };
   // Units the player already fields may exceed the level's cost caps.
+  let lock3 = 0;
   let lock4 = 0;
   let lock5 = 0;
   for (const i of locked) {
-    if (m.units[i].cost === 4) lock4++;
+    if (m.units[i].cost === 3) lock3++;
+    else if (m.units[i].cost === 4) lock4++;
     else if (m.units[i].cost >= 5) lock5++;
   }
   const max4 = Math.max(rules.max4, lock4);
   const max5 = Math.max(rules.max5, lock5);
-  const capsOk = () => c4 <= max4 && c5 <= max5;
+  const max3 = Math.max(rules.max3, lock3);
+  const capsOk = () => c3 <= max3 && c4 <= max4 && c5 <= max5;
 
   const best = new Map<string, { board: number[]; s: Score }>();
   const starts: number[][] = [...m.seeds.map((s) => s.filter((i) => m.units[i].cost <= rules.maxCost))];
@@ -496,6 +526,7 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
   for (const start of starts) {
     if (shouldAbort?.()) throw new FlexAbortError();
     inBoard.fill(0);
+    c3 = 0;
     c4 = 0;
     c5 = 0;
     const board: number[] = [];
@@ -504,10 +535,16 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
       inBoard[i] = 1;
       costAdd(i, 1);
     }
-    // Seed with the meta comp's strongest fieldable units, then fill.
+    // Seed with the meta comp's strongest units the roll-down can 2-star, then fill.
+    const affordable = (i: number) => (m.units[i].cost <= rules.carryMaxCost ? 1 : 0);
     const ordered = start
       .slice()
-      .sort((a, b) => m.units[b].cost - m.units[a].cost || m.units[b].tierScore - m.units[a].tierScore);
+      .sort(
+        (a, b) =>
+          affordable(b) - affordable(a) ||
+          m.units[b].cost - m.units[a].cost ||
+          m.units[b].tierScore - m.units[a].tierScore
+      );
     for (const i of ordered) {
       if (board.length >= level || inBoard[i]) continue;
       costAdd(i, 1);
@@ -672,11 +709,11 @@ export async function solveFlexEmblems(
   });
 
   const levels = input.levels.length ? input.levels.slice().sort((a, b) => a - b) : [...FLEX_LEVELS];
-  const keep = input.resultsPerLevel ?? (levels.length === 1 ? 5 : 2);
+  const keep = input.resultsPerLevel ?? (levels.length === 1 ? 8 : 2);
   const baseSeed = hashString(flexInputKey(input));
   const results: FlexResult[] = [];
   for (const level of levels) {
-    const rules = LEVEL_RULES[level];
+    const rules = levelRules(level);
     if (!rules) continue;
     await new Promise((r) => setTimeout(r, 0));
     if (shouldAbort?.()) throw new FlexAbortError();

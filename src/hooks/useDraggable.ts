@@ -1,75 +1,87 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 
+/** Fired on window when any overlay drag starts or ends: `detail.dragging`. */
+export const OVERLAY_DRAG_EVENT = "hex-overlay-drag";
+
+/**
+ * Drag a fixed-position element by a handle.
+ *
+ * While the pointer moves, nothing goes through React: the element is shifted with the
+ * compositor-only `translate` property and the handle gets the `hex-dragging` class
+ * directly. The new position is committed to state once, on release, so a big panel
+ * (Team Builder, item list) is not re-rendered on every frame or at drag start.
+ */
 export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
   const [pos, setPos] = useState(initialPos);
-  const [dragging, setDragging] = useState(false);
-  const offsetRef = useRef({ x: 0, y: 0 });
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const nodeRef = useRef<HTMLElement | null>(null);
+  const stopRef = useRef<(() => void) | null>(null);
+
+  /** Attach to the positioned element so drags can move it without re-rendering. */
+  const ref = useCallback((el: HTMLElement | null) => {
+    nodeRef.current = el;
+  }, []);
 
   const onPointerDown = useCallback(
     (e: React.PointerEvent) => {
-      if (!enabled) return;
+      if (!enabled || e.button !== 0) return;
       const target = e.target as HTMLElement;
       // Don't start dragging when clicking interactive controls inside header
       if (target.closest("input, button, select, textarea, a")) return;
       e.preventDefault();
-      offsetRef.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
-      setDragging(true);
+      stopRef.current?.();
+
+      const el = nodeRef.current;
+      const handle = e.currentTarget as HTMLElement;
+      const start = posRef.current;
+      const offset = { x: e.clientX - start.x, y: e.clientY - start.y };
+      let latest: { x: number; y: number } | null = null;
+
+      handle.classList.add("hex-dragging");
+      if (el) el.style.willChange = "translate";
+      window.dispatchEvent(new CustomEvent(OVERLAY_DRAG_EVENT, { detail: { dragging: true } }));
+
+      const onMove = (ev: PointerEvent) => {
+        const x = Math.max(0, Math.min(window.innerWidth - 160, ev.clientX - offset.x));
+        const y = Math.max(0, Math.min(window.innerHeight - 60, ev.clientY - offset.y));
+        latest = { x, y };
+        // The browser already coalesces pointermove to one per frame; write straight away.
+        if (el) el.style.translate = `${x - start.x}px ${y - start.y}px`;
+        else setPos(latest);
+      };
+
+      const stop = () => {
+        stopRef.current = null;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", stop);
+        window.removeEventListener("pointercancel", stop);
+        window.removeEventListener("blur", stop);
+        handle.classList.remove("hex-dragging");
+        if (el) {
+          el.style.translate = "";
+          el.style.willChange = "";
+          if (latest) {
+            // Apply the final spot now so there is no one-frame jump before React renders it.
+            el.style.left = `${latest.x}px`;
+            el.style.top = `${latest.y}px`;
+          }
+        }
+        if (latest) setPos(latest);
+        window.dispatchEvent(new CustomEvent(OVERLAY_DRAG_EVENT, { detail: { dragging: false } }));
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", stop);
+      window.addEventListener("pointercancel", stop);
+      window.addEventListener("blur", stop);
+      stopRef.current = stop;
     },
-    [enabled, pos.x, pos.y]
+    [enabled]
   );
 
-  useEffect(() => {
-    if (!enabled) return;
-    window.dispatchEvent(new CustomEvent("hex-overlay-drag", { detail: { dragging } }));
-    return () => {
-      if (dragging) {
-        window.dispatchEvent(new CustomEvent("hex-overlay-drag", { detail: { dragging: false } }));
-      }
-    };
-  }, [enabled, dragging]);
-
-  useEffect(() => {
-    if (!dragging) return;
-    let rafId: number | null = null;
-    let latestPos: { x: number; y: number } | null = null;
-
-    const onMove = (e: PointerEvent) => {
-      const nextX = Math.max(0, Math.min(window.innerWidth - 160, e.clientX - offsetRef.current.x));
-      const nextY = Math.max(0, Math.min(window.innerHeight - 60, e.clientY - offsetRef.current.y));
-      latestPos = { x: nextX, y: nextY };
-      if (rafId === null) {
-        rafId = window.requestAnimationFrame(() => {
-          rafId = null;
-          if (latestPos) {
-            setPos(latestPos);
-          }
-        });
-      }
-    };
-    const onUp = () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (latestPos) {
-        setPos(latestPos);
-      }
-      setDragging(false);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    window.addEventListener("blur", onUp);
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      window.removeEventListener("blur", onUp);
-    };
-  }, [dragging]);
+  // End a drag cleanly if the panel unmounts mid-drag (e.g. Esc closes it).
+  useEffect(() => () => stopRef.current?.(), []);
 
   // Keep dragged overlay bars/drawers inside viewport when TFT window resizes or changes monitor
   useEffect(() => {
@@ -84,5 +96,5 @@ export function useDraggable(enabled: boolean, initialPos = { x: 14, y: 52 }) {
     return () => window.removeEventListener("resize", onResize);
   }, [enabled]);
 
-  return { pos, dragging, onPointerDown };
+  return { pos, onPointerDown, ref };
 }

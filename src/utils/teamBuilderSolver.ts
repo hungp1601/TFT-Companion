@@ -12,7 +12,7 @@ import {
   type FastUnit,
 } from "./team-builder/boardEval";
 import {
-  clampLadderCostBounds,
+  levelCostBounds,
   type CostBounds,
   type EvalResult,
   type RoadmapStep,
@@ -24,6 +24,7 @@ import {
 
 export {
   clampLadderCostBounds,
+  levelCostBounds,
   type ActiveTraitSummary,
   type BuilderMode,
   type CostBounds,
@@ -182,8 +183,7 @@ function runSolverPass(
 
 export function solveTeams(dataset: TeamBuilderDataset, input: SolverInput): SolvedTeam[] {
   const slots = input.level + (input.mode === "ladder" && input.tacticianSlot ? 1 : 0);
-  const effectiveBounds =
-    input.mode === "ladder" ? clampLadderCostBounds(input.costBounds, input.level) : input.costBounds;
+  const effectiveBounds = levelCostBounds(dataset, input);
 
   const wantMainTank4 = input.mode === "collab" && input.level >= 8;
   let fallbackMainTank = false;
@@ -259,8 +259,7 @@ export function computeSwapSuggestions(
   const excludeSet = new Set(input.excludeIds);
   const collabSet = new Set(input.collabIds);
   const baseSet = new Set(baseIds);
-  const effectiveBounds =
-    input.mode === "ladder" ? clampLadderCostBounds(input.costBounds, input.level) : input.costBounds;
+  const effectiveBounds = levelCostBounds(dataset, input);
 
   const { ctx, traitIndexMap } = createFastEvalCtx(dataset, input, slots, effectiveBounds, false);
   const fastBase = baseBoard.map((u) =>
@@ -323,16 +322,25 @@ export function computeSwapSuggestions(
   return unique;
 }
 
-/** Best trait count a quick solver pass reaches with the given owned units locked. */
-function quickReachableTraits(
+/** Best board (most traits, then strongest) a quick solver pass finds with the given owned units locked. */
+function quickBestBoard(
   dataset: TeamBuilderDataset,
   input: SolverInput,
   slots: number,
   bounds: CostBounds
-): number {
+): { board: BuilderChampion[]; evalRes: EvalResult } | null {
   const res = runSolverPass(dataset, input, slots, bounds, false, undefined, 70, 700);
-  let best = 0;
-  for (const r of res) best = Math.max(best, r.evalRes.activeTraitCount);
+  let best: { board: BuilderChampion[]; evalRes: EvalResult } | null = null;
+  for (const r of res) {
+    if (
+      !best ||
+      r.evalRes.activeTraitCount > best.evalRes.activeTraitCount ||
+      (r.evalRes.activeTraitCount === best.evalRes.activeTraitCount &&
+        r.evalRes.objective > best.evalRes.objective)
+    ) {
+      best = r;
+    }
+  }
   return best;
 }
 
@@ -353,23 +361,23 @@ export function computeRemovalSuggestions(
   );
   if (owned.length === 0) return [];
   const slots = input.level + (input.mode === "ladder" && input.tacticianSlot ? 1 : 0);
-  const bounds =
-    input.mode === "ladder" ? clampLadderCostBounds(input.costBounds, input.level) : input.costBounds;
 
+  const carryIdSet = new Set(input.carryIds);
+  const collabSet = new Set(input.collabIds);
   const tryRemove = (ids: string[]): RemovalSuggestion => {
     const drop = new Set(ids);
     const resultingIncludeIds = input.includeIds.filter((id) => !drop.has(id));
-    const reachable = quickReachableTraits(
-      dataset,
-      { ...input, includeIds: resultingIncludeIds },
-      slots,
-      bounds
-    );
+    const nextInput = { ...input, includeIds: resultingIncludeIds };
+    const best = quickBestBoard(dataset, nextInput, slots, levelCostBounds(dataset, nextInput));
+    const reachable = best?.evalRes.activeTraitCount ?? 0;
     return {
       remove: ids.map((id) => dataset.championById[id]),
       reachableTraits: reachable,
       meetsGoal: reachable >= input.targetTraits,
       resultingIncludeIds,
+      team: best
+        ? buildSolvedTeam(best.board, dataset, nextInput, carryIdSet, collabSet, best.evalRes.rawStrength, false)
+        : null,
     };
   };
 
@@ -458,7 +466,7 @@ export function buildLevelRoadmap(
           return true;
         }),
       };
-      const bounds = clampLadderCostBounds(input.costBounds, lv);
+      const bounds = levelCostBounds(dataset, stepInput);
       const res = runSolverPass(dataset, stepInput, slots, bounds, false, anchorIds, 55, 320);
       if (res.length > 0) {
         units = [...res[0].board].sort(

@@ -313,6 +313,25 @@ fn item_tier_from_avg(avg: f64) -> String {
     }
 }
 
+/// Newest in-game TFT patch MetaTFT has games for, e.g. "19.1c". MetaTFT stats JSON lists the
+/// patches it aggregates under `games` (`patch` "19.1", `b_patch_version` "c"). TFT numbers its
+/// patches on its own; the Data Dragon version ("16.24.1") follows the League client instead.
+pub fn latest_metatft_patch(raw: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    root.get("games")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| {
+            let patch = g.get("patch")?.as_str()?.trim();
+            let (major, minor) = patch.split_once('.')?;
+            let key = (major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?);
+            let letter = g.get("b_patch_version").and_then(|v| v.as_str()).unwrap_or("").trim();
+            Some((key, letter.to_string(), format!("{patch}{letter}")))
+        })
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, _, label)| label)
+}
+
 /// Parse MetaTFT `tft-stat-api/items?queue=1100` JSON and pair with popular units from `comps`.
 pub fn parse_metatft_items_json(raw: &str, comps: &[MetaComp]) -> Result<Vec<MetaItem>, String> {
     let root: serde_json::Value = serde_json::from_str(raw)

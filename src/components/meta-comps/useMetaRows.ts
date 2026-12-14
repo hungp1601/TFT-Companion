@@ -3,7 +3,7 @@ import { useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 import type { MetaAugmentRow } from "../MetaAugmentsPanel";
 import type { MetaItem } from "../MetaItemsPanel";
-import { invokeCmd, type MetaComp, type SyncMetaResult } from "./metaCompsUtils";
+import { invokeCmd, setMetaGamePatch, type MetaComp, type SyncMetaResult } from "./metaCompsUtils";
 
 type MetaRows = { comps: MetaComp; items: MetaItem; augments: MetaAugmentRow };
 type SyncState =
@@ -54,6 +54,7 @@ export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number
     setSync({ kind: "syncing" });
     try {
       const result = await invokeCmd<SyncMetaResult>("sync_meta_data");
+      setMetaGamePatch(result.game_patch);
       await readCache();
       setSync({ kind: "success", result });
     } catch (e) {

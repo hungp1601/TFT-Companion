@@ -13,6 +13,7 @@ import {
   copyTextToClipboard,
   getCompTier,
   useDDragonAssets,
+  useMetaGamePatch,
   type MetaComp,
 } from "./meta-comps/metaCompsUtils";
 
@@ -42,6 +43,7 @@ export function MetaCompsPanel({
   const { t, tx } = useI18n();
   const { rows: comps, loadState, syncing, refresh, status } = useMetaRows("comps", compact ? 8 : 100);
   const assets = useDDragonAssets();
+  const gamePatch = useMetaGamePatch();
   const pinnedKey = usePinnedCompKey();
   const [filter, setFilter] = useState(() => (overlayMode ? savedOverlayCompsFilter : ""));
   const [tierFilter, setTierFilter] = useState<"ALL" | "S" | "A" | "B" | "C">("ALL");
@@ -146,11 +148,12 @@ export function MetaCompsPanel({
           ? "hex-comps-overlay-drawer hex-hud-interactive"
           : `hex-meta-card ${compact ? "hex-meta-compact" : ""}`
       }
+      ref={overlayMode ? drag.ref : undefined}
       style={overlayMode ? { left: drag.pos.x, top: drag.pos.y } : undefined}
     >
       <MetaPanelHeader
         section="comps"
-        version={assets?.version}
+        version={gamePatch}
         search={filter}
         onSearch={updateSearch}
         onRefresh={refresh}

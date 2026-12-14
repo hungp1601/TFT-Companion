@@ -14,6 +14,8 @@ interface GlobalAugmentTier {
 const TIER_RANK: Record<string, number> = { S: 0, A: 1, B: 2, C: 3, D: 4 };
 const RARITY_RANK: Record<string, number> = { Prismatic: 0, Gold: 1, Silver: 2 };
 const GENERAL_TAGS = ["econ", "items", "combat"] as const;
+/** Strong generic augments shown in total, across the three tags. */
+const GENERAL_LIMIT = 5;
 
 let globalTiersPromise: Promise<Record<string, string>> | null = null;
 
@@ -87,7 +89,7 @@ export function CompAugments({
 }: {
   comp: MetaComp;
   assets: DDragonAssets | null;
-  /** Overlay: pro + trait picks only, at most 5 each, no generic list. */
+  /** Overlay: same picks as the dashboard (pro, trait, general), tighter layout. */
   compact?: boolean;
 }) {
   const { t } = useI18n();
@@ -116,27 +118,29 @@ export function CompAugments({
         (id) => !proIds.has(id) && all[id].traits.some((tr) => compTraits.has(tr)) && tiers[id]
       )
       .sort((a, b) => rank(a) - rank(b))
-      .slice(0, compact ? 5 : 6);
+      .slice(0, 6);
 
-    // Strong generic augments (no trait requirement), split like MetaTFT: Econ → Items → Combat.
+    // The best few strong generic augments (no trait requirement), grouped like MetaTFT:
+    // Econ → Items → Combat, each augment under its first matching tag.
+    const tagOf = (id: string) => GENERAL_TAGS.find((tag) => all[id].tags.includes(tag));
+    const general = Object.keys(all)
+      .filter(
+        (id) =>
+          !proIds.has(id) &&
+          !traitAugs.includes(id) &&
+          all[id].traits.length === 0 &&
+          tagOf(id) &&
+          (tiers[id] === "S" || tiers[id] === "A")
+      )
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, GENERAL_LIMIT);
     const generalByTag: Record<string, string[]> = {};
-    for (const tag of GENERAL_TAGS) {
-      generalByTag[tag] = Object.keys(all)
-        .filter(
-          (id) =>
-            !proIds.has(id) &&
-            all[id].traits.length === 0 &&
-            all[id].tags.includes(tag) &&
-            (tiers[id] === "S" || tiers[id] === "A")
-        )
-        .sort((a, b) => rank(a) - rank(b))
-        .slice(0, 4);
-    }
+    for (const tag of GENERAL_TAGS) generalByTag[tag] = general.filter((id) => tagOf(id) === tag);
     return { traitAugs, generalByTag };
   }, [assets, comp.traits, pro, tiers]);
 
-  const hasGeneral = !compact && GENERAL_TAGS.some((tag) => generalByTag[tag].length > 0);
-  const proShown = compact ? pro.slice(0, 5) : pro;
+  const hasGeneral = GENERAL_TAGS.some((tag) => generalByTag[tag].length > 0);
+  const proShown = pro;
   if (proShown.length === 0 && traitAugs.length === 0 && !hasGeneral) return null;
 
   return (

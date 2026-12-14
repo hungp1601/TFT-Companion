@@ -11,7 +11,6 @@ import {
 import type { FlexWorkerRequest, FlexWorkerResponse } from "../../workers/flexEmblem.worker";
 import { invokeCmd, type MetaComp } from "../meta-comps/metaCompsUtils";
 
-const DEBOUNCE_MS = 220;
 const CACHE_LIMIT = 24;
 
 function createWorker(): Worker | null {
@@ -23,10 +22,11 @@ function createWorker(): Worker | null {
 }
 
 /**
- * Runs the emblem-flex solver in a Web Worker (main-thread fallback), debounced, with results
- * cached per input. A newer request supersedes the running one inside the worker.
+ * Runs the emblem-flex solver in a Web Worker (main-thread fallback) for the submitted input,
+ * with results cached per input. Pass `null` until the user asks for a solve; passing it
+ * again clears the results. A newer request supersedes the running one inside the worker.
  */
-export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: FlexInput) {
+export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: FlexInput | null) {
   const [metaComps, setMetaComps] = useState<FlexMetaComp[] | null>(null);
   const [results, setResults] = useState<FlexResult[] | null>(null);
   const [solving, setSolving] = useState(false);
@@ -97,8 +97,14 @@ export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: Fl
     };
   }, [dataset, metaComps]);
 
-  const key = flexInputKey(input);
+  const key = input ? flexInputKey(input) : null;
   useEffect(() => {
+    if (key === null || input === null) {
+      ++reqIdRef.current;
+      setResults(null);
+      setSolving(false);
+      return;
+    }
     if (!dataset || metaComps === null) return;
     const cached = cacheRef.current.get(key);
     const id = ++reqIdRef.current;
@@ -127,11 +133,13 @@ export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: Fl
           setError(String(err));
           setSolving(false);
         });
-    }, DEBOUNCE_MS);
+    }, 0);
     return () => window.clearTimeout(timer);
     // `input` is captured through `key`, which covers every field the solver reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataset, metaComps, key]);
 
-  return { results, solving, error, metaComps };
+  // A submitted solve waiting on meta comps is still "solving" for the UI.
+  const waiting = input !== null && metaComps === null;
+  return { results, solving: solving || waiting, error, metaComps };
 }

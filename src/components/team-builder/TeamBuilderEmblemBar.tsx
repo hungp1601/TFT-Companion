@@ -1,9 +1,20 @@
 import type { BuilderEmblem, TeamBuilderDataset } from "../../data/teamBuilderData";
 import { tNow, useI18n } from "../../i18n";
 import { GameTooltip, type TooltipData } from "../GameTooltip";
+import { traitTooltipData, useTraitMeta } from "../TraitChip";
+import type { TraitLookupMeta } from "../meta-comps/metaCompsUtils";
 
-function emblemTooltip(emb: BuilderEmblem, dataset: TeamBuilderDataset, count: number): TooltipData {
+function emblemTooltip(
+  emb: BuilderEmblem,
+  dataset: TeamBuilderDataset,
+  count: number,
+  traitMeta: Record<string, TraitLookupMeta> | null,
+): TooltipData {
   const trait = dataset.traits[emb.traitId];
+  // The emblem item text only says which trait it grants: add what that trait does.
+  const traitDesc = trait
+    ? traitTooltipData({ name: trait.name, breakpoints: trait.breakpoints, meta: traitMeta?.[emb.traitId] }).description
+    : undefined;
   const holders = dataset.champions
     // allTraits: tiers-less traits (e.g. Beach Pop) are left out of `traits`.
     .filter((u) => (u.allTraits ?? u.traits).includes(emb.traitId))
@@ -22,7 +33,7 @@ function emblemTooltip(emb: BuilderEmblem, dataset: TeamBuilderDataset, count: n
     icon: emb.imageUrl || null,
     badge: count > 0 ? `×${count}` : undefined,
     tags: holders.length ? holders : undefined,
-    description: emb.description ? `${emb.description}\n\n${hint}` : hint,
+    description: [emb.description, traitDesc, hint].filter(Boolean).join("\n\n"),
   };
 }
 
@@ -42,6 +53,7 @@ export function TeamBuilderEmblemBar({
   onClearEmblems,
 }: TeamBuilderEmblemBarProps) {
   const { t } = useI18n();
+  const traitMeta = useTraitMeta();
   const heading = t("tb.emblemsHeld", { count: emblemTraitIds.length });
   return (
     <div className="tb-emblem-bar">
@@ -62,7 +74,7 @@ export function TeamBuilderEmblemBar({
             count: count > 0 ? ` (×${count})` : "",
           });
           return (
-            <GameTooltip key={emb.id} data={emblemTooltip(emb, dataset, count)}>
+            <GameTooltip key={emb.id} data={emblemTooltip(emb, dataset, count, traitMeta)}>
             <button
               type="button"
               className={`tb-emblem-btn ${active ? "tb-emblem-btn-active" : ""}`}

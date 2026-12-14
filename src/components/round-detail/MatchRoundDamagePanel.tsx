@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../../i18n";
-import { hexAssetUrl, loadDDragonAssets } from "../meta-comps/metaCompsUtils";
+import { GameTooltip } from "../GameTooltip";
+import { hexAssetUrl, loadDDragonAssets, useDDragonAssets } from "../meta-comps/metaCompsUtils";
+import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
 import { matchDamageMeterPortraits, type PortraitRef } from "../../utils/portraitMatcher";
 import type { MatchRoundRecord, UnitDamageEntry } from "./roundDetailUtils";
 
@@ -154,15 +156,31 @@ function matchRows(rounds: MatchRoundRecord[], { champOf, isPending }: Matcher):
 }
 
 function ChampIcon({ row }: { row: DamageRow }) {
+  const assets = useDDragonAssets();
   if (row.champ) {
+    const { id, name, iconUrl } = row.champ;
+    const cost = Math.min(5, Math.max(1, row.champ.cost));
+    const meta = assets?.championMeta[id];
     return (
-      <img
-        className={`rh-dmg-icon rh-dmg-cost-${Math.min(5, Math.max(1, row.champ.cost))}`}
-        src={row.champ.iconUrl}
-        alt={row.champ.name}
-        loading="lazy"
-        draggable={false}
-      />
+      <GameTooltip
+        data={{
+          title: name,
+          subtitle: meta?.role || undefined,
+          badge: `${cost}g`,
+          badgeColor: CHAMPION_COST_COLORS[cost],
+          icon: iconUrl,
+          tags: meta?.traits,
+          ability: assets?.abilities[id],
+        }}
+      >
+        <img
+          className={`rh-dmg-icon rh-dmg-cost-${cost}`}
+          src={iconUrl}
+          alt={name}
+          loading="lazy"
+          draggable={false}
+        />
+      </GameTooltip>
     );
   }
   // The stored 8x8 fingerprint is only good for matching: blown up it is an unreadable blur.

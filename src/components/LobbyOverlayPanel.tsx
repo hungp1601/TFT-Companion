@@ -203,11 +203,12 @@ export function LobbyOverlayPanel({
   return (
     <section
       className="hex-lobby-drawer hex-hud-interactive"
+      ref={drag.ref}
       aria-label={t("lobby.title")}
       style={{ left: drag.pos.x, top: drag.pos.y }}
     >
       <div
-        className={`hex-meta-header hex-drag-handle ${drag.dragging ? "hex-dragging" : ""}`}
+        className="hex-meta-header hex-drag-handle"
         onPointerDown={drag.onPointerDown}
       >
         <div className="hex-lobby-heading">

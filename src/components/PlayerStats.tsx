@@ -1,4 +1,5 @@
 import { useApi } from "../hooks/useApi";
+import { useI18n } from "../i18n";
 
 interface Stats {
   total_games: number;
@@ -9,6 +10,7 @@ interface Stats {
 }
 
 export function PlayerStats({ refreshKey }: { refreshKey?: string | number } = {}) {
+  const { t } = useI18n();
   const { data: stats, loading } = useApi<Stats>("get_player_stats", {}, [refreshKey]);
 
   if (loading || !stats || stats.total_games === 0) return null;
@@ -18,12 +20,12 @@ export function PlayerStats({ refreshKey }: { refreshKey?: string | number } = {
     <div
       className="hex-hud-interactive hex-widget-row"
     >
-      <StatCard label="Games" value={stats.total_games} />
-      <StatCard label="Avg" value={stats.avg_placement.toFixed(2)} />
-      <StatCard label="Wins" value={stats.wins} />
+      <StatCard label={t("stats.games")} value={stats.total_games} />
+      <StatCard label={t("stats.avg")} value={stats.avg_placement.toFixed(2)} />
+      <StatCard label={t("stats.wins")} value={stats.wins} />
       <StatCard label="Top 4" value={stats.top4} />
-      <StatCard label="Top 4 %" value={`${top4Rate}%`} />
-      <StatCard label="WR" value={`${stats.win_rate_pct}%`} />
+      <StatCard label={t("stats.top4Rate")} value={`${top4Rate}%`} />
+      <StatCard label={t("stats.winRate")} value={`${stats.win_rate_pct}%`} />
     </div>
   );
 }

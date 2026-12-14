@@ -9,6 +9,8 @@ export { CHAMPION_COST_COLORS };
 export interface ChampionTileItem {
   name: string;
   icon: string | null;
+  /** Item effect text, shown in the item's own hover card. */
+  description?: string;
 }
 
 export interface ChampionTileProps {
@@ -128,13 +130,9 @@ export function ChampionTile({
         <div className="hex-champ-items">
           {items.slice(0, 3).map((it, idx) =>
             it.icon ? (
-              <img
-                key={idx}
-                src={it.icon}
-                alt={it.name}
-                className="hex-item-mini"
-                loading="lazy"
-              />
+              <GameTooltip key={idx} data={{ title: it.name, icon: it.icon, description: it.description }}>
+                <img src={it.icon} alt={it.name} className="hex-item-mini" loading="lazy" />
+              </GameTooltip>
             ) : null
           )}
         </div>

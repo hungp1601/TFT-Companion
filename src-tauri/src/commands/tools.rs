@@ -21,6 +21,13 @@ pub async fn sync_meta_data(
     Ok(crate::meta_data::sync_all_meta_data(&state.db).await)
 }
 
+/// In-game TFT patch of the cached meta stats (e.g. "19.1c"); `None` before the first sync.
+#[tauri::command]
+pub fn get_meta_game_patch(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(crate::db::get_setting(&conn, crate::meta_data::META_GAME_PATCH_KEY))
+}
+
 /// Load cached MetaTFT comps from SQLite sorted by avg placement.
 #[tauri::command]
 pub fn get_meta_comps(

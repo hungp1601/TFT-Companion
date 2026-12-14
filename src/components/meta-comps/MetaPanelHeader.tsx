@@ -52,7 +52,7 @@ export function MetaPanelHeader({
   return (
     <>
       <div
-        className={`hex-meta-header ${overlay ? "hex-drag-handle" : ""} ${overlay?.drag.dragging ? "hex-dragging" : ""}`}
+        className={`hex-meta-header ${overlay ? "hex-drag-handle" : ""}`}
         onPointerDown={overlay?.drag.onPointerDown}
       >
         <h3 className="hex-meta-title">

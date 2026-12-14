@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "./MetaCompsPanel";
 import { useDraggable } from "../hooks/useDraggable";
+import { hasPersistedState, usePersistentState } from "../hooks/usePersistentState";
 import { useI18n } from "../i18n";
 import { getEnabledBuilderModes } from "../config/features";
 import {
@@ -28,7 +29,7 @@ import { TeamBuilderAdvancedFilters } from "./team-builder/TeamBuilderAdvancedFi
 import { TeamBuilderResults } from "./team-builder/TeamBuilderResults";
 import { useTeamBuilderSync } from "./team-builder/useTeamBuilderSync";
 import { useTeamBuilderCapture } from "./team-builder/useTeamBuilderCapture";
-import { useTeamBuilderSolve } from "./team-builder/useTeamBuilderSolve";
+import { solverInputKey, useTeamBuilderSolve } from "./team-builder/useTeamBuilderSolve";
 import {
   TeamBuilderActionBar,
   TeamBuilderOverlayHeader,
@@ -60,33 +61,40 @@ export function TeamBuilderPanel({
   const enabledModes = useMemo(() => getEnabledBuilderModes(), []);
   const initialMode: BuilderMode = enabledModes[0] ?? "smeech";
 
-  const [mode, setMode] = useState<BuilderMode>(initialMode);
-  const [flexActive, setFlexActive] = useState(false);
-  const [level, setLevel] = useState<number>(initialMode === "smeech" ? 9 : 8);
-  const [tacticianSlot, setTacticianSlot] = useState<boolean>(false);
-  const [targetTraits, setTargetTraits] = useState<number>(
+  // The overlay drawer unmounts on close; keep its filters between openings.
+  const persist = (name: string) => (overlayMode ? `overlay.tb.${name}` : null);
+  const isArr = Array.isArray;
+
+  const [mode, setMode] = usePersistentState<BuilderMode>(persist("mode"), initialMode, (v) =>
+    enabledModes.includes(v as BuilderMode)
+  );
+  const [flexActive, setFlexActive] = usePersistentState<boolean>(persist("flexActive"), false);
+  const [level, setLevel] = usePersistentState<number>(persist("level"), initialMode === "smeech" ? 9 : 8);
+  const [tacticianSlot, setTacticianSlot] = usePersistentState<boolean>(persist("tacticianSlot"), false);
+  const [targetTraits, setTargetTraits] = usePersistentState<number>(
+    persist("targetTraits"),
     initialMode === "smeech" ? 9 : initialMode === "ladder" ? getDefaultLadderTarget(8) : 0
   );
-  const [minTank, setMinTank] = useState<number>(initialMode === "ladder" ? 2 : 3);
-  const [minDame, setMinDame] = useState<number>(initialMode === "ladder" ? 2 : 3);
-  const [kdaStars, setKdaStars] = useState<1 | 2 | 3>(2);
-  const [unlockFilter, setUnlockFilter] = useState<UnlockFilter>("all");
-  const [forceJazz, setForceJazz] = useState<0 | 2 | 3 | 4>(0);
-  const [minCollab, setMinCollab] = useState<3 | 5>(3);
-  const [costBounds, setCostBounds] = useState<CostBounds>(DEFAULT_COST_BOUNDS);
+  const [minTank, setMinTank] = usePersistentState<number>(persist("minTank"), initialMode === "ladder" ? 2 : 3);
+  const [minDame, setMinDame] = usePersistentState<number>(persist("minDame"), initialMode === "ladder" ? 2 : 3);
+  const [kdaStars, setKdaStars] = usePersistentState<1 | 2 | 3>(persist("kdaStars"), 2);
+  const [unlockFilter, setUnlockFilter] = usePersistentState<UnlockFilter>(persist("unlockFilter"), "all");
+  const [forceJazz, setForceJazz] = usePersistentState<0 | 2 | 3 | 4>(persist("forceJazz"), 0);
+  const [minCollab, setMinCollab] = usePersistentState<3 | 5>(persist("minCollab"), 3);
+  const [costBounds, setCostBounds] = usePersistentState<CostBounds>(persist("costBounds"), DEFAULT_COST_BOUNDS);
 
-  const [carryIds, setCarryIds] = useState<string[]>([]);
-  const [includeIds, setIncludeIds] = useState<string[]>([]);
-  const [excludeIds, setExcludeIds] = useState<string[]>([]);
-  const [collabIds, setCollabIds] = useState<string[]>([]);
-  const [selectedCollabPresetId, setSelectedCollabPresetId] = useState<string | null>(null);
-  const [collabSearch, setCollabSearch] = useState<string>("");
-  const [emblemTraitIds, setEmblemTraitIds] = useState<string[]>([]);
+  const [carryIds, setCarryIds] = usePersistentState<string[]>(persist("carryIds"), [], isArr);
+  const [includeIds, setIncludeIds] = usePersistentState<string[]>(persist("includeIds"), [], isArr);
+  const [excludeIds, setExcludeIds] = usePersistentState<string[]>(persist("excludeIds"), [], isArr);
+  const [collabIds, setCollabIds] = usePersistentState<string[]>(persist("collabIds"), [], isArr);
+  const [selectedCollabPresetId, setSelectedCollabPresetId] = usePersistentState<string | null>(persist("selectedCollabPresetId"), null);
+  const [collabSearch, setCollabSearch] = usePersistentState<string>(persist("collabSearch"), "");
+  const [emblemTraitIds, setEmblemTraitIds] = usePersistentState<string[]>(persist("emblemTraitIds"), [], isArr);
 
   const [plannerInput, setPlannerInput] = useState("");
   const [plannerFeedback, setPlannerFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const [sortMode, setSortMode] = useState<SortMode>("total");
+  const [sortMode, setSortMode] = usePersistentState<SortMode>(persist("sortMode"), "total");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const defaultsAppliedRef = useRef(false);
@@ -98,7 +106,7 @@ export function TeamBuilderPanel({
         // A language switch reloads names only; keep the user's exclusions.
         if (!defaultsAppliedRef.current) {
           defaultsAppliedRef.current = true;
-          setExcludeIds(ds.defaultExcludedIds);
+          if (!hasPersistedState(persist("excludeIds"))) setExcludeIds(ds.defaultExcludedIds);
         }
         setDataset(ds);
       })
@@ -230,6 +238,7 @@ export function TeamBuilderPanel({
   const {
     solving,
     results,
+    solvedKey,
     swaps,
     removals,
     removalsLoading,
@@ -240,7 +249,10 @@ export function TeamBuilderPanel({
     toggleRoadmap,
   } = useTeamBuilderSolve(dataset, buildSolverInput);
 
-  // The flex tab re-solves on its own whenever the filters change.
+  // Filters changed since the shown results were built: dim them, as the Flex tab does.
+  const resultsStale = solvedKey !== null && solvedKey !== solverInputKey(buildSolverInput());
+
+  // The flex tab has its own solver and Build button; ignore builder solves there.
   const runSolve: typeof runBuilderSolve = (overrides) => {
     if (!flexActive) runBuilderSolve(overrides);
   };
@@ -500,7 +512,6 @@ export function TeamBuilderPanel({
         <TeamBuilderOverlayHeader
           enabledModes={enabledModes}
           mode={flexActive ? "flex" : mode}
-          dragging={drag.dragging}
           onPointerDown={drag.onPointerDown}
           onSwitchMode={handleSwitchWorkspace}
           onClose={onClose}
@@ -599,6 +610,7 @@ export function TeamBuilderPanel({
             unlockFilter={unlockFilter}
             forceJazz={forceJazz}
             costBounds={costBounds}
+            level={level}
             onMinTankChange={setMinTank}
             onMinDameChange={setMinDame}
             onKdaStarsChange={setKdaStars}
@@ -615,6 +627,7 @@ export function TeamBuilderPanel({
           tacticianSlot={tacticianSlot}
           currentSlots={currentSlots}
           solving={solving}
+          stale={resultsStale}
           sortedResults={sortedResults}
           swaps={swaps}
           removals={removals}
@@ -637,6 +650,11 @@ export function TeamBuilderPanel({
             setIncludeIds(r.resultingIncludeIds);
             runSolve({ includeIds: r.resultingIncludeIds });
           }}
+          onPickRemovalTeam={(team) => {
+            const nextInc = team.units.map((u) => u.id).filter((id) => !carrySet.has(id));
+            setIncludeIds(nextInc);
+            runSolve({ includeIds: nextInc });
+          }}
           onToggleRoadmap={toggleRoadmap}
           onCopyTeam={(team) => void handleCopyTeam(team)}
         />
@@ -649,6 +667,7 @@ export function TeamBuilderPanel({
     return (
       <div
         className="hex-meta-card hex-comps-overlay-drawer hex-hud-interactive tb-overlay-drawer"
+        ref={drag.ref}
         style={{ left: drag.pos.x, top: drag.pos.y }}
       >
         {mainContent}

@@ -173,7 +173,11 @@ export function PositioningBoard({
         {items.length > 0 && (
           <div className="hex-cd-hex-items">
             {items.slice(0, 3).map((it, i) =>
-              it.icon ? <img key={i} src={it.icon} alt={it.name} title={it.name} /> : null
+              it.icon ? (
+                <GameTooltip key={i} data={{ title: it.name, icon: it.icon, description: it.desc }}>
+                  <img src={it.icon} alt={it.name} />
+                </GameTooltip>
+              ) : null
             )}
           </div>
         )}

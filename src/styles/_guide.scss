@@ -144,7 +144,8 @@
     strong { @include m.truncate; color: var(--accent); }
     > div {
       @include m.flex-row;
-      > img { width: 25px; height: 25px; border-radius: var(--radius-xs); }
+      > img, > .hex-tooltip-wrap > img { width: 25px; height: 25px; border-radius: var(--radius-xs); }
+      > .hex-tooltip-wrap { flex: none; }
       > span:first-of-type { @include m.truncate; }
     }
     .hex-recipe { margin-left: auto; img { width: 23px; height: 23px; } }

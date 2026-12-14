@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type ReactNode } from "react";
+import { useEffect, useState, useRef, type MouseEvent, type ReactNode } from "react";
 
 export interface TooltipItem {
   name: string;
@@ -58,11 +58,23 @@ export function GameTooltip({
     setPos(null);
   };
 
+  // A nested tooltip (e.g. a recipe component inside an item row) takes over: hide this one
+  // while the pointer is inside it, and come back when the pointer returns to our own area.
+  const handleOver = (e: MouseEvent) => {
+    const owner = (e.target as Element).closest(".hex-tooltip-wrap");
+    if (owner && owner !== triggerRef.current) {
+      if (pos) setPos(null);
+    } else if (!pos) {
+      handleEnter();
+    }
+  };
+
   return (
     <div
       ref={triggerRef}
       className="hex-tooltip-wrap"
       onMouseEnter={handleEnter}
+      onMouseOver={handleOver}
       onMouseLeave={handleLeave}
     >
       {children}

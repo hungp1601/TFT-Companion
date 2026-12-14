@@ -160,6 +160,17 @@ export function MatchRoundAugmentPanel({
       (o) => augment.pickedApiName && o.api_name.toLowerCase() === augment.pickedApiName.toLowerCase()
     );
 
+  const pickedTooltip = {
+    title: augment.pickedDisplayName ?? "",
+    subtitle:
+      locale === "vi" && augment.pickedNameEn && augment.pickedNameEn !== augment.pickedDisplayName
+        ? augment.pickedNameEn
+        : undefined,
+    icon: augment.pickedIcon,
+    tags: augment.rarity && augment.rarity !== "Unknown" ? [augment.rarity] : undefined,
+    description: (augment.pickedApiName && augmentDescs[augment.pickedApiName]) || undefined,
+  };
+
   return (
     <div className="rh-aug-panel">
       <div className="rh-aug-panel-head">
@@ -273,7 +284,9 @@ export function MatchRoundAugmentPanel({
             <span className="rh-aug-picked-check">
               <IconCheck />
             </span>
-            <strong>{augment.pickedDisplayName}</strong>
+            <GameTooltip data={pickedTooltip}>
+              <strong>{augment.pickedDisplayName}</strong>
+            </GameTooltip>
           </span>
           <span className="rh-aug-panel-meta">
             {t("aug.pickFromMatchHistory")}
@@ -285,12 +298,14 @@ export function MatchRoundAugmentPanel({
         augment.pickedDisplayName && (
           <div className="rh-aug-confirmed-only">
             <span className="rh-aug-option-main">
-              <AugmentIconBadge
-                iconUrl={augment.pickedIcon}
-                rarity={augment.rarity}
-                size="md"
-                alt={augment.pickedDisplayName}
-              />
+              <GameTooltip data={pickedTooltip}>
+                <AugmentIconBadge
+                  iconUrl={augment.pickedIcon}
+                  rarity={augment.rarity}
+                  size="md"
+                  alt={augment.pickedDisplayName}
+                />
+              </GameTooltip>
               <strong>{augment.pickedDisplayName}</strong>
               <span className="rh-aug-picked-check" aria-label={t("aug.picked2")}>
                 <IconCheck />

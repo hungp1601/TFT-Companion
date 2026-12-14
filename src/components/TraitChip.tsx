@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { tNow } from "../i18n";
 import { GameTooltip, type TooltipData } from "./GameTooltip";
-import { loadDDragonAssets, type TraitLookupMeta } from "./meta-comps/metaCompsUtils";
+import { loadDDragonAssets, stripTags, type TraitLookupMeta } from "./meta-comps/metaCompsUtils";
 import "../styles/team-builder.scss";
 
 /**
@@ -33,6 +33,11 @@ export function useTraitMeta(): Record<string, TraitLookupMeta> | null {
     };
   }, []);
   return meta;
+}
+
+/** Keep the DDragon text when the MetaTFT trait lookup has nothing for this trait. */
+export function withFallbackDesc(data: TooltipData, html?: string): TooltipData {
+  return data.description || !html ? data : { ...data, description: stripTags(html) || undefined };
 }
 
 /**

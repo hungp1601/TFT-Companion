@@ -6,7 +6,7 @@ import { GameTooltip } from "./GameTooltip";
 import { IconChevronDown } from "./icons";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { TraitChip, traitTooltipData } from "./TraitChip";
-import { hexAssetUrl, loadDDragonAssets, type DDragonAssets } from "./meta-comps/metaCompsUtils";
+import { hexAssetUrl, loadDDragonAssets, useMetaGamePatch, type DDragonAssets } from "./meta-comps/metaCompsUtils";
 
 const TRAIT_STATS_URL = "https://api-hc.metatft.com/tft-stat-api/traits?queue=1100";
 
@@ -61,6 +61,7 @@ function loadTraitStats(force = false): Promise<RawTraitStats> {
 export function MetaTraitsPanel() {
   const { t, tx, locale } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
+  const gamePatch = useMetaGamePatch();
   const [stats, setStats] = useState<RawTraitStats | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [search, setSearch] = useState("");
@@ -180,7 +181,7 @@ export function MetaTraitsPanel() {
     <section className="hex-meta-card">
       <MetaPanelHeader
         section="traits"
-        version={assets?.version}
+        version={gamePatch}
         search={search}
         onSearch={setSearch}
         onRefresh={() => setRefresh((n) => n + 1)}
@@ -287,6 +288,7 @@ export function MetaTraitsPanel() {
                             type="button"
                             className="hex-trait-toggle"
                             aria-label={`${name} (${r.minUnits})`}
+                            title={`${name} (${r.minUnits})`}
                             aria-expanded={open}
                           >
                             <IconChevronDown size={14} />
@@ -315,10 +317,12 @@ export function MetaTraitsPanel() {
                                 key={uId}
                                 data={{
                                   title: cName,
+                                  subtitle: assets?.championMeta[uId]?.role || undefined,
                                   badge: `${cost}g`,
                                   badgeColor: color,
                                   icon: url,
                                   tags: assets?.championMeta[uId]?.traits,
+                                  ability: assets?.abilities[uId],
                                 }}
                               >
                                 <div className="hex-pop-unit-circle" style={{ borderColor: color }}>
@@ -344,7 +348,17 @@ export function MetaTraitsPanel() {
                                 key={`${eff.minUnits}-${i}`}
                                 className={i === r.tierIdx ? "hex-trait-tier-current" : undefined}
                               >
-                                <TraitChip iconUrl={info?.icon} count={eff.minUnits} style={eff.style} />
+                                <TraitChip
+                                  iconUrl={info?.icon}
+                                  count={eff.minUnits}
+                                  style={eff.style}
+                                  tooltip={traitTooltipData({
+                                    name,
+                                    iconUrl: info?.icon,
+                                    count: eff.minUnits,
+                                    meta,
+                                  })}
+                                />
                                 <span>{eff.desc?.replace(/^\(\d+\)\s*/, "") || "—"}</span>
                               </li>
                             ))}

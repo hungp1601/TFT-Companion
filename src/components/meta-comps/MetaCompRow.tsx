@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useI18n } from "../../i18n";
 import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
 import { GameTooltip } from "../GameTooltip";
+import { traitTooltipData, withFallbackDesc } from "../TraitChip";
 import { IconCheck, IconChevronDown, IconCopy, IconPin } from "../icons";
 import { compItems } from "./guideUtils";
 import { MetaCompDetail } from "./MetaCompDetail";
@@ -9,7 +10,6 @@ import {
   cleanToken,
   getCompTier,
   hexAssetUrl,
-  stripTags,
   type DDragonAssets,
   type MetaComp,
 } from "./metaCompsUtils";
@@ -240,18 +240,17 @@ export function MetaCompRow({
                   ? hexAssetUrl(assets.version, "tft-trait", tAsset.image.full)
                   : null;
               const tName = tAsset?.name ?? cleanToken(tr.baseId);
-              const bpText = tr.breakpoints.length > 0 ? `(${tr.breakpoints.join(" / ")})` : undefined;
               return (
-                <GameTooltip
-                  key={idx}
-                  data={{
-                    title: tName,
-                    subtitle: bpText,
-                    badge: `${tr.activeCount}`,
-                    icon: imgUrl,
-                    description: tAsset?.description ? stripTags(tAsset.description) : undefined,
-                  }}
-                >
+                <GameTooltip key={idx} data={withFallbackDesc(
+                  traitTooltipData({
+                    name: tName,
+                    iconUrl: imgUrl,
+                    count: tr.activeCount,
+                    breakpoints: tr.breakpoints,
+                    meta: assets?.traitMeta[tr.baseId],
+                  }),
+                  tAsset?.description,
+                )}>
                   <span className={`hex-trait-chip ${traitStyleClass(tr.style)}`}>
                     {imgUrl && <img src={imgUrl} alt="" className="hex-trait-icon" loading="lazy" />}
                     <span>{tr.activeCount}</span>

@@ -82,6 +82,8 @@ pub struct SyncMetaResult {
     pub augments_synced: usize,
     pub items_synced: usize,
     pub tft_set: String,
+    /// In-game TFT patch of the synced stats (e.g. "19.1c"), when MetaTFT reported one.
+    pub game_patch: Option<String>,
     pub errors: Vec<String>,
 }
 

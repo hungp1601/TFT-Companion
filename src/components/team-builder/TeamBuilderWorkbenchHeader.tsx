@@ -58,7 +58,6 @@ export function ModeTabs({ enabledModes, mode, compact = false, onSwitchMode }: 
 interface OverlayHeaderProps {
   enabledModes: BuilderMode[];
   mode: WorkspaceMode;
-  dragging: boolean;
   onPointerDown: PointerEventHandler<HTMLDivElement>;
   onSwitchMode: (mode: WorkspaceMode) => void;
   onClose?: () => void;
@@ -67,7 +66,6 @@ interface OverlayHeaderProps {
 export function TeamBuilderOverlayHeader({
   enabledModes,
   mode,
-  dragging,
   onPointerDown,
   onSwitchMode,
   onClose,
@@ -75,7 +73,7 @@ export function TeamBuilderOverlayHeader({
   const { t } = useI18n();
   return (
     <div
-      className={`hex-meta-header hex-drag-handle tb-overlay-header ${dragging ? "hex-dragging" : ""}`}
+      className={"hex-meta-header hex-drag-handle tb-overlay-header"}
       onPointerDown={onPointerDown}
     >
       <div className="tb-overlay-title-row">

@@ -1,14 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ComponentFilter, ItemRecipe } from "./meta-comps/ItemRecipe";
 import { matchesRecipe } from "./meta-comps/guideUtils";
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
+import { usePersistentState } from "../hooks/usePersistentState";
 import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
-import { hexAssetUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
+import { hexAssetUrl, useDDragonAssets, useMetaGamePatch } from "./meta-comps/metaCompsUtils";
 
 export interface MetaItem {
   item_name: string;
@@ -38,8 +39,6 @@ function formatFreq(n: number): string {
   return String(n);
 }
 
-let savedOverlayItemsSearch = "";
-
 export function MetaItemsPanel({
   overlayMode = false,
   onClose,
@@ -50,15 +49,23 @@ export function MetaItemsPanel({
   const { t, tx, locale } = useI18n();
   const { rows: items, loadState, syncing, refresh, status } = useMetaRows("items", 200);
   const assets = useDDragonAssets();
-  const [parts, setParts] = useState<string[]>([]);
-  const [selectedType, setSelectedType] = useState<string>("All");
-  const [search, setSearch] = useState(() => (overlayMode ? savedOverlayItemsSearch : ""));
+  const gamePatch = useMetaGamePatch();
+  // The overlay drawer unmounts on close; keep its filters between openings.
+  const persist = (name: string) => (overlayMode ? `overlay.items.${name}` : null);
+  const [parts, setParts] = usePersistentState<string[]>(persist("parts"), [], Array.isArray);
+  const [selectedType, setSelectedType] = usePersistentState<string>(
+    persist("type"),
+    "All",
+    (v) => typeof v === "string" && (ITEM_TYPES as readonly string[]).includes(v)
+  );
+  const [search, setSearch] = usePersistentState<string>(
+    persist("search"),
+    "",
+    (v) => typeof v === "string"
+  );
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
-  const updateSearch = (value: string) => {
-    setSearch(value);
-    if (overlayMode) savedOverlayItemsSearch = value;
-  };
+  const updateSearch = (value: string) => setSearch(value);
 
   const resetFilters = () => {
     updateSearch("");
@@ -112,11 +119,12 @@ export function MetaItemsPanel({
           ? "hex-items-overlay-drawer hex-hud-interactive"
           : "hex-meta-card"
       }
+      ref={overlayMode ? drag.ref : undefined}
       style={overlayMode ? { left: drag.pos.x, top: drag.pos.y } : undefined}
     >
       <MetaPanelHeader
         section="items"
-        version={assets?.version}
+        version={gamePatch}
         search={search}
         onSearch={updateSearch}
         onRefresh={refresh}
@@ -267,6 +275,7 @@ export function MetaItemsPanel({
                                   icon: portraitUrl,
                                   tags: meta?.traits,
                                   description: tx(`Tướng phù hợp với ${displayName}`, `Best holder for ${displayName}`),
+                                  ability: assets?.abilities[uId],
                                 }}
                               >
                                 <div

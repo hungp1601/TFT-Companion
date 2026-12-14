@@ -4,6 +4,8 @@ import {
   LADDER_MAX_3COST,
   LADDER_MAX_4COST,
   LADDER_MAX_5COST,
+  rolldownProfile,
+  TeamBuilderDataset,
   UnitTier,
 } from "../../data/teamBuilderData";
 
@@ -86,6 +88,8 @@ export interface RemovalSuggestion {
   meetsGoal: boolean;
   /** Owned list after the removal, ready to re-solve with. */
   resultingIncludeIds: string[];
+  /** Best board found once these units are dropped, so the player can take it as-is. */
+  team: SolvedTeam | null;
 }
 
 export interface RoadmapStep {
@@ -104,6 +108,32 @@ export interface EvalResult {
   activeTraitCount: number;
   deficit: number;
   tierScore: number;
+}
+
+/**
+ * Cost limits the solver really uses at `input.level`: the player's own limits, tightened
+ * by the roll-down profile for that level (and the ladder caps in ladder mode). Units the
+ * player already locked in are always allowed, so a captured board never becomes unsolvable.
+ */
+export function levelCostBounds(dataset: TeamBuilderDataset, input: SolverInput): CostBounds {
+  const profile = rolldownProfile(input.level);
+  const ladder = input.mode === "ladder";
+  const locked = { 3: 0, 4: 0, 5: 0 };
+  for (const id of new Set([...input.carryIds, ...input.includeIds])) {
+    const cost = dataset.championById[id]?.cost ?? 0;
+    if (cost === 3) locked[3]++;
+    else if (cost === 4) locked[4]++;
+    else if (cost >= 5) locked[5]++;
+  }
+  const cap = (pair: [number, number], max: number, ladderMax: number | undefined, held: number) => {
+    const limit = Math.max(held, Math.min(max, ladder ? ladderMax ?? max : max));
+    return [Math.min(pair[0], limit), Math.min(pair[1], limit)] as [number, number];
+  };
+  return {
+    c3: cap(input.costBounds.c3, profile.max3, LADDER_MAX_3COST[input.level], locked[3]),
+    c4: cap(input.costBounds.c4, profile.max4, LADDER_MAX_4COST[input.level], locked[4]),
+    c5: cap(input.costBounds.c5, profile.max5, LADDER_MAX_5COST[input.level], locked[5]),
+  };
 }
 
 export function clampLadderCostBounds(bounds: CostBounds, level: number): CostBounds {

@@ -7,7 +7,7 @@ use super::matcher::invalidate_meta_cache;
 use super::parsers::{
     apply_metatft_comps_stats, infer_augment_rarity, parse_ddragon_augments,
     parse_metatft_augment_tiers_json, parse_metatft_comps_with_cluster_id,
-    parse_metatft_items_json,
+    parse_metatft_items_json, latest_metatft_patch,
 };
 use super::storage::{save_augment_tiers, save_augments_dict, save_meta_comps, save_meta_items};
 use super::{AugmentDictEntry, MetaComp, SyncMetaResult};
@@ -17,6 +17,8 @@ pub const METATFT_COMPS_URL: &str = "https://api-hc.metatft.com/tft-comps-api/co
 pub const METATFT_COMPS_STATS_URL: &str = "https://api-hc.metatft.com/tft-comps-api/comps_stats";
 pub const METATFT_ITEMS_URL: &str = "https://api-hc.metatft.com/tft-stat-api/items?queue=1100";
 pub const METATFT_AUGMENT_TIERS_URL: &str = "https://api-hc.metatft.com/tft-stat-api/augments_tiers";
+/// `app_settings` key holding the newest in-game TFT patch seen in MetaTFT stats.
+pub const META_GAME_PATCH_KEY: &str = "meta_game_patch";
 pub const DDRAGON_VERSIONS_URL: &str = "https://ddragon.leagueoflegends.com/api/versions.json";
 
 static META_SYNC_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -91,6 +93,7 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
     let mut augments_synced = 0usize;
     let mut items_synced = 0usize;
     let mut tft_set = String::from("Unknown");
+    let mut game_patch: Option<String> = None;
     let mut parsed_comps: Vec<MetaComp> = Vec::new();
 
     // Step 1: Fetch MetaTFT comps_data + MetaTFT items + Data Dragon latest version in parallel
@@ -201,7 +204,10 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
     // Process MetaTFT items tier list + enrich Artifacts/items missing popular_units via item_detail
     match items_res {
         Ok(resp) if resp.status().is_success() => match resp.text().await {
-            Ok(body) => match parse_metatft_items_json(&body, &parsed_comps) {
+            Ok(body) => match {
+                game_patch = latest_metatft_patch(&body);
+                parse_metatft_items_json(&body, &parsed_comps)
+            } {
                 Ok(mut items) => {
                     for it in &mut items {
                         if let Some((n_en, _, _)) = dd_item_en.get(&it.item_name) {
@@ -359,10 +365,19 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
 
     invalidate_meta_cache();
 
+    if let Some(patch) = &game_patch {
+        if let Ok(db) = conn.lock() {
+            if let Err(e) = crate::db::set_setting(&db, META_GAME_PATCH_KEY, patch) {
+                errors.push(format!("Save game patch failed: {}", e));
+            }
+        }
+    }
+    let patch_label = game_patch.clone().unwrap_or_else(|| dd_version.clone());
+
     hlog!(
         "Meta sync complete — set={}, patch={}, comps={}, augments={}, tiers={}, errors={}",
         tft_set,
-        dd_version,
+        patch_label,
         comps_synced,
         augments_synced,
         tiers_synced,
@@ -373,7 +388,8 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
         comps_synced,
         augments_synced,
         items_synced,
-        tft_set: format!("{} (Patch {})", tft_set, dd_version),
+        tft_set: format!("{} (Patch {})", tft_set, patch_label),
+        game_patch,
         errors,
     }
 }

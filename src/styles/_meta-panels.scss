@@ -899,6 +899,7 @@
   gap: 1px;
   z-index: 2;
   pointer-events: none;
+  .hex-tooltip-wrap { pointer-events: auto; }
   img {
     width: 13px;
     height: 13px;
@@ -1013,13 +1014,12 @@
 }
 // MetaTFT fallback icons are magenta masks on black. Riot's Set 19 icons are pale line-art on
 // a dark tile, so drop the colour to get the same look and mark the rarity with a thin ring.
-.hex-ca-masked {
-  filter: grayscale(1) brightness(1.5) contrast(1.1);
-  border-radius: 4px;
-}
-.hex-ca-masked-silver { box-shadow: 0 0 0 1px #8e9aaa; }
-.hex-ca-masked-gold { box-shadow: 0 0 0 1px #e0a85a; }
-.hex-ca-masked-prismatic { box-shadow: 0 0 0 1px #c9a6ff; }
+// MetaTFT ships some augment icons as magenta masks and tints them per rarity on its site.
+// Recolour the same way: drop the magenta, then shift to the rarity's hue.
+.hex-ca-masked { border-radius: 4px; filter: grayscale(1) brightness(1.45) contrast(1.1); }
+.hex-ca-masked-silver { filter: grayscale(1) sepia(.45) hue-rotate(140deg) saturate(1.1) brightness(1.3) contrast(1.05); }
+.hex-ca-masked-gold { filter: grayscale(1) sepia(1) saturate(2.4) hue-rotate(4deg) brightness(1.35) contrast(1.05); }
+.hex-ca-masked-prismatic { filter: hue-rotate(-40deg) saturate(.45) brightness(1.6) contrast(1.05); }
 
 // ── In-game overlay variant: board | guide side by side, level boards collapsed ──
 .hex-cd-overlay {
@@ -1060,6 +1060,8 @@
 }
 .hex-ca-compact .hex-ca-group { flex-direction: row; align-items: center; gap: 8px; }
 .hex-ca-compact .hex-ca-label { min-width: 74px; }
+.hex-ca-compact .hex-ca-general { gap: 6px 12px; min-width: 0; }
+.hex-ca-compact .hex-ca-row { min-width: 0; }
 
 // ── Traits table ─────────────────────────────────────────────────────────
 .hex-traits-table-wrap { max-height: calc(100vh - 260px); }

@@ -176,7 +176,7 @@ export function ProfileTab({
                 onPlayerResolved(resolved, resolved.platform || activePlatform);
               } catch (err) {
                 if (reqId !== inspectReqRef.current) return;
-                onError(`Inspect player failed: ${err}`);
+                onError(t("error.inspectPlayer", { err: String(err) }));
               }
             }}
           />

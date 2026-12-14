@@ -1,6 +1,7 @@
 import { tNow } from "../../i18n";
 import { ChampionTile } from "../ChampionTile";
 import { GameTooltip } from "../GameTooltip";
+import { traitTooltipData, withFallbackDesc } from "../TraitChip";
 import { type MatchRoundSession } from "../MatchRoundDetail";
 import { hexAssetUrl, type DDragonAssets } from "../MetaCompsPanel";
 export { placementColor } from "../../styles/colorTokens";
@@ -288,12 +289,15 @@ export function TraitStrip({
         return (
           <GameTooltip
             key={tr.name}
-            data={{
-              title: tName,
-              badge: `${tr.num_units}`,
-              icon: imgUrl,
-              description: tAsset?.description ? stripTags(tAsset.description) : undefined,
-            }}
+            data={withFallbackDesc(
+              traitTooltipData({
+                name: tName,
+                iconUrl: imgUrl,
+                count: tr.num_units,
+                meta: assets?.traitMeta[tr.name],
+              }),
+              tAsset?.description,
+            )}
           >
             <span className={`hex-trait-chip ${traitStyleClass(tr.style)}`}>
               {imgUrl ? (
@@ -361,6 +365,7 @@ export function MatchUnitsRow({
               assets && iAsset?.image?.full
                 ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
                 : null,
+            description: assets?.itemDescs[id],
           };
         });
 

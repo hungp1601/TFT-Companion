@@ -6,6 +6,7 @@ import { RankingsTab } from "./components/app/RankingsTab";
 import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useTheme } from "./hooks/useTheme";
+import { tNow } from "./i18n";
 import { isTeamBuilderEnabled } from "./config/features";
 import {
   FOLLOWED_LS_KEY,
@@ -128,7 +129,7 @@ function App() {
       await tauriInvoke<any>("refresh_matches", { count: 20 });
       setRefreshCounter((c) => c + 1);
     } catch (err) {
-      setError(`Refresh error: ${err}`);
+      setError(tNow("error.refresh", { err: String(err) }));
     } finally {
       setRefreshLoading(false);
     }
@@ -175,7 +176,7 @@ function App() {
       }
       setFollowedProfile(saved);
     } catch (err) {
-      setError(`Follow failed: ${err}`);
+      setError(tNow("error.follow", { err: String(err) }));
     } finally {
       setFollowBusy(false);
     }
@@ -191,7 +192,7 @@ function App() {
       }
       setFollowedProfile(null);
     } catch (err) {
-      setError(`Unfollow failed: ${err}`);
+      setError(tNow("error.unfollow", { err: String(err) }));
     } finally {
       setFollowBusy(false);
     }
@@ -210,7 +211,7 @@ function App() {
       setError(null);
       void handleRefreshMatches();
     } catch (err) {
-      setError(`Failed to load followed profile: ${err}`);
+      setError(tNow("error.loadFollowed", { err: String(err) }));
     }
   }, [handleRefreshMatches]);
 

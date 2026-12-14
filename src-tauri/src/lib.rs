@@ -429,6 +429,7 @@ pub fn run() {
             commands::log_error,
             commands::request_account_deletion,
             commands::sync_meta_data,
+            commands::get_meta_game_patch,
             commands::get_meta_comps,
             commands::get_meta_items,
             commands::get_meta_augments,

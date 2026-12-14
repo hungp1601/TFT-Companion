@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import { isTauri } from "../utils/tauri";
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -259,6 +260,7 @@ export function UpdateBadge({
   update: UpdateInfo;
   onOpenSettings?: () => void;
 }) {
+  const { t } = useI18n();
   if (!update.available || (update.dismissed && !update.downloading)) {
     return null;
   }
@@ -279,14 +281,14 @@ export function UpdateBadge({
         disabled={update.downloading}
       >
         {update.downloading
-          ? `⬇ Updating v${update.version}${update.progress != null ? ` (${update.progress}%)` : "..."}`
-          : `⬇ v${update.version} available`}
+          ? `⬇ ${t("update.badgeUpdating", { version: update.version })}${update.progress != null ? ` (${update.progress}%)` : "..."}`
+          : `⬇ ${t("update.badgeAvailable", { version: update.version })}`}
       </button>
       {!update.downloading && (
         <button
           type="button"
           className="hex-update-badge-close"
-          aria-label="Dismiss update notice"
+          aria-label={t("update.dismiss")}
           onClick={update.dismiss}
         >
           ×

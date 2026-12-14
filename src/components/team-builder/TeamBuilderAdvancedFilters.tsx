@@ -1,3 +1,4 @@
+import { rolldownProfile } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
 import { CostBounds, UnlockFilter } from "../../utils/teamBuilderSolver";
 import { Stepper } from "./teamBuilderControls";
@@ -9,6 +10,8 @@ interface TeamBuilderAdvancedFiltersProps {
   unlockFilter: UnlockFilter;
   forceJazz: 0 | 2 | 3 | 4;
   costBounds: CostBounds;
+  /** Board level: the roll-down caps shown under the cost limits. */
+  level: number;
   onMinTankChange: (v: number) => void;
   onMinDameChange: (v: number) => void;
   onKdaStarsChange: (v: 1 | 2 | 3) => void;
@@ -24,6 +27,7 @@ export function TeamBuilderAdvancedFilters({
   unlockFilter,
   forceJazz,
   costBounds,
+  level,
   onMinTankChange,
   onMinDameChange,
   onKdaStarsChange,
@@ -115,6 +119,20 @@ export function TeamBuilderAdvancedFilters({
           <div className="tb-adv-group-title">
             <span>{t("tb.advCostLimits")}</span>
           </div>
+          {(() => {
+            const p = rolldownProfile(level);
+            return (
+              <p className="tb-hint-text tb-rolldown-hint">
+                {t("tb.rolldownHint", {
+                  level,
+                  max3: p.max3 >= 9 ? "∞" : p.max3,
+                  max4: p.max4,
+                  max5: p.max5,
+                  carry: p.carryMaxCost,
+                })}
+              </p>
+            );
+          })()}
           <div className="tb-adv-rows">
             {(
               [

@@ -4,6 +4,7 @@ import { useShopMatches } from "../../hooks/useShopMatches";
 import { useStageContext } from "../../hooks/useStageContext";
 import { useI18n } from "../../i18n";
 import { handleTabKeyDown } from "../app/handleTabKeyDown";
+import { GameTooltip } from "../GameTooltip";
 import { IconChevronDown, IconClose, IconGrid, IconPin, IconStar } from "../icons";
 import { CompAugments } from "./CompAugments";
 import { PositioningBoard, useCompDetails } from "./MetaCompDetail";
@@ -37,6 +38,7 @@ export function PinnedComp({ comp, failed, hidden, expanded, onExpand, onClose, 
     <aside
       hidden={hidden}
       className="hex-pinned-comp"
+      ref={drag.ref}
       aria-label={t("comps.pinned")}
       style={{
         left: drag.pos.x,
@@ -238,7 +240,15 @@ function Builds({ comp, assets, unitItems }: {
         const name = item?.name ?? cleanToken(id);
         return (
           <div key={index}>
-            {assets && item?.image?.full && <img alt="" src={hexAssetUrl(assets.version, "tft-item", item.image.full)} />}
+            {assets && item?.image?.full && (
+              <GameTooltip data={{
+                title: name,
+                icon: hexAssetUrl(assets.version, "tft-item", item.image.full),
+                description: assets.itemDescs[id],
+              }}>
+                <img alt={name} src={hexAssetUrl(assets.version, "tft-item", item.image.full)} />
+              </GameTooltip>
+            )}
             <span title={name}>{name}</span>
             {assets && <ItemRecipe item={id} assets={assets} />}
           </div>

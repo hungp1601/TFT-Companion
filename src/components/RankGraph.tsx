@@ -276,11 +276,11 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-primary)" }}>
-            {mode === "lp" ? "Rank & LP Graph" : "Placement Trend"}
+            {mode === "lp" ? t("chart.rankLpTitle") : t("chart.placementTrendTitle")}
           </span>
           {mode === "lp" && !hasExactLp && (
             <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              (est.)
+              {t("chart.estimatedShort")}
             </span>
           )}
           {mode === "lp" && (

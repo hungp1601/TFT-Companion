@@ -617,6 +617,7 @@
   border-bottom: 1px solid var(--border-subtle);
   min-width: 0;
 }
+.rh-dmg-row > .hex-tooltip-wrap { flex-shrink: 0; }
 .rh-dmg-row-top .rh-dmg-bar-fill { background: var(--accent); }
 .rh-dmg-icon {
   flex-shrink: 0;

@@ -12,6 +12,11 @@ import {
   type SwapSuggestion,
 } from "../../utils/teamBuilderSolver";
 
+/** Identity of a solve request, to tell whether shown results still match the filters. */
+export function solverInputKey(req: SolverInput): string {
+  return JSON.stringify(req);
+}
+
 /**
  * Runs the solver off the click handler (a short timeout lets "solving" paint first) and builds
  * level roadmaps on demand. A newer solve or a reset invalidates any pending one.
@@ -27,6 +32,8 @@ export function useTeamBuilderSolve(
   const [removalsLoading, setRemovalsLoading] = useState(false);
   const [roadmaps, setRoadmaps] = useState<Record<string, RoadmapStep[]>>({});
   const [openRoadmapId, setOpenRoadmapId] = useState<string | null>(null);
+  /** Key of the input the shown results were built from. */
+  const [solvedKey, setSolvedKey] = useState<string | null>(null);
 
   const solveTimerRef = useRef<number | null>(null);
   const roadmapTimerRef = useRef<number | null>(null);
@@ -57,6 +64,7 @@ export function useTeamBuilderSolve(
     clearTimers();
     setSolving(false);
     setResults(null);
+    setSolvedKey(null);
     setSwaps([]);
     setRemovals(null);
     setRemovalsLoading(false);
@@ -83,6 +91,7 @@ export function useTeamBuilderSolve(
       if (gen !== solveGenRef.current) return;
       lastSolvedInputRef.current = req;
       setResults(solved);
+      setSolvedKey(solverInputKey(req));
       setSwaps(swapList);
       setSolving(false);
 
@@ -127,6 +136,7 @@ export function useTeamBuilderSolve(
   return {
     solving,
     results,
+    solvedKey,
     swaps,
     removals,
     removalsLoading,

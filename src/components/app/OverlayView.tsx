@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isTeamBuilderEnabled } from "../../config/features";
 import { UpdateBadge, type UpdateInfo } from "../../hooks/useAppUpdater";
-import { useDraggable } from "../../hooks/useDraggable";
+import { OVERLAY_DRAG_EVENT, useDraggable } from "../../hooks/useDraggable";
 import { useI18n } from "../../i18n";
 import { AugmentTierOverlay } from "../AugmentTierOverlay";
 import { LobbyOverlayPanel } from "../LobbyOverlayPanel";
@@ -54,7 +54,6 @@ export function OverlayView({
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const activeTrigger = useRef<HTMLButtonElement>(null);
   const builderEnabled = isTeamBuilderEnabled();
-  const [overlayDragging, setOverlayDragging] = useState(false);
 
   const pillDrag = useDraggable(true, { x: 14, y: 6 });
   const pillPosRef = useRef(pillDrag.pos);
@@ -70,23 +69,15 @@ export function OverlayView({
     setDrawer(null);
   }
 
-  useEffect(() => {
-    if (!inTauri) return;
-    const onDragEvent = (e: Event) => {
-      const detail = (e as CustomEvent<{ dragging?: boolean }>).detail;
-      setOverlayDragging(Boolean(detail?.dragging));
-    };
-    window.addEventListener("hex-overlay-drag", onDragEvent);
-    return () => window.removeEventListener("hex-overlay-drag", onDragEvent);
-  }, [inTauri]);
-
   // Sync overlay hit-test area to exact interactive HUD element bounds so
   // transparent areas outside the pill bar & open drawers stay click-through.
   useEffect(() => {
     if (!inTauri) return;
 
+    // Drags are tracked in a ref (not state) so starting one does not re-render every drawer.
+    let dragging = false;
     const sendHitRects = () => {
-      if (overlayDragging || pillDrag.dragging) {
+      if (dragging) {
         const dragKey = `drag:${anyOverlayDrawerOpen ? 1 : 0}`;
         if (lastHitRectsKeyRef.current === dragKey) return;
         lastHitRectsKeyRef.current = dragKey;
@@ -179,7 +170,15 @@ export function OverlayView({
 
     const onResize = () => scheduleSync(false);
     window.addEventListener("resize", onResize);
+    const onDragEvent = (e: Event) => {
+      dragging = Boolean((e as CustomEvent<{ dragging?: boolean }>).detail?.dragging);
+      // Released panels changed position: measure them again right away.
+      if (!dragging) lastHitRectsKeyRef.current = "";
+      sendHitRects();
+    };
+    window.addEventListener(OVERLAY_DRAG_EVENT, onDragEvent);
     return () => {
+      window.removeEventListener(OVERLAY_DRAG_EVENT, onDragEvent);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       resizeObs?.disconnect();
       mutObs?.disconnect();
@@ -189,8 +188,6 @@ export function OverlayView({
     inTauri,
     anyOverlayDrawerOpen,
     drawer,
-    overlayDragging,
-    pillDrag.dragging,
   ]);
 
   // Recover overlay keyboard focus whenever user clicks any search/input inside overlay after clicking outside
@@ -218,7 +215,6 @@ export function OverlayView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOverlayDragging(false);
         closeDrawer();
       }
     };
@@ -229,15 +225,14 @@ export function OverlayView({
   return (
     <div className="app-container overlay-view">
       <div
-        className={`hex-overlay-pillbar hex-hud-interactive hex-drag-handle ${
-          pillDrag.dragging ? "hex-dragging" : ""
-        }`}
+        className="hex-overlay-pillbar hex-hud-interactive hex-drag-handle"
         style={{
           left: pillDrag.pos.x,
           top: pillDrag.pos.y,
           // The shared drag hook keeps only 160px on screen. Keep the last button reachable too.
           transform: `translateX(min(0px, calc(100vw - ${pillDrag.pos.x}px - 100%)))`,
         }}
+        ref={pillDrag.ref}
         role="group"
         aria-label={t("action.dragBarTip")}
         onPointerDown={pillDrag.onPointerDown}

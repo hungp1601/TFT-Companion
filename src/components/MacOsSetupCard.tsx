@@ -315,7 +315,7 @@ export function MacOsSetupCard() {
             <div className="hex-macos-import">
               <textarea
                 rows={4}
-                aria-label="Curated Augment Tier JSON"
+                aria-label={t("settings.tierJsonLabel")}
                 className="hex-macos-textarea"
                 placeholder='[{"api_name":"DA_PortableForge","tier":"S","stage_2_1":"S","category":"Item","notes":"BIS Artifact"}]'
                 value={tierJson}

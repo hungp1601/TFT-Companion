@@ -69,3 +69,17 @@ fn test_infer_augment_rarity_token_boundary() {
     assert_eq!(parsers::infer_augment_rarity("TFT_Augment_CyberneticImplants_II", ""), "Gold");
     assert_eq!(parsers::infer_augment_rarity("TFT_Augment_CyberneticImplants_III", ""), "Prismatic");
 }
+
+#[test]
+fn latest_metatft_patch_picks_newest_b_patch() {
+    let raw = r#"{"games":[
+        {"patch":"18.7","b_patch_version":"","count":4576},
+        {"patch":"19.1","b_patch_version":"b","count":12617080},
+        {"patch":"19.1","b_patch_version":"c","count":31064300}
+    ]}"#;
+    assert_eq!(latest_metatft_patch(raw).as_deref(), Some("19.1c"));
+    // Numeric compare: 19.10 is newer than 19.9.
+    let raw = r#"{"games":[{"patch":"19.10","b_patch_version":""},{"patch":"19.9","b_patch_version":"b"}]}"#;
+    assert_eq!(latest_metatft_patch(raw).as_deref(), Some("19.10"));
+    assert_eq!(latest_metatft_patch(r#"{"results":[]}"#), None);
+}

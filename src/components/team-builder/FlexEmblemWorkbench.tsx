@@ -1,19 +1,16 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { usePersistentState } from "../../hooks/usePersistentState";
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
 import type { BuilderMode } from "../../utils/teamBuilderSolver";
-import { FLEX_LEVELS, type CarryType, type FlexInput } from "../../utils/flexEmblemSolver";
+import { FLEX_DEFAULT_LEVEL, FLEX_LEVELS, flexInputKey, type CarryType, type FlexInput } from "../../utils/flexEmblemSolver";
 import { FlexEmblemResults } from "./FlexEmblemResults";
-import { IconReset } from "./teamBuilderControls";
+import { IconReset, IconSearchGrid } from "./teamBuilderControls";
 import { TeamBuilderEmblemBar } from "./TeamBuilderEmblemBar";
 import { ModeTabs, type WorkspaceMode } from "./TeamBuilderWorkbenchHeader";
 import { useFlexEmblemSolve } from "./useFlexEmblemSolve";
 
 const MAX_EMBLEMS = 8;
-
-// Survive switching modes / tabs within the session.
-let savedLevels: number[] = [];
-let savedCarry: CarryType = "any";
 
 interface FlexEmblemWorkbenchProps {
   dataset: TeamBuilderDataset;
@@ -53,26 +50,23 @@ export function FlexEmblemWorkbench({
   onResetFilters,
 }: FlexEmblemWorkbenchProps) {
   const { t } = useI18n();
-  const [levels, setLevelsState] = useState<number[]>(savedLevels);
-  const [carryType, setCarryState] = useState<CarryType>(savedCarry);
-
-  const setLevels = (next: number[]) => {
-    savedLevels = next;
-    setLevelsState(next);
-  };
-  const setCarry = (next: CarryType) => {
-    savedCarry = next;
-    setCarryState(next);
-  };
+  // Saved per view so they survive mode switches, closing the overlay and restarts.
+  const persist = (name: string) => `${overlayMode ? "overlay" : "dashboard"}.tb.flex.${name}`;
+  // One level at a time, like the other builder modes.
+  const [level, setLevel] = usePersistentState<number>(persist("level"), FLEX_DEFAULT_LEVEL, (v) =>
+    (FLEX_LEVELS as readonly number[]).includes(v as number)
+  );
+  const levels = useMemo(() => [level], [level]);
+  const [carryType, setCarry] = usePersistentState<CarryType>(persist("carry"), "any");
 
   const input = useMemo<FlexInput>(
     () => ({ emblemTraitIds, levels, carryType, includeIds, carryIds, excludeIds }),
     [emblemTraitIds, levels, carryType, includeIds, carryIds, excludeIds]
   );
-  const { results, solving, metaComps } = useFlexEmblemSolve(dataset, input);
-
-  const toggleLevel = (lv: number) =>
-    setLevels(levels.includes(lv) ? levels.filter((x) => x !== lv) : [...levels, lv].sort((a, b) => a - b));
+  // Solve only when "Build Team" is pressed; later filter changes mark the results stale.
+  const [submitted, setSubmitted] = useState<FlexInput | null>(null);
+  const { results, solving, metaComps } = useFlexEmblemSolve(dataset, submitted);
+  const stale = submitted !== null && flexInputKey(submitted) !== flexInputKey(input);
 
   return (
     <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
@@ -91,22 +85,15 @@ export function FlexEmblemWorkbench({
         )}
 
         <div className="tb-action-bar">
-          <div className="tb-level-strip" role="group" aria-label={t("flex.levelLabel")}>
-            <button
-              type="button"
-              aria-pressed={levels.length === 0}
-              className={`tb-level-btn ${levels.length === 0 ? "tb-level-btn-active" : ""}`}
-              onClick={() => setLevels([])}
-            >
-              {t("flex.allLevels")}
-            </button>
+          <div className="tb-level-strip" role="radiogroup" aria-label={t("flex.levelLabel")}>
             {FLEX_LEVELS.map((lv) => (
               <button
                 key={lv}
                 type="button"
-                aria-pressed={levels.includes(lv)}
-                className={`tb-level-btn ${levels.includes(lv) ? "tb-level-btn-active" : ""}`}
-                onClick={() => toggleLevel(lv)}
+                role="radio"
+                aria-checked={level === lv}
+                className={`tb-level-btn ${level === lv ? "tb-level-btn-active" : ""}`}
+                onClick={() => setLevel(lv)}
               >
                 Lv.{lv}
               </button>
@@ -136,20 +123,30 @@ export function FlexEmblemWorkbench({
             </div>
           </div>
 
-          <div className="tb-rail-solve-row">
+          <div className="tb-rail-solve-row tb-build-actions">
             <button
               type="button"
               className="tb-btn tb-btn-ghost"
               onClick={() => {
-                setLevels([]);
+                setLevel(FLEX_DEFAULT_LEVEL);
                 setCarry("any");
                 onClearEmblems();
                 onResetFilters?.();
+                setSubmitted(null);
               }}
               title={t("flex.reset")}
               aria-label={t("flex.reset")}
             >
               <IconReset />
+            </button>
+            <button
+              type="button"
+              className="tb-btn tb-btn-primary"
+              disabled={solving && !stale}
+              onClick={() => setSubmitted(input)}
+            >
+              <IconSearchGrid />
+              <span>{solving ? t("tb.solving") : t("tb.buildTeam")}</span>
             </button>
           </div>
         </div>
@@ -171,6 +168,7 @@ export function FlexEmblemWorkbench({
         dataset={dataset}
         results={results}
         solving={solving}
+        stale={stale}
         hasMetaComps={(metaComps?.length ?? 0) > 0}
         onCopyUnits={onCopyUnits}
       />

@@ -67,6 +67,7 @@ export function MetaAugmentsPanel({
           ? "hex-augments-overlay-drawer hex-hud-interactive"
           : "hex-meta-card"
       }
+      ref={overlayMode ? drag.ref : undefined}
       style={overlayMode ? { left: drag.pos.x, top: drag.pos.y } : undefined}
     >
       <MetaPanelHeader

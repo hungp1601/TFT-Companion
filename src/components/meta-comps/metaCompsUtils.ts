@@ -24,6 +24,8 @@ export interface SyncMetaResult {
   comps_synced: number;
   augments_synced: number;
   tft_set: string;
+  /** In-game TFT patch of the synced stats, e.g. "19.1c". */
+  game_patch?: string | null;
   errors: string[];
 }
 
@@ -138,6 +140,40 @@ export function toCachedCdnUrl(url?: string | null): string | null {
 export async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
+}
+
+// In-game TFT patch of the meta stats ("19.1c"). Not the Data Dragon version: that one follows
+// the League client ("16.24.1") and only addresses image/data files.
+let gamePatch: string | undefined;
+let gamePatchRequested = false;
+const gamePatchListeners = new Set<(patch: string) => void>();
+
+export function setMetaGamePatch(patch?: string | null) {
+  if (!patch || patch === gamePatch) return;
+  gamePatch = patch;
+  gamePatchListeners.forEach((listener) => listener(patch));
+}
+
+export function useMetaGamePatch(): string | undefined {
+  const [patch, setPatch] = useState(gamePatch);
+  useEffect(() => {
+    gamePatchListeners.add(setPatch);
+    if (gamePatch) setPatch(gamePatch);
+    if (!gamePatchRequested && isTauri()) {
+      gamePatchRequested = true;
+      invokeCmd<string | null>("get_meta_game_patch").then(setMetaGamePatch).catch(() => {
+        gamePatchRequested = false;
+      });
+      // Background syncs (startup and periodic) report through this event.
+      void import("@tauri-apps/api/event")
+        .then(({ listen }) => listen<SyncMetaResult>("meta-data-synced", ({ payload }) => setMetaGamePatch(payload.game_patch)))
+        .catch(() => undefined);
+    }
+    return () => {
+      gamePatchListeners.delete(setPatch);
+    };
+  }, []);
+  return patch;
 }
 
 // Module-level cache so Set 19 DDragon assets are fetched only once per session

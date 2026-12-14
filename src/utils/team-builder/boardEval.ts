@@ -1,5 +1,6 @@
 import {
   BuilderChampion,
+  rolldownProfile,
   STRENGTH_PENALTY_MAX_4COST,
   STRENGTH_PENALTY_MAX_5COST,
   TeamBuilderDataset,
@@ -21,6 +22,13 @@ const TRAIT_TIER_WEIGHTS = [1.0, 2.4, 3.8, 5.5, 7.0];
 const SCALING_EXTRA_WEIGHT = 1.0;
 const CARRY_COST_BONUS = [0, 0, 0.5, 2.0, 5.0, 7.0];
 const JAZZ_TIER_MULT = [0.9, 1.4, 1.9];
+/**
+ * Objective cost of a unit priced above what the level's roll-down can 2-star: it will sit
+ * at 1 star. Damage dealers pay more since a 1-star carry does not carry. Both stay below
+ * the value of one active trait (10), so a pricey unit is still picked when it adds a trait.
+ */
+const OVER_ROLLDOWN_PENALTY = 1.5;
+const OVER_ROLLDOWN_CARRY_PENALTY = 3.5;
 const COST_CURVE = [
   0,
   1,
@@ -75,6 +83,8 @@ export interface FastEvalCtx {
   unlockOnly: boolean;
   max4: number;
   max5: number;
+  /** Most expensive unit the level's roll-down can realistically 2-star. */
+  carryMaxCost: number;
 }
 
 export function createFastEvalCtx(
@@ -135,6 +145,7 @@ export function createFastEvalCtx(
       unlockOnly: input.unlockFilter === "unlock_only",
       max4: STRENGTH_PENALTY_MAX_4COST[input.level] ?? 5,
       max5: STRENGTH_PENALTY_MAX_5COST[input.level] ?? 2,
+      carryMaxCost: rolldownProfile(input.level).carryMaxCost,
     },
     traitIndexMap,
   };
@@ -209,9 +220,14 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
   let weightedTierSum = 0;
   let weightTotal = 0;
   let keptPreferred = 0;
+  let overRolldown = 0;
+  let overRolldownCarry = 0;
+  const carryMaxCost = ctx.carryMaxCost;
 
   for (let i = 0; i < board.length; i++) {
     const u = board[i];
+    const overBudget = u.cost > carryMaxCost;
+    if (overBudget) overRolldown++;
     if (u.isTank) {
       tankCount++;
       if (u.isHighTank) highCostTankCount++;
@@ -219,7 +235,9 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     }
     if (u.isDame) {
       dameCount++;
-      if (u.cost >= maxDameCost) {
+      // Only a carry the roll-down can 2-star earns the carry bonus.
+      if (overBudget) overRolldownCarry++;
+      else if (u.cost >= maxDameCost) {
         secondDameCost = maxDameCost;
         maxDameCost = u.cost;
       } else if (u.cost > secondDameCost) {
@@ -309,6 +327,8 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
   if (c4 > ctx.max4) rawStrength -= (c4 - ctx.max4) * 3.0;
   if (c5 > ctx.max5) rawStrength -= (c5 - ctx.max5) * 6.0;
   rawStrength -= unlockCount * 1.5;
+  const rolldownPenalty =
+    overRolldown * OVER_ROLLDOWN_PENALTY + overRolldownCarry * OVER_ROLLDOWN_CARRY_PENALTY;
 
   const tierScore = weightTotal > 0 ? weightedTierSum / weightTotal : 50;
   const tierBonus = (tierScore - 50) * 0.12;
@@ -317,13 +337,15 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
       ? ctx.targetTraits - activeTraitCount
       : 0;
   const objective = ctx.isCollabMode
-    ? rawStrength + activeTraitCount * 1.5 + tierBonus * 2.2 - deficit * 12 + keptPreferred * 4
+    ? rawStrength + activeTraitCount * 1.5 + tierBonus * 2.2 - deficit * 12 + keptPreferred * 4 -
+      rolldownPenalty
     : activeTraitCount * 10 +
       rawStrength * 0.25 +
       tierBonus -
       deficit * 12 -
       targetShortfall * 25 +
-      keptPreferred * 4;
+      keptPreferred * 4 -
+      rolldownPenalty;
 
   return {
     objective,

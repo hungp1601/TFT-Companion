@@ -114,6 +114,8 @@ export const STRENGTH_PENALTY_MAX_5COST: Record<number, number> = {
   10: 4,
 };
 
+export { ROLLDOWN_PROFILE, rolldownProfile, type RolldownProfile } from "./rolldown";
+
 export const LADDER_MAX_3COST: Record<number, number> = {
   3: 0,
   4: 1,
