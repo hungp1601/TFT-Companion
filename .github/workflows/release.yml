@@ -121,8 +121,6 @@ jobs:
           releaseBody: |
             ## HexForge Companion v__VERSION__ (macOS)
 
-            ${{ steps.notes.outputs.body }}
-
             ### Download
             - **macOS (Apple Silicon `aarch64`)**: `HexForge.Companion___VERSION___aarch64.dmg`
 
@@ -136,6 +134,8 @@ jobs:
             2. Run `xattr -cr "/Applications/HexForge Companion.app"` in Terminal before first launch.
             3. Grant **Screen Recording** permission in **System Settings → Privacy & Security → Screen & System Audio Recording** for on-device Augment/Armory OCR.
             4. See [docs/INSTALL_MACOS.md](https://github.com/hungp1601/TFT-Companion/blob/main/docs/INSTALL_MACOS.md) for Homebrew Cask and full instructions.
+
+            ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           args: ${{ steps.build_args.outputs.args }}
