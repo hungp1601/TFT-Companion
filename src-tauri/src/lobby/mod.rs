@@ -12,7 +12,7 @@ use crate::hlog;
 
 pub use lcu::{detect_lcu_current_player, LocalClientPlayer};
 pub use metatft::parse_previous_season;
-pub use tft_log::tft_log_left_game_since;
+pub use tft_log::{standalone_match_state, tft_log_left_game_since};
 
 #[cfg(test)]
 #[allow(unused_imports)]

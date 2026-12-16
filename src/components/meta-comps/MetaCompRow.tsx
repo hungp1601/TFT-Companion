@@ -13,6 +13,7 @@ import {
   type DDragonAssets,
   type MetaComp,
 } from "./metaCompsUtils";
+import { scrollIntoViewSmooth } from "../OverlayScroll";
 
 interface MetaCompRowProps {
   comp: MetaComp;
@@ -202,7 +203,7 @@ export function MetaCompRow({
   // Bring a freshly opened guide into view: the overlay drawer is short, so a comp near the
   // bottom would otherwise open entirely below the fold.
   useEffect(() => {
-    if (expanded) wrapRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (expanded) scrollIntoViewSmooth(wrapRef.current, "start");
   }, [expanded]);
 
   return (

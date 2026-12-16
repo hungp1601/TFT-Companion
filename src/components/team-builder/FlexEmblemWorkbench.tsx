@@ -9,6 +9,7 @@ import { IconReset, IconSearchGrid } from "./teamBuilderControls";
 import { TeamBuilderEmblemBar } from "./TeamBuilderEmblemBar";
 import { ModeTabs, type WorkspaceMode } from "./TeamBuilderWorkbenchHeader";
 import { useFlexEmblemSolve } from "./useFlexEmblemSolve";
+import { OverlayScroll } from "../OverlayScroll";
 
 const MAX_EMBLEMS = 8;
 
@@ -69,7 +70,7 @@ export function FlexEmblemWorkbench({
   const stale = submitted !== null && flexInputKey(submitted) !== flexInputKey(input);
 
   return (
-    <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
+    <OverlayScroll className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
       <section
         className={overlayMode ? "tb-rail-overlay" : "tb-workbench"}
         aria-label={t("flex.title")}
@@ -172,6 +173,6 @@ export function FlexEmblemWorkbench({
         hasMetaComps={(metaComps?.length ?? 0) > 0}
         onCopyUnits={onCopyUnits}
       />
-    </div>
+    </OverlayScroll>
   );
 }

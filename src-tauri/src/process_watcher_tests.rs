@@ -84,3 +84,11 @@ fn space_animation_does_not_move_a_running_overlay_until_stable() {
     assert!(tracker.update(None));
     assert_eq!(tracker.attached, None);
 }
+
+#[test]
+fn standalone_tft_app_is_told_apart_from_league_game_client() {
+    assert!(is_standalone_tft_app("com.riotgames.league.teamfighttactics", "Teamfight Tactics"));
+    assert!(is_standalone_tft_app("", "TFTClient-Mac-Shipping"));
+    assert!(!is_standalone_tft_app("com.riotgames.LeagueofLegends.GameClient", "League of Legends"));
+    assert!(!is_standalone_tft_app("com.riotgames.LeagueofLegends.LeagueClientUx", "LeagueClientUx"));
+}

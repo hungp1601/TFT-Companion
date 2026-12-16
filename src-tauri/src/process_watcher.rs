@@ -254,6 +254,7 @@ fn macos_riot_pid_roles() -> std::collections::HashMap<i32, (bool, bool)> {
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSWorkspace;
     let mut roles = std::collections::HashMap::new();
+    let mut standalone = false;
     autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();
         let apps = workspace.runningApplications();
@@ -267,6 +268,9 @@ fn macos_riot_pid_roles() -> std::collections::HashMap<i32, (bool, bool)> {
                 .map(|s| s.to_string())
                 .unwrap_or_default();
             let (is_game, is_lobby) = classify_macos_app(&bundle, &name);
+            if is_game && is_standalone_tft_app(&bundle, &name) {
+                standalone = true;
+            }
             if is_game || is_lobby {
                 roles.insert(app.processIdentifier(), (is_game, is_lobby));
             }
@@ -276,7 +280,33 @@ fn macos_riot_pid_roles() -> std::collections::HashMap<i32, (bool, bool)> {
     if let Ok(mut guard) = MACOS_ROLES_CACHE.lock() {
         *guard = Some((Instant::now(), roles.clone()));
     }
+    MACOS_STANDALONE_RUNNING.store(standalone, std::sync::atomic::Ordering::Relaxed);
     roles
+}
+
+#[cfg(target_os = "macos")]
+static MACOS_STANDALONE_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The standalone Teamfight Tactics app (not League's game client). It keeps one window from
+/// lobby to match and back, so "game window open" does not mean "in a match" there.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_standalone_tft_app(bundle_id: &str, app_name: &str) -> bool {
+    let b = bundle_id.to_ascii_lowercase();
+    let n = app_name.to_ascii_lowercase();
+    b == "com.riotgames.league.teamfighttactics" || n.contains("tftclient") || n == "teamfight tactics"
+}
+
+/// Whether the standalone TFT app is running (refreshed with the 600ms app-role cache).
+pub fn is_standalone_tft_running() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = macos_riot_pid_roles();
+        MACOS_STANDALONE_RUNNING.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]

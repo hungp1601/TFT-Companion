@@ -14,6 +14,8 @@ import { PinnedWidget } from "../PinnedWidget";
 import { TeamBuilderPanel } from "../TeamBuilderPanel";
 import { IconGrid, IconHexagon, IconHome, IconSword, IconUsers } from "../icons";
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
+import { OverlayHint } from "./OverlayHint";
+import { OverlayRecordButton } from "./OverlayRecordButton";
 
 const drawers = [
   { id: "comps", label: "nav.comps", Icon: IconGrid },
@@ -110,7 +112,7 @@ export function OverlayView({
         rects.push({
           x: Math.max(0, Math.round(pillPosRef.current.x - 4)),
           y: Math.max(0, Math.round(pillPosRef.current.y - 4)),
-          width: isTeamBuilderEnabled() ? 216 : 180,
+          width: isTeamBuilderEnabled() ? 252 : 216,
           height: 48,
         });
       }
@@ -239,6 +241,7 @@ export function OverlayView({
         title={t("action.dragBarTip")}
       >
         <span className="hex-overlay-grip" aria-hidden="true" />
+        <OverlayRecordButton inTauri={inTauri} divider />
         {drawers.map(({ id, label, Icon }) => {
           if (id === "builder" && !builderEnabled) return null;
           const open = drawer === id;
@@ -302,6 +305,7 @@ export function OverlayView({
       )}
 
       <UpdateBadge update={updateInfo} />
+      <OverlayHint root=".overlay-view" />
     </div>
   );
 }

@@ -364,3 +364,115 @@ fn read_log_tail(path: &std::path::Path) -> Option<String> {
     f.read_to_end(&mut raw).ok()?;
     Some(String::from_utf8_lossy(&raw).into_owned())
 }
+
+// ── Match state for the standalone client ────────────────
+
+/// The standalone TFT client keeps one window from lobby to match and back, so the window
+/// says nothing about whether a match is running. Its log does. The last marker wins:
+/// - in a match: travel to the game server (`LoadMap: <ip>:<port>/...`, the loading screen
+///   starts here) or `Entering LobbyState[ETFTLobbyState::InGame]`;
+/// - out of one: `Successfully left game` (surrender, leave), any other lobby state
+///   (Matchmaking, SoloMode, Frontend, EndOfGame*), or loading the frontend / bootstrap map
+///   (also how a won game, which never logs "left game", gets back to the lobby).
+pub(crate) fn match_state_in(text: &str) -> Option<bool> {
+    let mut state = None;
+    for line in text.lines() {
+        if let Some(s) = match_marker(line) {
+            state = Some(s);
+        }
+    }
+    state
+}
+
+fn match_marker(line: &str) -> Option<bool> {
+    if let Some(i) = line.find("LogLoad: LoadMap: ") {
+        let target = &line[i + "LogLoad: LoadMap: ".len()..];
+        if target.starts_with('/') {
+            // A local map: Bootstrap or the frontend (lobby).
+            return Some(false);
+        }
+        // `<ip or host>:<port>/...`: travelling to a game server.
+        let host_port = target.split('/').next().unwrap_or("");
+        let is_server = host_port
+            .rsplit_once(':')
+            .map(|(host, port)| !host.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or(false);
+        return is_server.then_some(true);
+    }
+    if !line.contains("TFTLobbySubsystem") {
+        return None;
+    }
+    if line.contains(LEFT_GAME_MARKER) {
+        return Some(false);
+    }
+    let state = line.split("Entering LobbyState[ETFTLobbyState::").nth(1)?;
+    let state = state.split(']').next()?;
+    Some(state == "InGame")
+}
+
+#[derive(Debug)]
+pub(crate) struct MatchStateCursor {
+    file_id: Option<u64>,
+    offset: u64,
+    state: Option<bool>,
+}
+
+static MATCH_STATE_CURSOR: Mutex<Option<MatchStateCursor>> = Mutex::new(None);
+
+/// First read of a log: enough tail to find the last marker without reading hours of log.
+const MATCH_STATE_FIRST_READ: u64 = 2 * 1024 * 1024;
+
+/// Read `path` from the cursor on, keeping the cursor and the last match state in `cursor`.
+/// Only complete lines are consumed. A rotated (new inode) or truncated file starts over.
+pub(crate) fn advance_match_state(path: &std::path::Path, cursor: &mut Option<MatchStateCursor>) -> Option<bool> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let meta = f.metadata().ok()?;
+    let id = file_identity(&meta);
+    let len = meta.len();
+
+    let restart = match cursor.as_ref() {
+        Some(c) => c.file_id != id || len < c.offset,
+        None => true,
+    };
+    if restart {
+        *cursor = Some(MatchStateCursor {
+            file_id: id,
+            offset: len.saturating_sub(MATCH_STATE_FIRST_READ),
+            state: None,
+        });
+    }
+    let c = cursor.as_mut()?;
+    if len > c.offset {
+        f.seek(SeekFrom::Start(c.offset)).ok()?;
+        let mut raw = Vec::with_capacity((len - c.offset) as usize);
+        f.take(len - c.offset).read_to_end(&mut raw).ok()?;
+        if let Some(end) = raw.iter().rposition(|&b| b == b'\n') {
+            let text = String::from_utf8_lossy(&raw[..=end]);
+            if let Some(s) = match_state_in(&text) {
+                c.state = Some(s);
+            }
+            c.offset += end as u64 + 1;
+        }
+    }
+    c.state
+}
+
+/// Whether the standalone client is in a match (`Some(true)`), in the lobby (`Some(false)`),
+/// or unknown (`None`: no log, or no marker yet). Cheap to poll: reads only new bytes.
+pub fn standalone_match_state() -> Option<bool> {
+    let path = dirs::home_dir()?.join("Library/Logs/TFT/TFT.log");
+    let mut guard = MATCH_STATE_CURSOR.lock().unwrap_or_else(|e| e.into_inner());
+    let before = guard.as_ref().and_then(|c| c.state);
+    let now = advance_match_state(&path, &mut guard);
+    if now != before {
+        crate::hlog!(
+            "TFT.log match state: {}",
+            match now {
+                Some(true) => "in match",
+                Some(false) => "lobby",
+                None => "unknown",
+            }
+        );
+    }
+    now
+}

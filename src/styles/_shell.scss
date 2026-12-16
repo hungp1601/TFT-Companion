@@ -590,8 +590,9 @@
 .hex-profile-name, .hex-followed-banner-info {
   min-width: 0;
   max-width: 100%;
-  > [title] { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  > :not([title]) { flex-shrink: 0; white-space: nowrap; }
+  // data-hex-tip: the overlay hint moves `title` there on hover (OverlayHint).
+  > :is([title], [data-hex-tip]) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  > :not([title], [data-hex-tip]) { flex-shrink: 0; white-space: nowrap; }
 }
 .hex-profile-name > .hex-copy-name-btn { flex-shrink: 0; min-width: 24px; overflow: visible; }
 @media (max-width: 640px) {

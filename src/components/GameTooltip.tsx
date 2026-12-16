@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export interface TooltipItem {
   name: string;
@@ -78,7 +79,7 @@ export function GameTooltip({
       onMouseLeave={handleLeave}
     >
       {children}
-      {pos && (
+      {pos && createPortal(
         <div
           className={`hex-tooltip-box ${pos.above ? "hex-tooltip-above" : "hex-tooltip-below"} ${
             data.ability ? "hex-tooltip-wide" : ""
@@ -160,7 +161,10 @@ export function GameTooltip({
           {data.description && (
             <div className="hex-tooltip-desc">{data.description}</div>
           )}
-        </div>
+        </div>,
+        // On the body: a fixed box inside a transformed ancestor (OverlayScroll) would be
+        // placed and clipped by that ancestor instead of the viewport.
+        document.body,
       )}
     </div>
   );

@@ -37,6 +37,7 @@ import {
 } from "./team-builder/TeamBuilderWorkbenchHeader";
 import { TeamBuilderCaptureBar } from "./team-builder/TeamBuilderCaptureBar";
 import { TeamBuilderEmblemBar } from "./team-builder/TeamBuilderEmblemBar";
+import { OverlayScroll } from "./OverlayScroll";
 
 export function TeamBuilderPanel({
   overlayMode = false,
@@ -548,7 +549,7 @@ export function TeamBuilderPanel({
           }}
         />
       ) : (
-      <div className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
+      <OverlayScroll className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
         <section
           className={overlayMode ? "tb-rail-overlay" : "tb-workbench"}
           aria-label={t("tb.workbenchAria")}
@@ -662,7 +663,7 @@ export function TeamBuilderPanel({
           onToggleRoadmap={toggleRoadmap}
           onCopyTeam={(team) => void handleCopyTeam(team)}
         />
-      </div>
+      </OverlayScroll>
       )}
     </section>
   );

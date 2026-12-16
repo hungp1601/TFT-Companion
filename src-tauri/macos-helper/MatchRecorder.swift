@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 import CoreVideo
+import VideoToolbox
 @preconcurrency import ScreenCaptureKit
 
 // ── Lightweight Match Recorder (ScreenCaptureKit + AVAssetWriter H.264) ──────
@@ -19,6 +20,18 @@ private func encodeRecorderResult(_ ok: Bool, _ error: String? = nil) -> UnsafeM
     }
     return strdup(str)
 }
+
+/// HEVC only when the Mac encodes it in hardware: software HEVC would cost far more CPU than
+/// hardware H.264. Checked once per launch.
+private let hasHardwareHevcEncoder: Bool = {
+    var listRef: CFArray?
+    guard VTCopyVideoEncoderList(nil, &listRef) == noErr,
+          let list = listRef as? [[String: Any]] else { return false }
+    return list.contains { enc in
+        (enc[kVTVideoEncoderList_CodecType as String] as? UInt32) == kCMVideoCodecType_HEVC
+            && (enc[kVTVideoEncoderList_IsHardwareAccelerated as String] as? Bool) == true
+    }
+}()
 
 @available(macOS 14.0, *)
 private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -56,17 +69,25 @@ private final class MatchRecorderSession: NSObject, SCStreamOutput, SCStreamDele
         try? FileManager.default.removeItem(at: url)
 
         let assetWriter = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        // Write a movie fragment every 10s so a crash, force-quit or dev restart mid-match
+        // still leaves a playable file instead of one with no moov atom.
+        assetWriter.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
+        // HEVC keeps the same picture at ~60% of the H.264 bitrate, so presets are scaled down.
+        let useHevc = hasHardwareHevcEncoder
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: useHevc ? max(300_000, safeBitrate * 6 / 10) : safeBitrate,
+            AVVideoExpectedSourceFrameRateKey: safeFps,
+            AVVideoMaxKeyFrameIntervalKey: safeFps * 2,
+            AVVideoAllowFrameReorderingKey: false,
+        ]
+        compression[AVVideoProfileLevelKey] = useHevc
+            ? (kVTProfileLevel_HEVC_Main_AutoLevel as String)
+            : AVVideoProfileLevelH264MainAutoLevel
         let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: useHevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: encW,
             AVVideoHeightKey: encH,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: safeBitrate,
-                AVVideoExpectedSourceFrameRateKey: safeFps,
-                AVVideoMaxKeyFrameIntervalKey: safeFps * 2,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264MainAutoLevel,
-                AVVideoAllowFrameReorderingKey: false,
-            ],
+            AVVideoCompressionPropertiesKey: compression,
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         input.expectsMediaDataInRealTime = true
@@ -270,6 +291,8 @@ public func hexforge_start_recording(
     }
     if sem.wait(timeout: .now() + 8.0) == .timedOut {
         RecorderHolder.shared.clearIfSame(session)
+        // start() may still finish later; stop it so no stream keeps capturing without an owner.
+        Task.detached(priority: .utility) { await session.stop() }
         return encodeRecorderResult(false, "Timed out starting screen recording")
     }
 

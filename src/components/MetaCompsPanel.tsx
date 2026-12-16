@@ -16,6 +16,7 @@ import {
   useMetaGamePatch,
   type MetaComp,
 } from "./meta-comps/metaCompsUtils";
+import { OverlayScroll } from "./OverlayScroll";
 
 export {
   copyTextToClipboard,
@@ -240,7 +241,7 @@ export function MetaCompsPanel({
           overlay={overlayMode}
         />
       ) : (
-        <div className="hex-meta-list">
+        <OverlayScroll className="hex-meta-list">
           {visibleComps.map(({ comp, displayName, key }) => (
             <MetaCompRow
               key={key}
@@ -266,7 +267,7 @@ export function MetaCompsPanel({
               }
             />
           ))}
-        </div>
+        </OverlayScroll>
       )}
     </section>
   );

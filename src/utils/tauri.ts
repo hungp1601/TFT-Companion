@@ -6,3 +6,11 @@ export function isTauri(): boolean {
     return false;
   }
 }
+
+/** True in the macOS in-game HUD window (label "overlay"), where the web view draws slowly over fullscreen TFT. */
+export function isMacOverlayWindow(): boolean {
+  if (!isTauri() || !/Mac/i.test(navigator.platform)) return false;
+  const label = (window as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+    .__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+  return label === "overlay";
+}

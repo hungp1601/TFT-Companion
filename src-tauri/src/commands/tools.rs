@@ -162,6 +162,16 @@ pub fn set_record_quality(
     crate::match_recorder::set_quality(&app, &quality)
 }
 
+/// Start or stop recording the current match from the overlay button.
+#[tauri::command]
+pub async fn toggle_match_recording(
+    app: tauri::AppHandle,
+) -> Result<crate::match_recorder::RecordingStatus, String> {
+    tokio::task::spawn_blocking(move || crate::match_recorder::toggle_recording(&app))
+        .await
+        .map_err(|e| format!("Recorder toggle task failed: {}", e))?
+}
+
 /// List recorded match replay MP4 files sorted newest first.
 #[tauri::command]
 pub fn list_replays() -> Vec<crate::match_recorder::ReplayFile> {

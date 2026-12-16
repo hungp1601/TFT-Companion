@@ -16,6 +16,7 @@ fn compile_macos_scanner_lib() {
         "macos-helper/AugmentScannerLib.swift",
         "macos-helper/BoardOcr.swift",
         "macos-helper/MatchRecorder.swift",
+        "macos-helper/DragGhost.swift",
         "macos-helper/ClipboardHelper.swift",
     ];
     for file in &swift_files {
@@ -74,6 +75,9 @@ fn compile_macos_scanner_lib() {
     println!("cargo:rustc-link-lib=framework=AVFoundation");
     println!("cargo:rustc-link-lib=framework=CoreMedia");
     println!("cargo:rustc-link-lib=framework=CoreVideo");
+    println!("cargo:rustc-link-lib=framework=VideoToolbox");
+    println!("cargo:rustc-link-lib=framework=WebKit");
+    println!("cargo:rustc-link-lib=framework=QuartzCore");
 
     // Link macOS system Swift runtime & toolchain compatibility libraries (e.g. swiftCompatibility56)
     if let Ok(output) = Command::new("swiftc")

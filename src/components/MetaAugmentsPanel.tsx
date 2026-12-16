@@ -7,6 +7,7 @@ import { META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
 import { toCachedCdnUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
+import { OverlayScroll } from "./OverlayScroll";
 
 export interface MetaAugmentRow {
   api_name: string;
@@ -107,7 +108,7 @@ export function MetaAugmentsPanel({
           overlay={overlayMode}
         />
       ) : (
-        <div className={`hex-augments-board ${overlayMode ? "hex-augments-overlay-scroll" : ""}`}>
+        <OverlayScroll className={`hex-augments-board ${overlayMode ? "hex-augments-overlay-scroll" : ""}`}>
           {grouped.map((group) => {
             const color = META_TIER_COLORS[group.tier] ?? "var(--meta-d)";
             return (
@@ -162,7 +163,7 @@ export function MetaAugmentsPanel({
               </div>
             );
           })}
-        </div>
+        </OverlayScroll>
       )}
     </section>
   );

@@ -9,6 +9,7 @@ mod commands;
 mod db;
 mod lobby;
 mod logger;
+mod drag_ghost;
 mod match_recorder;
 mod meta_data;
 mod overlay;
@@ -442,6 +443,9 @@ pub fn run() {
             commands::get_recording_status,
             commands::set_auto_record,
             commands::set_record_quality,
+            commands::toggle_match_recording,
+            drag_ghost::drag_ghost_begin,
+            drag_ghost::drag_ghost_dismiss,
             commands::list_replays,
             commands::delete_replay,
             commands::open_replay,

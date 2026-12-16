@@ -10,6 +10,7 @@ import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
 import { hexAssetUrl, useDDragonAssets, useMetaGamePatch } from "./meta-comps/metaCompsUtils";
+import { OverlayScroll } from "./OverlayScroll";
 
 export interface MetaItem {
   item_name: string;
@@ -164,7 +165,7 @@ export function MetaItemsPanel({
           overlay={overlayMode}
         />
       ) : (
-        <div className={`hex-items-table-wrap ${overlayMode ? "hex-items-overlay-scroll" : ""}`}>
+        <OverlayScroll className={`hex-items-table-wrap ${overlayMode ? "hex-items-overlay-scroll" : ""}`}>
           <table className="hex-items-table">
             <thead>
               <tr>
@@ -306,7 +307,7 @@ export function MetaItemsPanel({
               })}
             </tbody>
           </table>
-        </div>
+        </OverlayScroll>
       )}
     </section>
   );

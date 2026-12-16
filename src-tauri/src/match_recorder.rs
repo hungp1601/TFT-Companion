@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU8, Ordering},
     Arc, Mutex, OnceLock,
 };
 use std::time::Duration;
@@ -15,6 +15,16 @@ static RECORD_QUALITY: AtomicU8 = AtomicU8::new(0);
 static PREFS_LOADED: OnceLock<()> = OnceLock::new();
 static CURRENT_FILE: Mutex<Option<String>> = Mutex::new(None);
 static RECORDER_OP_LOCK: Mutex<()> = Mutex::new(());
+/// The current recording was started from the overlay button: the auto loop must not stop it
+/// just because auto-record is off. It still ends when the match window closes.
+static MANUAL_SESSION: AtomicBool = AtomicBool::new(false);
+/// Window id of the match the user stopped by hand (0 = none): auto-record leaves that match
+/// alone, and resumes with the next match window.
+static AUTO_SUPPRESSED_WID: AtomicU32 = AtomicU32::new(0);
+/// Window id being recorded (0 = idle), to notice a new match window replacing it.
+static RECORDING_WID: AtomicU32 = AtomicU32::new(0);
+/// Unix seconds when the current recording started, 0 when idle.
+static STARTED_AT: AtomicI64 = AtomicI64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RecorderPrefs {
@@ -28,6 +38,8 @@ pub struct RecordingStatus {
     pub enabled: bool,
     pub quality: String,
     pub is_recording: bool,
+    pub manual: bool,
+    pub started_at: Option<i64>,
     pub current_file: Option<String>,
     pub replays_dir: String,
 }
@@ -155,11 +167,15 @@ fn save_prefs() {
 pub fn get_status() -> RecordingStatus {
     ensure_prefs_loaded();
     let current_file = CURRENT_FILE.lock().ok().and_then(|g| g.clone());
+    let recording = is_recording();
+    let started_at = STARTED_AT.load(Ordering::Relaxed);
     RecordingStatus {
         supported: is_supported(),
         enabled: AUTO_RECORD_ENABLED.load(Ordering::Relaxed),
         quality: code_to_quality(RECORD_QUALITY.load(Ordering::Relaxed)).to_string(),
-        is_recording: is_recording(),
+        is_recording: recording,
+        manual: recording && MANUAL_SESSION.load(Ordering::Relaxed),
+        started_at: (recording && started_at > 0).then_some(started_at),
         current_file,
         replays_dir: replays_dir().display().to_string(),
     }
@@ -190,6 +206,9 @@ pub fn set_quality(app: &AppHandle, quality: &str) -> RecordingStatus {
 }
 
 fn finalize_current_file(app: Option<&AppHandle>) {
+    MANUAL_SESSION.store(false, Ordering::Relaxed);
+    STARTED_AT.store(0, Ordering::Relaxed);
+    RECORDING_WID.store(0, Ordering::Relaxed);
     let finished_path = CURRENT_FILE.lock().ok().and_then(|mut g| g.take());
     if let Some(ref p) = finished_path {
         if let Ok(meta) = std::fs::metadata(p) {
@@ -238,6 +257,8 @@ pub fn start_recording(window_id: u32, app: Option<&AppHandle>) -> Result<String
         if let Ok(mut g) = CURRENT_FILE.lock() {
             *g = Some(path_str.clone());
         }
+        STARTED_AT.store(chrono::Local::now().timestamp(), Ordering::Relaxed);
+        RECORDING_WID.store(window_id, Ordering::Relaxed);
         hlog!("Match recording started -> {}", path_str);
         if let Some(a) = app {
             let _ = a.emit("match-recording-changed", get_status());
@@ -270,6 +291,38 @@ pub fn stop_recording(app: Option<&AppHandle>) -> Result<(), String> {
         }
         res
     }
+}
+
+/// Start or stop recording from the overlay button.
+/// A manual start records the current match even when auto-record is off; a manual stop
+/// keeps auto-record from starting again until this match ends.
+pub fn toggle_recording(app: &AppHandle) -> Result<RecordingStatus, String> {
+    ensure_prefs_loaded();
+    if !is_supported() {
+        return Err("Match recording is currently supported on macOS only".to_string());
+    }
+    if is_recording() {
+        let wid = RECORDING_WID.load(Ordering::Relaxed);
+        let wid = if wid != 0 { wid } else { crate::process_watcher::get_tft_game_window_id().unwrap_or(0) };
+        AUTO_SUPPRESSED_WID.store(wid, Ordering::Relaxed);
+        stop_recording(Some(app))?;
+        hlog!("Match recording stopped from overlay");
+        return Ok(get_status());
+    }
+
+    let wid = match_window_id().ok_or_else(|| "No TFT match in progress".to_string())?;
+    #[cfg(target_os = "macos")]
+    if !crate::augment_scanner::check_macos_permissions().screen_recording {
+        return Err("Screen Recording permission is required".to_string());
+    }
+    MANUAL_SESSION.store(true, Ordering::Relaxed);
+    if let Err(e) = start_recording(wid, Some(app)) {
+        MANUAL_SESSION.store(false, Ordering::Relaxed);
+        return Err(e);
+    }
+    AUTO_SUPPRESSED_WID.store(0, Ordering::Relaxed);
+    hlog!("Match recording started from overlay");
+    Ok(get_status())
 }
 
 pub fn stop_recording_on_exit() {
@@ -331,7 +384,9 @@ pub fn delete_replay(path: &str) -> Result<(), String> {
         }
     }
     let target = ensure_inside_replays_dir(path)?;
-    std::fs::remove_file(target).map_err(|e| format!("Failed to delete replay: {}", e))
+    std::fs::remove_file(&target).map_err(|e| format!("Failed to delete replay: {}", e))?;
+    hlog!("Replay deleted from the replay list: {}", target.display());
+    Ok(())
 }
 
 pub fn open_replay(path: Option<&str>) -> Result<(), String> {
@@ -361,6 +416,105 @@ pub fn open_replay(path: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Polls needed in a row before acting (2 polls x 2s), so a brief window flicker
+/// (fullscreen toggle, Space switch) neither starts nor splits a recording.
+const STREAK: u8 = 2;
+
+/// Recording starts at the loading screen (the 8 player cards), about 2-4s in, and the file
+/// covers the whole match. See `match_window_id` for how the match is detected.
+#[derive(Debug, Default)]
+struct AutoState {
+    start_streak: u8,
+    stop_streak: u8,
+}
+
+#[derive(Debug, PartialEq)]
+enum AutoAction {
+    Idle,
+    Start(u32),
+    Stop,
+}
+
+/// One tick of the auto recorder.
+/// - `recording`: window id being recorded (`Some(0)` if unknown), `None` when idle.
+/// - `game_wid`: the current TFT match window; only queried when the answer matters.
+/// - `suppressed`: match window the user stopped by hand (0 = none).
+///
+/// Ends of a match all look the same from here: surrender, elimination, quitting mid-game or a
+/// crash close the game window, and the recording stops 2 polls later. Reconnecting or starting
+/// the next match opens a new window, which gets its own file.
+fn auto_step(
+    st: &mut AutoState,
+    enabled: bool,
+    manual: bool,
+    recording: Option<u32>,
+    suppressed: &AtomicU32,
+    game_wid: impl FnOnce() -> Option<u32>,
+) -> AutoAction {
+    // Auto-record off: stop auto recordings now, but let a manual one run to the end of its match.
+    if !enabled && !(recording.is_some() && manual) {
+        *st = AutoState::default();
+        suppressed.store(0, Ordering::Relaxed);
+        return if recording.is_some() { AutoAction::Stop } else { AutoAction::Idle };
+    }
+
+    let wid = game_wid();
+    let held = suppressed.load(Ordering::Relaxed);
+    if held != 0 && wid != Some(held) {
+        // The match the user stopped by hand is over.
+        suppressed.store(0, Ordering::Relaxed);
+    }
+
+    match (recording, wid) {
+        (None, Some(w)) => {
+            st.stop_streak = 0;
+            if !enabled || suppressed.load(Ordering::Relaxed) == w {
+                st.start_streak = 0;
+                return AutoAction::Idle;
+            }
+            st.start_streak = st.start_streak.saturating_add(1);
+            if st.start_streak >= STREAK {
+                st.start_streak = 0;
+                return AutoAction::Start(w);
+            }
+            AutoAction::Idle
+        }
+        (None, None) => {
+            *st = AutoState::default();
+            AutoAction::Idle
+        }
+        (Some(rec), Some(w)) if rec == 0 || rec == w => {
+            *st = AutoState::default();
+            AutoAction::Idle
+        }
+        // Window gone (match over), or a new match window replaced the recorded one.
+        (Some(_), _) => {
+            st.start_streak = 0;
+            st.stop_streak = st.stop_streak.saturating_add(1);
+            if st.stop_streak >= STREAK {
+                st.stop_streak = 0;
+                return AutoAction::Stop;
+            }
+            AutoAction::Idle
+        }
+    }
+}
+
+/// The TFT window while a match (loading screen included) is running, else `None`.
+///
+/// League's game client opens its window for the match only. The standalone TFT app keeps
+/// one window from lobby to match and back, so there its log decides; if the log can't tell
+/// (missing, no marker yet), fall back to the window.
+fn match_window_id() -> Option<u32> {
+    let wid = crate::process_watcher::get_tft_game_window_id()?;
+    if crate::process_watcher::is_standalone_tft_running()
+        && crate::lobby::standalone_match_state() == Some(false)
+    {
+        return None;
+    }
+    Some(wid)
+}
+
 /// Background monitor that automatically starts recording when a TFT match window appears
 /// and stops recording cleanly when the match ends.
 pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
@@ -369,8 +523,7 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
     }
 
     std::thread::spawn(move || {
-        let mut start_streak: u8 = 0;
-        let mut stop_streak: u8 = 0;
+        let mut st = AutoState::default();
         let mut last_perm_warned = false;
 
         hlog!("Auto match recorder thread started");
@@ -379,58 +532,45 @@ pub fn spawn_auto_recorder(app: AppHandle, watcher_running: Arc<AtomicBool>) {
             std::thread::sleep(Duration::from_secs(2));
             ensure_prefs_loaded();
 
-            let enabled = AUTO_RECORD_ENABLED.load(Ordering::Relaxed);
-            let recording = is_recording();
-
-            // Reconcile if SCStream stopped unexpectedly (e.g. TFT window closed before stop_streak)
-            if !recording && CURRENT_FILE.lock().ok().map(|g| g.is_some()).unwrap_or(false) {
+            // Reconcile if SCStream stopped on its own (e.g. the game crashed).
+            if !is_recording() && CURRENT_FILE.lock().ok().map(|g| g.is_some()).unwrap_or(false) {
                 if let Ok(_op_guard) = RECORDER_OP_LOCK.lock() {
                     if !is_recording() {
+                        hlog!("Match recording ended without a stop request (capture stream closed)");
                         finalize_current_file(Some(&app));
                     }
                 }
             }
 
-            if !enabled {
-                start_streak = 0;
-                stop_streak = 0;
-                if recording {
-                    let _ = stop_recording(Some(&app));
-                }
-                continue;
-            }
+            let recording = is_recording().then(|| RECORDING_WID.load(Ordering::Relaxed));
+            let action = auto_step(
+                &mut st,
+                AUTO_RECORD_ENABLED.load(Ordering::Relaxed),
+                MANUAL_SESSION.load(Ordering::Relaxed),
+                recording,
+                &AUTO_SUPPRESSED_WID,
+                match_window_id,
+            );
 
-            let game_wid = crate::process_watcher::get_tft_game_window_id();
-
-            if let Some(wid) = game_wid {
-                stop_streak = 0;
-                if !recording {
-                    start_streak = start_streak.saturating_add(1);
-                    if start_streak >= 2 {
-                        start_streak = 0;
-                        let perm = crate::augment_scanner::check_macos_permissions();
-                        if !perm.screen_recording {
-                            if !last_perm_warned {
-                                hlog!("Auto match recorder waiting for Screen Recording permission");
-                                last_perm_warned = true;
-                            }
-                            continue;
-                        }
-                        last_perm_warned = false;
-                        if let Err(e) = start_recording(wid, Some(&app)) {
-                            hlog!("Auto match recorder failed to start: {}", e);
-                        }
+            match action {
+                AutoAction::Idle => {}
+                AutoAction::Stop => {
+                    if let Err(e) = stop_recording(Some(&app)) {
+                        hlog!("Auto match recorder failed to stop: {}", e);
                     }
                 }
-            } else {
-                start_streak = 0;
-                if recording {
-                    stop_streak = stop_streak.saturating_add(1);
-                    if stop_streak >= 2 {
-                        stop_streak = 0;
-                        if let Err(e) = stop_recording(Some(&app)) {
-                            hlog!("Auto match recorder failed to stop: {}", e);
+                AutoAction::Start(wid) => {
+                    let perm = crate::augment_scanner::check_macos_permissions();
+                    if !perm.screen_recording {
+                        if !last_perm_warned {
+                            hlog!("Auto match recorder waiting for Screen Recording permission");
+                            last_perm_warned = true;
                         }
+                        continue;
+                    }
+                    last_perm_warned = false;
+                    if let Err(e) = start_recording(wid, Some(&app)) {
+                        hlog!("Auto match recorder failed to start: {}", e);
                     }
                 }
             }

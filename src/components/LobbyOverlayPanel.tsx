@@ -4,6 +4,7 @@ import { useDraggable } from "../hooks/useDraggable";
 import { hexAssetUrl } from "./MetaCompsPanel";
 import { IconClose, IconRecord, IconRefresh } from "./icons";
 import { rankTierColor } from "../styles/colorTokens";
+import { OverlayScroll } from "./OverlayScroll";
 
 export interface LobbyPlayerProfile {
   riot_id: string;
@@ -272,7 +273,7 @@ export function LobbyOverlayPanel({
           <span>{t("lobby.notInGameHint")}</span>
         </div>
       ) : (
-        <div className="hex-lobby-table-wrap">
+        <OverlayScroll className="hex-lobby-table-wrap">
           <table className="hex-lobby-table">
             <thead>
               <tr>
@@ -430,7 +431,7 @@ export function LobbyOverlayPanel({
               })}
             </tbody>
           </table>
-        </div>
+        </OverlayScroll>
       )}
     </section>
   );

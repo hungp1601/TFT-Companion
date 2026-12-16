@@ -14,7 +14,55 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.0.14 (Latest)
+## What's New in v1.2.3 (Latest)
+
+- **Record button in the in-game overlay (`OverlayRecordButton.tsx`, `match_recorder.rs`)**:
+  - Start or stop recording the current match from the overlay bar. While recording, the button turns red and shows a timer; it reacts the moment you press it ("Starting…" / "Saving…"), and shows a short reason when it can't record ("No match", "Need permission").
+  - A recording started by hand runs to the end of the match even with auto-record off. Stopping by hand keeps auto-record from restarting until the next match.
+- **Smaller recordings with HEVC (`MatchRecorder.swift`)**:
+  - Matches are now recorded in HEVC on Macs with a hardware HEVC encoder, for files about 40% smaller at the same quality (Lite: about 110–135 MB per 30 minutes). Encoding stays on the hardware encoder (under 1% CPU); Macs without one keep using H.264.
+- **Recordings survive crashes (`MatchRecorder.swift`)**:
+  - Recordings are saved every 10 seconds, so if HexForge or your Mac crashes mid-match, you keep everything except the last few seconds. Before, the whole file was unplayable.
+- **Standalone TFT app: records matches only (`match_recorder.rs`, `tft_log.rs`, `process_watcher.rs`)**:
+  - In the standalone Teamfight Tactics app the lobby and the match share one window, so auto-record used to start in the lobby and keep going after the match. It now follows the match in TFT.log: recording starts at the loading screen and stops when you leave the match (surrender, elimination or a win). The overlay button shows "No match" in the lobby.
+- **More reliable match splitting (`match_recorder.rs`)**:
+  - Reconnecting after a game crash, or going straight into the next match, now starts a new file. Before, the recorder could stay on the closed game window and miss the match.
+  - A brief window flicker (fullscreen toggle, switching Spaces) no longer splits a match into two files.
+  - Fixed a rare case where a recording that was slow to start kept capturing in the background with no way to stop it.
+- **Tooltips in the overlay (`OverlayHint.tsx`)**:
+  - Hovering any overlay button now shows what it does. macOS often hid the standard tooltips over the game.
+- **Smooth overlay dragging over the game (`DragGhost.swift`, `useDraggable.ts`)**:
+  - Over fullscreen TFT the overlay only redraws about 10 times a second, so dragged panels lagged behind the cursor. While you drag, the panel now rides in a native window that follows the mouse at full display rate, and drops into place when you let go. This works for the overlay bar and every draggable panel; no TFT settings change needed.
+- **Smooth list scrolling over the game (`OverlayScroll.tsx`, `GameTooltip.tsx`)**:
+  - For the same reason, scrolling overlay lists stuttered in game. The comps list, Items, Augments, the Lobby table and Team Builder now glide with an animation macOS plays at full display rate. Each list has its own slim scrollbar you can drag, table headers stay in place, and opening a comp's guide still scrolls to it. The dashboard and Windows keep normal scrolling.
+  - Item and augment tooltips now stay at the right spot and are no longer cut off by the list.
+
+### Ghi chú phát hành v1.2.3 (VI)
+
+- **Nút quay trận ngay trên overlay trong game (`OverlayRecordButton.tsx`, `match_recorder.rs`)**:
+  - Bật/tắt quay trận hiện tại ngay trên thanh overlay. Khi đang quay, nút chuyển đỏ và có đồng hồ; bấm là phản hồi ngay ("Đang bật…" / "Đang lưu…"), và hiện lý do ngắn khi không quay được ("Chưa vào trận", "Cần cấp quyền").
+  - Quay bằng tay sẽ ghi đến hết trận kể cả khi tắt tự động quay. Dừng bằng tay thì tự động quay sẽ chờ sang trận sau mới bật lại.
+- **File quay nhỏ hơn nhờ HEVC (`MatchRecorder.swift`)**:
+  - Trên máy Mac có chip mã hoá HEVC, trận đấu được quay bằng HEVC, file nhỏ hơn khoảng 40% với cùng chất lượng (Siêu nhẹ: khoảng 110–135 MB mỗi 30 phút). Việc mã hoá vẫn chạy trên phần cứng (dưới 1% CPU); máy không có chip HEVC vẫn dùng H.264.
+- **Không mất file khi app bị crash (`MatchRecorder.swift`)**:
+  - File quay được lưu mỗi 10 giây, nên nếu HexForge hoặc máy bị crash giữa trận, bạn chỉ mất vài giây cuối. Trước đây cả file sẽ không mở được.
+- **App TFT độc lập: chỉ quay trong trận (`match_recorder.rs`, `tft_log.rs`, `process_watcher.rs`)**:
+  - Với app Teamfight Tactics độc lập, sảnh chờ và trận đấu dùng chung một cửa sổ nên trước đây tự động quay bắt đầu ngay ở sảnh và ghi tiếp sau khi hết trận. Giờ app theo dõi trận qua TFT.log: bắt đầu quay từ màn hình chờ và dừng khi rời trận (FF, bị loại hay thắng). Ở sảnh, nút trên overlay báo "Chưa vào trận".
+- **Tách file theo trận chính xác hơn (`match_recorder.rs`)**:
+  - Vào lại trận sau khi game crash, hoặc vào thẳng trận tiếp theo, giờ sẽ ghi sang file mới. Trước đây app có thể vẫn bám vào cửa sổ game đã đóng và bỏ lỡ trận.
+  - Cửa sổ game chớp tắt trong giây lát (bật/tắt toàn màn hình, chuyển Space) không còn làm tách một trận thành hai file.
+  - Sửa lỗi hiếm gặp: một lần quay khởi động chậm có thể tiếp tục ghi ngầm mà không dừng được.
+- **Tooltip cho overlay (`OverlayHint.tsx`)**:
+  - Rê chuột vào bất kỳ nút nào trên overlay đều hiện mô tả. Trước đây macOS thường ẩn tooltip mặc định khi đang ở trong game.
+- **Kéo overlay mượt khi đang trong game (`DragGhost.swift`, `useDraggable.ts`)**:
+  - Khi TFT chạy toàn màn hình, overlay chỉ vẽ lại khoảng 10 lần mỗi giây nên panel kéo bị trễ sau con trỏ. Giờ trong lúc kéo, panel được một cửa sổ native mang theo con trỏ với tốc độ màn hình và đặt vào chỗ mới khi thả chuột. Áp dụng cho thanh overlay và mọi panel kéo được, không cần chỉnh cài đặt TFT.
+- **Cuộn list mượt khi đang trong game (`OverlayScroll.tsx`, `GameTooltip.tsx`)**:
+  - Cũng vì lý do trên, cuộn các list trên overlay trong game bị giật. Giờ list comps, Items, Augments, bảng Lobby và Team Builder trượt mượt bằng animation do macOS chạy ở tốc độ màn hình. Mỗi list có thanh cuộn mảnh kéo được, header bảng đứng yên khi cuộn, và mở hướng dẫn một comp vẫn tự cuộn tới comp đó. Dashboard và Windows vẫn cuộn như cũ.
+  - Tooltip của Items và Augments giờ hiện đúng chỗ, không còn bị list che mất.
+
+---
+
+## What's New in v1.0.14
 
 - **Augment Roll & Pick Tracking in Round Tracker (`db.rs`, `augment_scanner.rs`, `round_tracker.rs`, `commands.rs`, `MatchRoundDetail.tsx`)**:
   - Automatically records all initial and per-slot rerolled augments offered during augment selection rounds (`2-1`, `3-2`, `4-2`, and encounter rounds) into SQLite (`augment_choice_json`), infers the chosen augment from cursor position when selection closes, reconciles against confirmed Riot API match augments, and lets you toggle/correct the picked augment in 1 click.
