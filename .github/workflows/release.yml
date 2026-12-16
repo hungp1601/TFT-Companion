@@ -79,6 +79,30 @@ jobs:
             echo 'args=--bundles dmg --target aarch64-apple-darwin --config '\''{"bundle":{"createUpdaterArtifacts":false}}'\''' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Extract release notes from docs/RELEASE.md
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          # Take everything under "## What's New in v<VERSION>" up to the next "---" separator.
+          NOTES="$(awk -v v="$VERSION" '
+            $0 ~ "^## What.s New in v" v "([^0-9.]|$)" { f=1; next }
+            f && /^---[[:space:]]*$/ { exit }
+            f { print }
+          ' docs/RELEASE.md)"
+          if [ -z "$(printf '%s' "$NOTES" | tr -d '[:space:]')" ]; then
+            echo "::warning::No \"What's New in v$VERSION\" section in docs/RELEASE.md; release will have no notes."
+          else
+            NOTES="### What's New"$'\n'"$NOTES"
+          fi
+          DELIM="NOTES_$(openssl rand -hex 8)"
+          {
+            echo "body<<$DELIM"
+            printf '%s\n' "$NOTES"
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri app (macOS Apple Silicon .dmg)
         uses: tauri-apps/tauri-action@v0
         env:
@@ -96,6 +120,8 @@ jobs:
           releaseName: "HexForge Companion v__VERSION__"
           releaseBody: |
             ## HexForge Companion v__VERSION__ (macOS)
+
+            ${{ steps.notes.outputs.body }}
 
             ### Download
             - **macOS (Apple Silicon `aarch64`)**: `HexForge.Companion___VERSION___aarch64.dmg`
