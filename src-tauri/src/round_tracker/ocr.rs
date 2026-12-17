@@ -217,7 +217,18 @@ fn is_ui_modal_shop_noise(norm: &str) -> bool {
     )
 }
 
-pub(super) fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
+/// One champion name read off a shop card, with its OCR box (top-left origin, 0..1 of the game
+/// window) so the overlay can mark that card.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ShopSlot {
+    pub token: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+pub(super) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Vec<ShopSlot> {
     // Shop champion names sit along the very bottom strip (y >= 0.940, x: 0.20..0.88).
     // Keep only the lowest row within 0.025 of `max_y` so 16:10/windowed shops at y~0.942-0.949
     // are captured while trait rows above remain excluded.
@@ -232,7 +243,7 @@ pub(super) fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
         })
         .collect();
     let max_y = candidates.iter().map(|l| l.y).fold(0.0_f64, f64::max);
-    let mut tokens: Vec<String> = candidates
+    let mut slots: Vec<ShopSlot> = candidates
         .into_iter()
         .filter(|l| l.y >= max_y - 0.025)
         .map(|l| {
@@ -243,14 +254,27 @@ pub(super) fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
             {
                 n = n[1..].to_string();
             }
-            n
+            ShopSlot { token: n, x: l.x, y: l.y, w: l.w, h: l.h }
         })
         .filter(|s| {
-            s.len() >= 3
-                && !s.chars().all(|c| c.is_ascii_digit())
-                && !is_ui_modal_shop_noise(s)
+            // Characters, not bytes: "э4" is 3 bytes of noise.
+            s.token.chars().count() >= 3
+                && !s.token.chars().all(|c| c.is_ascii_digit())
+                && !is_ui_modal_shop_noise(&s.token)
         })
         .collect();
+    slots.sort_by(|a, b| a.x.total_cmp(&b.x));
+    slots
+}
+
+#[cfg(test)]
+pub(super) fn extract_shop_tokens(lines: &[BoardOcrLine]) -> Vec<String> {
+    shop_tokens(&extract_shop_slots(lines))
+}
+
+/// The distinct champion names in the shop, sorted: what roll detection compares tick to tick.
+pub(super) fn shop_tokens(slots: &[ShopSlot]) -> Vec<String> {
+    let mut tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
     tokens.sort();
     tokens.dedup();
     tokens
@@ -345,13 +369,18 @@ pub(super) fn count_truly_new_tokens(current: &[String], baseline: &[String]) ->
 }
 
 pub(super) fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
+    gold_reading(lines).map(|(_, v)| v)
+}
+
+/// The gold value and the index of the OCR line it was read from.
+fn gold_reading(lines: &[BoardOcrLine]) -> Option<(usize, i64)> {
     // Gold counter sits right above the Shop bar near bottom-center (x: 0.39..0.56, y: 0.79..0.87)
     // across 16:9 (x~0.44..0.51), 16:10 MacBook (x~0.436), and 5:4/4:3 (x~0.422).
     // Tightening y to 0.79..0.87 excludes floating combat numbers above the bench (y~0.76..0.78)
     // and shop cost/trait rows below (y>=0.88).
     // Vision OCR often prefixes the gold coin icon as "• 39", "0 39", "9 7" or suffixes punctuation.
-    let mut best: Option<(f64, i64)> = None;
-    for line in lines {
+    let mut best: Option<(f64, usize, i64)> = None;
+    for (idx, line) in lines.iter().enumerate() {
         if line.y < 0.79 || line.y > 0.87 || line.x < 0.39 || line.x > 0.53 || line.confidence < 0.40 {
             continue;
         }
@@ -409,10 +438,51 @@ pub(super) fn extract_gold(lines: &[BoardOcrLine]) -> Option<i64> {
                     if has_coin_prefix {
                         dist -= 0.035;
                     }
-                    if best.map(|(d, _)| dist < d).unwrap_or(true) {
-                        best = Some((dist, val));
+                    if best.map(|(d, _, _)| dist < d).unwrap_or(true) {
+                        best = Some((dist, idx, val));
                     }
                 }
+            }
+        }
+    }
+    best.map(|(_, idx, v)| (idx, v))
+}
+
+/// The win/loss streak counter printed right of the gold counter (the flame icon's colour, i.e.
+/// win or loss, is not readable here: the round history decides that).
+pub(super) fn extract_streak(lines: &[BoardOcrLine]) -> Option<u8> {
+    let (gold_idx, _) = gold_reading(lines)?;
+    let gold = &lines[gold_idx];
+    let parse = |tok: &str| -> Option<u8> {
+        let t = tok.trim_matches(|c: char| !c.is_ascii_digit());
+        if t.is_empty() || t.len() > 2 || !t.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        t.parse::<u8>().ok().filter(|v| (1..=20).contains(v))
+    };
+    // Merged "42 3": gold on the left, streak on the right.
+    let toks: Vec<&str> = gold.text.split_whitespace().collect();
+    if toks.len() == 2 && toks[0].len() >= 2 && toks[0].chars().all(|c| c.is_ascii_digit()) {
+        return parse(toks[1]);
+    }
+    let mut best: Option<(f64, u8)> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        if idx == gold_idx || line.confidence < 0.40 || (line.y - gold.y).abs() > 0.02 {
+            continue;
+        }
+        let dx = line.x - gold.x;
+        if !(0.015..=0.15).contains(&dx) {
+            continue;
+        }
+        let text = line.text.trim();
+        if text.contains('%') || text.contains('/') || text.split_whitespace().count() > 2 {
+            continue;
+        }
+        // Allow a 1-char flame-icon prefix ("• 3", "♦ 3"), like the gold coin.
+        let tok = text.split_whitespace().last().unwrap_or("");
+        if let Some(v) = parse(tok) {
+            if best.map(|(d, _)| dx < d).unwrap_or(true) {
+                best = Some((dx, v));
             }
         }
     }

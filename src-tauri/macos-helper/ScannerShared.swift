@@ -190,6 +190,10 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
     if allowFrameReuse, let reused = CaptureCache.shared.getFreshFrame(windowID: windowID, maxAge: maxFrameAge, allowDisplayFallback: allowDisplayFallback) {
         return reused
     }
+    // While the shop watcher streams the window, its newest frame is the freshest screenshot there is.
+    if allowFrameReuse, let live = ShopStream.shared.frame(windowID: windowID, maxAge: min(maxFrameAge, 0.3)) {
+        return live
+    }
 
     let filter: SCContentFilter
     let width: Int

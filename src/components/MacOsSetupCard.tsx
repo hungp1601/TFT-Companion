@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AugmentScanPayload } from "./AugmentTierOverlay";
 import { IconMonitor } from "./icons";
+import { INGAME_GUIDE_KEY, previewHudTips } from "./app/HudTips";
+import { usePreference } from "../hooks/usePreference";
 import { useI18n } from "../i18n";
 
 interface MacOsPermissionStatus {
@@ -39,6 +41,7 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
 
 export function MacOsSetupCard() {
   const { t } = useI18n();
+  const [ingameGuide, toggleIngameGuide] = usePreference(INGAME_GUIDE_KEY);
   const [perm, setPerm] = useState<MacOsPermissionStatus | null>(null);
   const [autoScan, setAutoScan] = useState(true);
   const [testImage, setTestImage] = useState("");
@@ -204,6 +207,18 @@ export function MacOsSetupCard() {
           <span title={t("settings.autoScanLabel")}>{t("settings.autoScanLabel")}</span>
         </label>
         <span className="hex-hotkey-pill">{t("settings.hotkeyLabel")}</span>
+      </div>
+
+      <div className="hex-replay-section">
+        <div className="hex-macos-controls">
+          <label className="hex-macos-toggle" title={t("settings.guideHint")}>
+            <input type="checkbox" checked={ingameGuide} onChange={toggleIngameGuide} />
+            <span>{t("settings.guideToggle")}</span>
+          </label>
+          <button type="button" className="hex-small-btn" onClick={previewHudTips} disabled={!ingameGuide}>
+            {t("guide.previewTips")}
+          </button>
+        </div>
       </div>
 
       {recStatus?.supported && (

@@ -18,6 +18,7 @@ use crate::{hlog, AppState};
 pub struct StageContext {
     stage: String,
     level: Option<i64>,
+    streak: Option<super::streak::Streak>,
 }
 
 pub fn stage_context() -> Option<StageContext> {
@@ -29,6 +30,7 @@ pub fn stage_context() -> Option<StageContext> {
     Some(StageContext {
         stage: state.last_stage.clone()?,
         level: state.last_self_level,
+        streak: super::streak::current_streak(&state.round_results, state.ocr_streak, now_ms()),
     })
 }
 

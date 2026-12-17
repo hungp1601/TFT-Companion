@@ -11,7 +11,8 @@ export function useStageContext() {
       const id = ++request;
       const value = await invokeCmd<StageContext | null>("get_stage_context").catch(() => null);
       if (active && request === id) {
-        setLive((last) => last?.stage === value?.stage && last?.level === value?.level ? last : value);
+        setLive((last) => last?.stage === value?.stage && last?.level === value?.level &&
+          last?.streak?.kind === value?.streak?.kind && last?.streak?.count === value?.streak?.count ? last : value);
       }
     };
     const listeners = import("@tauri-apps/api/event").then(({ listen }) => Promise.all([

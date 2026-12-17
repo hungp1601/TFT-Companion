@@ -455,6 +455,7 @@ pub fn run() {
             commands::get_round_sessions,
             commands::get_active_round_session,
             commands::get_stage_context,
+            commands::set_shop_watch,
             commands::get_last_combat_board,
             commands::capture_round_now,
             commands::delete_round_session,

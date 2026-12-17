@@ -1,9 +1,26 @@
 import type { CompDetails, CompLevelTiming } from "./compDetails";
 import type { MetaComp } from "./metaCompsUtils";
 
+export interface Streak {
+  kind: "win" | "loss";
+  count: number;
+}
+
 export interface StageContext {
   stage: string;
   level: number | null;
+  streak?: Streak | null;
+}
+
+// Late in stages 2 and 3 a long streak is worth a roll: keep a win streak going, or stop a loss
+// streak from costing more HP.
+const STREAK_ROUNDS = new Set(["2-6", "3-6"]);
+const STREAK_MIN = 3;
+
+export function streakTip(live: StageContext | null): Streak | undefined {
+  const streak = live?.streak;
+  if (!live || !streak || !STREAK_ROUNDS.has(live.stage) || streak.count < STREAK_MIN) return;
+  return streak;
 }
 
 function roundNumber(stage: string) {
@@ -22,6 +39,42 @@ export function nextMilestone(levels: CompLevelTiming[], live: StageContext | nu
     if (at == null) return false;
     return live.level == null ? at >= now : step.level > live.level;
   });
+}
+
+// Rounds in play order: stage 1 has four (1-1..1-4), later stages seven.
+function roundSeq(stage: string) {
+  const parts = /^(\d+)-(\d+)$/.exec(stage);
+  if (!parts) return null;
+  const [s, r] = [Number(parts[1]), Number(parts[2])];
+  return s === 1 ? r - 1 : 4 + (s - 2) * 7 + (r - 1);
+}
+
+export interface LevelTip {
+  /** soon: the milestone is next round. now: this round. late: it went by and the level is still lower. */
+  kind: "soon" | "now" | "late";
+  level: number;
+  stage: string;
+}
+
+// For how many rounds after a missed milestone the reminder stays.
+const LATE_ROUNDS = 2;
+
+/** A level-up reminder from the comp's usual level timings and the live round and level. */
+export function levelTip(levels: CompLevelTiming[], live: StageContext | null): LevelTip | undefined {
+  const now = live ? roundSeq(live.stage) : null;
+  if (!live || now == null) return;
+  const steps = levels
+    .map((step) => ({ level: step.level, stage: `${step.stage}-${step.round}`, at: roundSeq(`${step.stage}-${step.round}`) }))
+    .filter((step): step is LevelTip & { at: number } => step.at != null)
+    .sort((a, b) => a.at - b.at);
+  // The first milestone above the player's level (level unknown: the first one not yet passed).
+  const step = steps.find((s) => (live.level == null ? s.at >= now : s.level > live.level));
+  if (!step) return;
+  const { level, stage } = step;
+  if (step.at === now + 1) return { kind: "soon", level, stage };
+  if (step.at === now) return { kind: "now", level, stage };
+  if (live.level != null && step.at < now && now - step.at <= LATE_ROUNDS) return { kind: "late", level, stage };
+  return;
 }
 
 export function traitBase(raw: string) {

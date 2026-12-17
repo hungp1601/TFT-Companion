@@ -709,3 +709,82 @@
 .hex-oscroll.has-overflow .hex-oscroll-thumb { opacity: 0.35; }
 .hex-oscroll.has-overflow:hover .hex-oscroll-thumb,
 .hex-oscroll.is-thumb-drag .hex-oscroll-thumb { opacity: 0.6; }
+
+// Pinned-comp marks on the shop cards. ShopMarkers sets each mark's box in px from the window
+// size (see shopSlots.ts), so it follows the card on any screen.
+.hex-shop-markers {
+  position: fixed;
+  inset: 0;
+  z-index: 880;
+  pointer-events: none;
+}
+.hex-shop-mark {
+  position: fixed;
+  box-sizing: border-box;
+  // Scales with the card: 3px at 1440p, never under 2px.
+  border: max(2px, calc(var(--card-h) * 0.0154)) solid var(--accent);
+  border-radius: var(--radius-sm);
+  // A dark hairline keeps the gold edge readable on bright card art. No glow: it would blur the art.
+  box-shadow: 0 0 0 1px var(--accent-ink), inset 0 0 0 1px var(--accent-ink);
+  pointer-events: none;
+}
+// The icon's diamond, centred on the card's top edge, over the gold border.
+.hex-shop-mark-gem {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 22%;
+  aspect-ratio: 20 / 28;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 1px 2px var(--accent-ink));
+}
+
+// Level-up and streak reminders, stacked under the stage bar, click-through.
+// Top right, in the gap between TFT's stage bar and its corner buttons. Both scale with the
+// window height (the stage bar ends ~24vh right of center, the buttons start ~33vh from the
+// right edge), so the gap holds on 16:9 and 16:10.
+.hex-hud-tips {
+  position: fixed;
+  top: 8px;
+  left: calc(50% + 25vh);
+  right: 34vh;
+  z-index: 895;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.hex-hud-tip {
+  // Each kind tints the card, its border and its badge with one status colour.
+  --tip: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px 10px 12px;
+  border: 2px solid var(--tip);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tip) 14%, var(--bg-overlay-panel));
+  box-shadow: var(--shadow-lg);
+  white-space: nowrap;
+  &[data-kind="win"] { --tip: var(--status-ok); }
+  &[data-kind="soon"] { --tip: var(--status-info); }
+  &[data-kind="loss"], &[data-kind="late"] { --tip: var(--status-warn); }
+}
+.hex-hud-tip-badge {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--accent-ink);
+  background: var(--tip);
+}
+.hex-hud-tip-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  strong { font-size: 17px; font-weight: var(--weight-semibold); color: var(--text-primary); }
+  span { font-size: var(--text-sm); color: var(--text-secondary); }
+}

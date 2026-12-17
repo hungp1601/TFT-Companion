@@ -1,9 +1,11 @@
 import { useState, type Ref } from "react";
 import { useDraggable } from "../../hooks/useDraggable";
+import { usePreference } from "../../hooks/usePreference";
 import { useShopMatches } from "../../hooks/useShopMatches";
 import { useStageContext } from "../../hooks/useStageContext";
 import { useI18n } from "../../i18n";
 import { handleTabKeyDown } from "../app/handleTabKeyDown";
+import { previewHudTips, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "../app/HudTips";
 import { GameTooltip } from "../GameTooltip";
 import { IconChevronDown, IconClose, IconGrid, IconPin, IconStar } from "../icons";
 import { CompAugments } from "./CompAugments";
@@ -94,18 +96,7 @@ function loadPlan(key: string): Plan {
   return { notes: "", stars: [] };
 }
 
-function usePreference(key: string) {
-  const [enabled, setEnabled] = useState(() => {
-    try { return localStorage.getItem(key) !== "off"; }
-    catch { return true; }
-  });
-  const toggle = () => {
-    setEnabled(!enabled);
-    try { localStorage.setItem(key, enabled ? "off" : "on"); }
-    catch { /* In-memory preference while storage is unavailable. */ }
-  };
-  return [enabled, toggle] as const;
-}
+export const SHOP_MARKERS_KEY = "hexforge_shop_markers";
 
 const tabs = ["levels", "positioning", "items", "notes"] as const;
 
@@ -116,14 +107,15 @@ function PinnedLineup({ comp, assets, expanded }: {
 }) {
   const { t } = useI18n();
   const live = useStageContext();
-  const shop = useShopMatches(comp.units, assets);
+  const shop = useShopMatches(comp.units, assets).ids;
   const { details, state, retry } = useCompDetails(comp.cluster_id);
   const [tab, setTab] = useState<typeof tabs[number]>("levels");
   const key = "hexforge_plan:" + compKey(comp);
   const [plan, setPlan] = useState(() => loadPlan(key));
   const [saveFailed, setSaveFailed] = useState(false);
-  const [tips, toggleTips] = usePreference("hexforge_stage_tips");
-  const [markers, toggleMarkers] = usePreference("hexforge_shop_markers");
+  const [tips, toggleTips] = usePreference(STAGE_TIPS_KEY);
+  const [markers, toggleMarkers] = usePreference(SHOP_MARKERS_KEY);
+  const [streakTips, toggleStreakTips] = usePreference(STREAK_TIPS_KEY);
   const [selection, setSelection] = useState<number | null>(null);
   const unitItems = compItems(comp);
   const step = nextMilestone(details?.levels ?? [], live);
@@ -198,6 +190,8 @@ function PinnedLineup({ comp, assets, expanded }: {
                   <strong>{live ? live.stage + (live.level ? " · " + levelLabel(live.level) : "") : t("guide.schedule")}</strong>
                   <label><input type="checkbox" checked={tips} onChange={toggleTips} />{t("guide.tips")}</label>
                   <label><input type="checkbox" checked={markers} onChange={toggleMarkers} />{t("guide.shop")}</label>
+                  <label><input type="checkbox" checked={streakTips} onChange={toggleStreakTips} />{t("guide.streakTips")}</label>
+                  <button type="button" onClick={previewHudTips}>{t("guide.previewTips")}</button>
                 </div>
                 <div className="hex-guide-levels">
                   {levels.map((n) => {

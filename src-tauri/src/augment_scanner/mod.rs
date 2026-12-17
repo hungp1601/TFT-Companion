@@ -153,7 +153,55 @@ extern "C" {
         fast: bool,
         burst: bool,
     ) -> *mut std::ffi::c_char;
+    fn hexforge_capture_shop_ocr(window_id: u32) -> *mut std::ffi::c_char;
+    fn hexforge_stop_shop_stream();
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
+}
+
+/// Release the live shop strip stream that `capture_tft_shop_ocr` started.
+pub fn stop_tft_shop_stream() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        hexforge_stop_shop_stream()
+    }
+}
+
+/// Read the shop's champion names from a live stream of just that strip (OCR only when the strip
+/// changed). Lines are in whole-window units, like the board pass. macOS only.
+pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
+    let failed = |error: String| BoardOcrPayload {
+        ok: false,
+        error: Some(error),
+        lines: vec![],
+        portrait_patches: vec![],
+        augment_strip: None,
+        damage_rows: Vec::new(),
+        image_width: 0,
+        image_height: 0,
+        elapsed_ms: 0,
+    };
+    #[cfg(target_os = "macos")]
+    {
+        use std::ffi::CStr;
+        let Some(window_id) = process_watcher::get_tft_game_window_id() else {
+            return failed("No TFT game window".into());
+        };
+        let ptr = unsafe { hexforge_capture_shop_ocr(window_id) };
+        if ptr.is_null() {
+            return failed("Shop OCR returned null".into());
+        }
+        let json = unsafe {
+            let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            hexforge_free_string(ptr);
+            s
+        };
+        serde_json::from_str::<BoardOcrPayload>(&json)
+            .unwrap_or_else(|e| failed(format!("Invalid shop OCR JSON: {}", e)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        failed("Shop OCR is macOS only".into())
+    }
 }
 
 pub fn capture_tft_board_ocr_sync(

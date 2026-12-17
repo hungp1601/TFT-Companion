@@ -228,3 +228,15 @@ export const IconPin = ({ size = 15, strokeWidth = 1.8, className }: IconProps) 
     <path d="m14 3 7 7-3 1-4 4-1 5-9-9 5-1 4-4zM8.5 15.5 3 21" />
   </svg>
 );
+
+export const IconLevelUp = ({ size = 16, strokeWidth = 2, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="M12 19V5M5 12l7-7 7 7" />
+  </svg>
+);
+
+export const IconFlame = ({ size = 16, strokeWidth = 2, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3 0-3 0-6 1-8.5z" />
+  </svg>
+);

@@ -318,6 +318,12 @@ pub fn get_stage_context() -> Option<crate::round_tracker::StageContext> {
     crate::round_tracker::stage_context()
 }
 
+/// The overlay is marking pinned-comp champions on the shop: read it at the roll-down cadence.
+#[tauri::command]
+pub fn set_shop_watch(enabled: bool) {
+    crate::round_tracker::set_shop_watch(enabled);
+}
+
 /// Return the currently recording live TFT round session, if any.
 #[tauri::command]
 pub fn get_active_round_session(

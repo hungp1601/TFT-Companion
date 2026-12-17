@@ -5,6 +5,11 @@
    ═══════════════════════════════════════════════════════════ */
 
 :root {
+  /* HexForge emblem gem (the app icon's diamond), drawn over game art in both themes */
+  --brand-gem-light: #c9fff6;
+  --brand-gem-mid: #4fd6c4;
+  --brand-gem-deep: #127a7c;
+  --brand-gem-edge: #0b2430;
   color-scheme: dark;
 
   /* ── Surface & Background Roles ──────────────────────── */
@@ -165,6 +170,11 @@
 }
 
 :root[data-theme="light"] {
+  /* HexForge emblem gem (the app icon's diamond), drawn over game art in both themes */
+  --brand-gem-light: #c9fff6;
+  --brand-gem-mid: #4fd6c4;
+  --brand-gem-deep: #127a7c;
+  --brand-gem-edge: #0b2430;
   color-scheme: light;
 
   /* ── Surface & Background Roles (Muted Soft Light) ───── */

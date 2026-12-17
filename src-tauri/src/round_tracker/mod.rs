@@ -8,6 +8,7 @@ mod ocr;
 mod sanitize;
 mod session;
 mod stage;
+mod streak;
 mod unit_damage;
 
 #[cfg(test)]
@@ -28,7 +29,7 @@ use crate::{hlog, process_watcher, AppState};
 use augment::{try_migrate_pending_augment, PendingAugmentRound};
 use ocr::{
     extract_gold, extract_level, extract_lobby_hp_reading,
-    extract_opponent, extract_shop_tokens, extract_stage, extract_xp, is_carousel_stage,
+    extract_opponent, extract_shop_slots, extract_stage, extract_streak, extract_xp, shop_tokens, is_carousel_stage,
     is_pve_stage,
 };
 use live_client::{poll_live_client_api, LiveClientSnapshot};
@@ -114,9 +115,100 @@ struct ActiveTrackerState {
     unit_damage: unit_damage::UnitDamageTracker,
     /// Streamer-mode players read off the sidebar under their stand-in name.
     hidden_players: hidden_players::HiddenPlayerTracker,
+    /// Each round's latest result this match (stage -> WIN/LOSS/PVE/...), for the streak.
+    round_results: HashMap<String, String>,
+    /// (streak counter next to the gold, read at ms).
+    ocr_streak: Option<(u8, i64)>,
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
+
+/// The overlay marks pinned-comp champions on the shop cards: `spawn_shop_watcher` reads the shop
+/// strip on its own fast cadence so the marks follow fast rolls.
+static SHOP_WATCH: AtomicBool = AtomicBool::new(false);
+
+/// Shop strip reads while the overlay marks the shop. A read takes the latest frame of a live
+/// stream of the strip (at most 10 fps, pushed only when it changes); Vision runs only when the
+/// strip's pixels changed, so an idle shop costs almost nothing.
+const SHOP_WATCH_INTERVAL_MS: u64 = 100;
+/// While the stream starts, or after it failed (window moved, capture refused).
+const SHOP_WATCH_RETRY_MS: u64 = 300;
+const SHOP_WATCH_IDLE_MS: u64 = 500;
+
+fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
+    tauri::async_runtime::spawn(async move {
+        let mut hold = ShopHold::default();
+        let mut streaming = false;
+        while running.load(Ordering::Relaxed) {
+            let active = SHOP_WATCH.load(Ordering::Relaxed)
+                && is_tft_in_match()
+                && process_watcher::is_tft_game_window_on_screen();
+            if !active {
+                if streaming {
+                    streaming = false;
+                    let _ = tokio::task::spawn_blocking(augment_scanner::stop_tft_shop_stream).await;
+                }
+                tokio::time::sleep(Duration::from_millis(SHOP_WATCH_IDLE_MS)).await;
+                continue;
+            }
+            streaming = true;
+            let started = std::time::Instant::now();
+            let payload = tokio::task::spawn_blocking(augment_scanner::capture_tft_shop_ocr)
+                .await
+                .ok();
+            let took_ms = started.elapsed().as_millis() as u64;
+            let Some(payload) = payload.filter(|p| p.ok) else {
+                tokio::time::sleep(Duration::from_millis(SHOP_WATCH_RETRY_MS)).await;
+                continue;
+            };
+            let slots = if augment_scanner::is_overlay_cards_shown() {
+                hold.reset();
+                Vec::new()
+            } else {
+                match hold.accept(extract_shop_slots(&payload.lines)) {
+                    Some(slots) => slots,
+                    None => {
+                        tokio::time::sleep(Duration::from_millis(SHOP_WATCH_INTERVAL_MS.saturating_sub(took_ms).max(20))).await;
+                        continue;
+                    }
+                }
+            };
+            let _ = app.emit_to("overlay", "shop-visible", &slots);
+            tokio::time::sleep(Duration::from_millis(SHOP_WATCH_INTERVAL_MS.saturating_sub(took_ms).max(20))).await;
+        }
+    });
+}
+
+/// Holds back a shop read that only loses names until the next read says the same, so a
+/// frame caught mid-animation does not wipe marks for a moment. New names apply at once.
+#[derive(Default)]
+pub(crate) struct ShopHold {
+    shown: Vec<String>,
+    pending: Option<Vec<String>>,
+}
+
+impl ShopHold {
+    pub(crate) fn accept(&mut self, slots: Vec<ocr::ShopSlot>) -> Option<Vec<ocr::ShopSlot>> {
+        let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
+        let only_lost = tokens.len() < self.shown.len() && tokens.iter().all(|t| self.shown.contains(t));
+        if only_lost && self.pending.as_ref() != Some(&tokens) {
+            self.pending = Some(tokens);
+            return None;
+        }
+        self.pending = None;
+        self.shown = tokens;
+        Some(slots)
+    }
+
+    fn reset(&mut self) {
+        self.shown.clear();
+        self.pending = None;
+    }
+}
+
+pub fn set_shop_watch(enabled: bool) {
+    SHOP_WATCH.store(enabled, Ordering::Relaxed);
+}
 
 /// Roster short of 8: add streamer-mode players under the stand-in name the sidebar shows (see
 /// `hidden_players`). The session is re-persisted on the next tick, and their HP read from then on.
@@ -268,20 +360,22 @@ async fn capture_round_tick_internal(
         .filter(|p| p.ok && !p.damage_rows.is_empty())
         .and_then(|p| unit_damage::extract_unit_damage(&p.lines, &p.damage_rows, &self_short));
 
-    let (stage_opt, opponent, ocr_gold, ocr_level, xp_text, shop_tokens, lobby_hp, ocr_self_hp_read, lobby_read_names, combat_patches) = match ocr_payload {
+    let ocr_ok = ocr_payload.as_ref().map(|p| p.ok).unwrap_or(false);
+    let (stage_opt, opponent, ocr_gold, ocr_level, xp_text, shop_slots, ocr_streak, lobby_hp, ocr_self_hp_read, lobby_read_names, combat_patches) = match ocr_payload {
         Some(p) if p.ok => {
             let st = extract_stage(&p.lines);
             let opp = extract_opponent(&p.lines, &lobby_players, &self_short).unwrap_or_default();
             let g = extract_gold(&p.lines);
             let lv = extract_level(&p.lines);
             let xp = extract_xp(&p.lines);
-            let shop = extract_shop_tokens(&p.lines);
+            let shop = extract_shop_slots(&p.lines);
+            let streak = extract_streak(&p.lines);
             if let Some(stage) = st.as_deref() {
                 adopt_hidden_players(&p.lines, &lobby_players, &self_short, stage);
             }
             let (lhp, self_read, read_names) =
                 extract_lobby_hp_reading(&p.lines, &lobby_players, &self_short, &prev_lobby, st.as_deref());
-            (st, opp, g, lv, xp, shop, lhp, self_read, read_names, p.portrait_patches)
+            (st, opp, g, lv, xp, shop, streak, lhp, self_read, read_names, p.portrait_patches)
         }
         Some(p) => {
             let should_log = ACTIVE_STATE
@@ -300,18 +394,20 @@ async fn capture_round_tick_internal(
             if should_log {
                 hlog!("RoundTracker: board OCR error: {:?}", p.error);
             }
-            (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), false, Vec::new(), Vec::new())
+            (None, String::new(), None, None, String::new(), Vec::new(), None, Vec::new(), false, Vec::new(), Vec::new())
         }
-        None => (None, String::new(), None, None, String::new(), Vec::new(), Vec::new(), false, Vec::new(), Vec::new()),
+        None => (None, String::new(), None, None, String::new(), Vec::new(), None, Vec::new(), false, Vec::new(), Vec::new()),
     };
+    let shop_tokens = shop_tokens(&shop_slots);
 
-    // Reuse the existing OCR pass. An empty update clears stale matches on a
-    // reroll, hidden shop, armory, or unreadable frame.
-    if should_ocr {
+    // Reuse the existing OCR pass. An empty update clears stale matches on a reroll, hidden shop
+    // or armory. A failed capture sends nothing: the overlay drops marks that go unconfirmed.
+    // While the overlay marks the shop, the dedicated shop watcher sends these instead.
+    if should_ocr && ocr_ok && !SHOP_WATCH.load(Ordering::Relaxed) {
         let visible = if augment_scanner::is_overlay_cards_shown() {
             &[][..]
         } else {
-            shop_tokens.as_slice()
+            shop_slots.as_slice()
         };
         let _ = app.emit_to("overlay", "shop-visible", visible);
     }
@@ -463,6 +559,13 @@ async fn capture_round_tick_internal(
             cur_hp_delta = hp_tick.hp_delta;
             cur_result = hp_tick.result;
             cur_retro = hp_tick.retro;
+            st.round_results.insert(stage.clone(), cur_result.clone());
+            if let Some(retro) = &cur_retro {
+                st.round_results.insert(retro.stage.clone(), retro.result.to_string());
+            }
+            if let Some(count) = ocr_streak {
+                st.ocr_streak = Some((count, tick_now));
+            }
 
             eff_gold = if live_snap.gold.is_some() {
                 raw_gold
@@ -608,6 +711,7 @@ pub(crate) fn is_tft_in_match() -> bool {
 pub fn spawn_round_tracker(app: AppHandle, running: Arc<AtomicBool>) {
     tauri::async_runtime::spawn(async move {
         hlog!("RoundTracker: background service started");
+        spawn_shop_watcher(app.clone(), running.clone());
         while running.load(Ordering::Relaxed) {
             let in_match = is_tft_in_match();
 

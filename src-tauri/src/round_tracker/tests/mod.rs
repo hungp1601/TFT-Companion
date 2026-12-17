@@ -5,6 +5,7 @@ mod hidden_players;
 mod hp;
 mod ocr;
 mod scenarios;
+mod shop_streak;
 mod unit_damage;
 #[cfg(target_os = "macos")]
 mod unit_damage_ocr;

@@ -571,6 +571,18 @@
   "guide.match": "Đội hình đã ghim · {name}",
   "guide.components": "Lọc theo một hoặc hai trang bị thành phần",
   "guide.componentsHint": "Click: thêm 1 · Chuột phải: bớt 1",
+  "guide.streakTips": "Nhắc chuỗi thắng/thua",
+  "streak.win": "Chuỗi thắng {n}",
+  "streak.win.hint": "Roll/lên cấp để giữ chuỗi",
+  "streak.loss": "Chuỗi thua {n}",
+  "streak.loss.hint": "Roll để cắt chuỗi, tránh mất máu",
+  "levelTip.soon": "Vòng sau lên cấp {level}",
+  "levelTip.soon.hint": "Giữ vàng · mốc thường gặp {stage}",
+  "levelTip.now": "Lên cấp {level} ngay",
+  "levelTip.now.hint": "Mốc thường gặp {stage}",
+  "levelTip.late": "Đang chậm cấp {level}",
+  "levelTip.late.hint": "Mốc thường gặp {stage} · cân nhắc lên cấp",
+  "guide.previewTips": "Xem thử nhắc",
   "stats.games": "Trận",
   "stats.avg": "Hạng TB",
   "stats.wins": "Thắng",
@@ -603,5 +615,8 @@
   "tbr.fixLowerTarget": "Hạ mốc xuống {target} tộc",
   "tb.rolldownHint": "Tự động theo roll Lv.{level}: tối đa {max3} tướng 3g · {max4} tướng 4g · {max5} tướng 5g, carry ≤ {carry}g. Giới hạn bên dưới chỉ siết thêm.",
   "flex.readyHintBefore": "Chọn ấn đang cầm, cấp và kiểu carry, sau đó bấm ",
-  "flex.readyHintAfter": " để xem đội hình gợi ý cho cấp đó."
+  "flex.readyHintAfter": " để xem đội hình gợi ý cho cấp đó.",
+  "settings.guideTitle": "Hướng dẫn đội hình trong trận",
+  "settings.guideHint": "Khi đã ghim đội hình: nhắc lên cấp, nhắc roll khi có chuỗi (2-6, 3-6) và đánh dấu tướng trên shop. Mỗi nhắc nhở chỉ hiện một lần.",
+  "settings.guideToggle": "Bật hướng dẫn đội hình trong trận"
 }
