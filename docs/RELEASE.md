@@ -14,7 +14,39 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.2.3 (Latest)
+## What's New in v1.2.4 (Latest)
+
+- **Pinned comp champions marked in the shop (`ShopMarkers.tsx`, `shopSlots.ts`, `BoardOcr.swift`)**:
+  - With a comp pinned, every shop card holding one of its champions gets a gold border and a small gem on its top edge, so you see what to buy without reading names.
+  - Marks keep up with fast rolls: a dedicated shop scanner looks at the shop about 10 times a second and only reads names again when a card changes. Marks no longer blink during roll animations or when the screen pulses red at low HP.
+  - Positions follow the shop cards on 16:9 and 16:10 windows and on any resolution.
+- **Level-up and streak reminders (`HudTips.tsx`, `guideUtils.ts`, `streak.rs`)**:
+  - From the pinned comp's usual level timings, the overlay reminds you a round ahead ("Level 5 next round"), on time ("Level 5 now") and when you are behind.
+  - On 2-6 and 3-6 with a win or loss streak of 3 or more (read next to your gold), it suggests rolling to keep the win streak or to cut the loss streak.
+  - Reminders sit at the top right, between the stage bar and the game's corner buttons, show for 8 seconds and never repeat for the same moment.
+- **One switch for the in-game comp guide (`MacOsSetupCard.tsx`)**:
+  - Settings → Overlay & Quét Lõi macOS has a single on/off switch for the reminders and shop marks (on by default), with a "Preview reminders" button that shows samples over the game.
+- **Lighter scanning while rolling (`BoardOcr.swift`, `ScannerShared.swift`)**:
+  - The round tracker now reuses the shop scanner's live frame and shop names instead of taking its own screenshot and reading the shop a second time, cutting CPU during roll-downs with the same read speed and accuracy.
+
+### Ghi chú phát hành v1.2.4 (VI)
+
+- **Đánh dấu tướng của đội hình ghim ngay trên shop (`ShopMarkers.tsx`, `shopSlots.ts`, `BoardOcr.swift`)**:
+  - Khi đã ghim đội hình, thẻ shop nào có tướng thuộc đội hình sẽ có viền vàng và viên ngọc nhỏ trên mép trên, nhìn là biết nên mua, không cần đọc tên.
+  - Theo kịp khi roll nhanh: luồng quét shop riêng xem shop khoảng 10 lần mỗi giây và chỉ đọc lại tên khi thẻ thay đổi. Dấu không còn nhấp nháy khi thẻ đang chạy hiệu ứng hay khi màn hình chớp đỏ lúc ít máu.
+  - Vị trí bám đúng thẻ shop trên màn 16:9, 16:10 và mọi độ phân giải.
+- **Nhắc lên cấp và nhắc chuỗi (`HudTips.tsx`, `guideUtils.ts`, `streak.rs`)**:
+  - Dựa theo mốc lên cấp thường gặp của đội hình ghim, overlay nhắc trước một vòng ("Vòng sau lên cấp 5"), đúng mốc ("Lên cấp 5 ngay") và khi đang chậm cấp.
+  - Ở 2-6 và 3-6, nếu đang chuỗi thắng hoặc thua từ 3 trở lên (đọc số cạnh ô vàng), gợi ý roll để giữ chuỗi thắng hoặc cắt chuỗi thua.
+  - Nhắc nhở nằm góc trên phải, giữa thanh vòng đấu và các nút góc của game, hiện 8 giây và không lặp lại cho cùng một mốc.
+- **Một công tắc cho hướng dẫn đội hình trong trận (`MacOsSetupCard.tsx`)**:
+  - Cài đặt → Overlay & Quét Lõi macOS có một công tắc bật/tắt nhắc nhở và đánh dấu shop (mặc định bật), kèm nút "Xem thử nhắc" để hiện mẫu ngay trên game.
+- **Quét nhẹ hơn khi roll (`BoardOcr.swift`, `ScannerShared.swift`)**:
+  - Bộ theo dõi vòng đấu dùng lại khung hình và tên tướng của luồng quét shop thay vì tự chụp màn hình và đọc shop lần nữa, giảm CPU khi roll mà vẫn giữ tốc độ và độ chính xác.
+
+---
+
+## What's New in v1.2.3
 
 - **Record button in the in-game overlay (`OverlayRecordButton.tsx`, `match_recorder.rs`)**:
   - Start or stop recording the current match from the overlay bar. While recording, the button turns red and shows a timer; it reacts the moment you press it ("Starting…" / "Saving…"), and shows a short reason when it can't record ("No match", "Need permission").
