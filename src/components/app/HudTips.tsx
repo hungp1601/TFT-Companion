@@ -4,7 +4,7 @@ import { usePreference } from "../../hooks/usePreference";
 import { useI18n } from "../../i18n";
 import { IconFlame, IconLevelUp } from "../icons";
 import { useCompDetails } from "../meta-comps/MetaCompDetail";
-import { levelTip, streakTip, type LevelTip, type StageContext, type Streak } from "../meta-comps/guideUtils";
+import { levelTip, streakGold, streakHint, streakTip, type LevelTip, type StageContext, type Streak } from "../meta-comps/guideUtils";
 import type { MetaComp } from "../meta-comps/metaCompsUtils";
 
 export const STAGE_TIPS_KEY = "hexforge_stage_tips";
@@ -91,7 +91,7 @@ function Tip({ kind, icon, title, hint }: { kind: string; icon: React.ReactNode;
 
 /**
  * Click-through reminders under the stage bar: level-ups from the pinned comp's usual timings,
- * and a roll on 2-6 / 3-6 with a 3+ win or loss streak.
+ * and on 2-6 / 3-6 a 3+ win or loss streak with the gold it pays and what to do about it.
  */
 export function HudTips({ comp }: { comp?: MetaComp }) {
   const { t } = useI18n();
@@ -105,12 +105,15 @@ export function HudTips({ comp }: { comp?: MetaComp }) {
   const liveStreak = streakTip(live);
   const freshStreak = useShowOnce(liveStreak && live ? `streak-${live.stage}-${liveStreak.kind}` : null);
   const streak: Streak | undefined = preview ? { kind: "win", count: 4 } : freshStreak ? liveStreak : undefined;
+  const streakStage = preview ? "2-6" : live?.stage ?? "";
+  const streakHp = preview ? null : live?.hp;
   return (
     <div className="hex-hud-tips">
       {comp && (stageTips || preview) && <LevelLine comp={comp} live={live} preview={preview} />}
       {streak && (streakTips || preview) && (
         <Tip kind={streak.kind} icon={<IconFlame size={18} />}
-          title={t(`streak.${streak.kind}`, { n: streak.count })} hint={t(`streak.${streak.kind}.hint`)} />
+          title={t(`streak.${streak.kind}`, { n: streak.count, gold: streakGold(streak.count) })}
+          hint={t(`streak.${streakHint(streak, streakStage, streakHp)}.hint`, { hp: streakHp ?? "" })} />
       )}
     </div>
   );

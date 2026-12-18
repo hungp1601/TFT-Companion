@@ -18,6 +18,8 @@ use crate::{hlog, AppState};
 pub struct StageContext {
     stage: String,
     level: Option<i64>,
+    /// Your accepted (sanitized) HP, for the loss-streak reminder.
+    hp: Option<i64>,
     streak: Option<super::streak::Streak>,
 }
 
@@ -30,6 +32,7 @@ pub fn stage_context() -> Option<StageContext> {
     Some(StageContext {
         stage: state.last_stage.clone()?,
         level: state.last_self_level,
+        hp: state.last_self_hp,
         streak: super::streak::current_streak(&state.round_results, state.ocr_streak, now_ms()),
     })
 }
@@ -134,10 +137,100 @@ pub(super) async fn close_on_roster_change(app: &AppHandle, live_snap: &LiveClie
     }
 }
 
+/// A session whose last round is this recent is picked up again when the app starts mid-match.
+pub(super) const RESUME_WITHIN_MS: i64 = 10 * 60_000;
+
+/// The app was closed or restarted mid-match: carry on with the session it was writing instead
+/// of opening a new one. Each restart used to split the match into fragments that began without
+/// the HP before, so their rounds were left UNKNOWN and the match got no placement.
+fn load_resumable_session(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) -> Option<ActiveTrackerState> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().ok()?;
+    let sid = db::latest_open_round_session_id(&conn, now - RESUME_WITHIN_MS).ok()??;
+    let sess = db::get_round_session_by_id(&conn, &sid).ok()??;
+    resume_state(&sess, &live_snap.lobby_players, &live_snap.self_riot_id)
+}
+
+/// Tracker state that continues `sess`, or `None` when it is not this match: another account,
+/// another lobby, or nothing recorded yet.
+pub(super) fn resume_state(
+    sess: &db::MatchRoundSession,
+    live_lobby: &[String],
+    live_self: &str,
+) -> Option<ActiveTrackerState> {
+    let last = sess.rounds.last()?;
+    let self_riot_id = if sess.self_riot_id.is_empty() { live_self.to_string() } else { sess.self_riot_id.clone() };
+    let self_short = short_name(&self_riot_id);
+    if !live_self.is_empty() && norm_name(&short_name(live_self)) != norm_name(&self_short) {
+        return None;
+    }
+    if is_different_lobby(&sess.lobby_players, live_lobby, &self_short) {
+        return None;
+    }
+    let latest = |f: fn(&db::MatchRoundRecord) -> Option<i64>| sess.rounds.iter().rev().find_map(f);
+    let self_hp = latest(|r| r.self_hp);
+    let lobby_hp: std::collections::HashMap<String, i64> =
+        last.lobby_hp.iter().map(|p| (p.name.clone(), p.hp)).collect();
+    let mut st = ActiveTrackerState {
+        session_id: Some(sess.session_id.clone()),
+        session_persisted: true,
+        started_at: sess.started_at,
+        self_riot_id,
+        self_short_name: self_short,
+        lobby_players: sess.lobby_players.clone(),
+        last_stage: Some(last.stage.clone()),
+        // A round's row is rewritten on every change until the next round starts, so the round
+        // before it last changed about when this one began. Using this round's own last write
+        // instead restarted the WIN timer at the restart and left the round UNKNOWN (seen live).
+        stage_entered_at_ms: sess
+            .rounds
+            .len()
+            .checked_sub(2)
+            .map(|i| sess.rounds[i].recorded_at)
+            .unwrap_or(sess.started_at),
+        stage_start_hp: self_hp,
+        last_self_hp: self_hp,
+        last_alive_stage: sess
+            .rounds
+            .iter()
+            .rev()
+            .find(|r| r.self_hp.is_some_and(|hp| hp > 0))
+            .map(|r| r.stage.clone()),
+        last_self_gold: latest(|r| r.self_gold),
+        last_self_level: latest(|r| r.self_level),
+        stage_start_lobby_hp: lobby_hp.clone(),
+        last_lobby_hp: lobby_hp,
+        round_results: sess.rounds.iter().map(|r| (r.stage.clone(), r.result.clone())).collect(),
+        ..Default::default()
+    };
+    for r in &sess.rounds {
+        if let Some(choice) = &r.augment_choice {
+            super::augment::record_own_augment(&mut st.augment_history, &r.stage, choice);
+            st.last_finalized_augment = Some((r.stage.clone(), choice.clone()));
+        }
+    }
+    Some(st)
+}
+
 /// Open the session if there is none, and persist it when it is new or its roster / self changed.
 pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) -> SessionInfo {
+    let resumed = if ACTIVE_STATE.lock().map(|g| g.is_none()).unwrap_or(false) {
+        load_resumable_session(app, live_snap, now)
+    } else {
+        None
+    };
     let (session_id, session_started_at, need_session_upsert, self_riot_id, self_short, lobby_players, prev_lobby) = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            if let Some(st) = resumed {
+                hlog!(
+                    "RoundTracker: resumed session {:?} at {:?} after a restart",
+                    st.session_id,
+                    st.last_stage
+                );
+                *guard = Some(st);
+            }
+        }
         if guard.is_none() {
             // Rating before this game: the "before" side of its LP change in match history.
             let app = app.clone();

@@ -408,7 +408,7 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
             DispatchQueue.concurrentPerform(iterations: hudStrips.count) { idx in
                 autoreleasepool {
                     let cfg = hudStrips[idx]
-                    // The shop watcher already reads this strip ~10 times a second: take its names.
+                    // The shop watcher already reads this strip ~20 times a second: take its names.
                     if useCache, idx == shopStripIdx, let live = ShopStripCache.shared.liveLines(maxAge: 0.5) {
                         resultsLock.lock()
                         stripResults[idx] = live
@@ -680,8 +680,25 @@ private final class ShopStripCache: @unchecked Sendable {
     private var seenThumb: [UInt8] = []
     private var seenSeq = -1
     private var lines: [BoardOcrLine] = []
+    /// Thumbnail columns compared between frames: under each name, plus each card slot that had
+    /// no name (an empty or still-flipping card), so a card appearing there is noticed too.
     private var columns: [Range<Int>] = []
+    /// Only the columns under names: a roll changes most of these.
+    private var nameCols: [Range<Int>] = []
+    /// Card names take up to a second to sharpen after a flip ("Yuoera", "Yunars", "Yunara"),
+    /// slower than the row looks settled: a changed read is read once more after this, up to
+    /// `maxConfirms` times while the names keep changing.
+    private var confirmAt: Date?
+    private var confirms = 0
+    private var confirming = false
+    static let confirmDelay: TimeInterval = 0.35
+    static let maxConfirms = 4
     private var lastCheck = Date.distantPast
+    /// The stream frame the last read looked at, and the strip size then: a read of the same
+    /// frame can only give the same names, so it returns them without copying the strip again.
+    private var checkedSeq = -1
+    private var checkedSize = (0, 0)
+    private var checkedLines: [BoardOcrLine] = []
     /// Names area as fractions of the strip; nil until learned.
     private(set) var band: StripArea?
 
@@ -737,29 +754,108 @@ private final class ShopStripCache: @unchecked Sendable {
         }
     }
 
+    /// Columns for the card slots with no name under them. With the area learned across the five
+    /// cards (`namesBand`), each card is a fifth of it and its name starts near its left edge;
+    /// otherwise only the gaps between the first and last name (beyond them is board scenery).
+    static func emptySlotColumns(_ names: [Range<Int>], area: StripArea) -> [Range<Int>] {
+        let overlaps = { (r: Range<Int>) in names.contains { $0.overlaps(r) } }
+        if area.x0 > 0 || area.x1 < 1 {
+            let slotW = Double(thumbW) / 5
+            return (0..<5).compactMap { i -> Range<Int>? in
+                let start = Double(i) * slotW
+                let slot = Int(start)..<min(thumbW, Int(start + slotW))
+                if overlaps(slot) { return nil }
+                let col = Int(start + 0.05 * slotW)..<Int(start + 0.6 * slotW)
+                return col.isEmpty ? nil : col
+            }
+        }
+        guard let first = names.map(\.lowerBound).min(), let last = names.map(\.upperBound).max() else { return [] }
+        let blockW = thumbW / blocks
+        return (0..<blocks).compactMap { b -> Range<Int>? in
+            let block = (b * blockW)..<((b + 1) * blockW)
+            return block.lowerBound >= first && block.upperBound <= last && !overlaps(block) ? block : nil
+        }
+    }
+
     /// `seq` numbers the stream's frames: "holding still" needs a newer frame that looks the same,
     /// not the same frame read twice (reads come faster than frames).
-    func check(_ thumb: [UInt8], seq: Int) -> Check {
+    func check(_ thumb: [UInt8], seq: Int, size: (Int, Int)) -> Check {
         lock.lock(); defer { lock.unlock() }
         lastCheck = Date()
-        if Self.same(thumb, readThumb, columns: columns) { return .unchanged(lines) }
+        checkedSeq = seq
+        checkedSize = size
+        checkedLines = lines
+        if Self.same(thumb, readThumb, columns: columns) {
+            if let at = confirmAt, Date() >= at {
+                confirmAt = nil
+                confirming = true
+                return .settled
+            }
+            return .unchanged(lines)
+        }
+        // Read now; `store` records the new names (a failed read keeps the last ones).
+        confirming = false
         if seq != seenSeq && Self.same(thumb, seenThumb, columns: columns) { return .settled }
         if seq != seenSeq {
             seenThumb = thumb
             seenSeq = seq
         }
+        // Most names changed: a roll. The last names belong to the old cards, so marking them
+        // on the new ones would be wrong until the row settles. Fewer changed (a buy, a hovered
+        // card lifting) keeps them, so the other marks do not blink.
+        let changed = nameCols.filter { !Self.same(thumb, readThumb, columns: [$0]) }.count
+        if nameCols.count >= 3 && changed * 2 > nameCols.count {
+            checkedLines = []
+            return .moving([])
+        }
         return .moving(lines)
+    }
+
+    /// Vision now and then drops a name it read fine a moment ago (more so while another card is
+    /// still flipping). A name of the last read whose column has not changed since, and that no new
+    /// line covers, is still on its card: keep it.
+    func keepingUnchanged(_ fresh: [BoardOcrLine], thumb: [UInt8], area: StripArea) -> [BoardOcrLine] {
+        lock.lock(); defer { lock.unlock() }
+        let freshCols = Self.nameColumns(fresh, area: area)
+        var out = fresh
+        for line in lines where isShopName(line) {
+            guard let col = Self.nameColumns([line], area: area).first,
+                  !freshCols.contains(where: { $0.overlaps(col) }),
+                  Self.same(thumb, readThumb, columns: [col]) else { continue }
+            out.append(line)
+        }
+        return out
     }
 
     func store(_ thumb: [UInt8], lines: [BoardOcrLine], band: StripArea?) {
         lock.lock()
+        // A read after the row moved starts a new count; a confirming read continues it.
+        confirms = confirming ? confirms : 0
+        confirming = false
+        let newNames = lines.filter(isShopName).map(\.text) != self.lines.filter(isShopName).map(\.text)
+        if newNames && confirms < Self.maxConfirms {
+            confirms += 1
+            confirmAt = Date().addingTimeInterval(Self.confirmDelay)
+        } else {
+            confirmAt = nil
+        }
         readThumb = thumb
         seenThumb = []
         seenSeq = -1
         self.lines = lines
+        checkedLines = lines
         self.band = band
-        columns = Self.nameColumns(lines, area: band ?? .whole)
+        nameCols = Self.nameColumns(lines, area: band ?? .whole)
+        columns = nameCols + Self.emptySlotColumns(nameCols, area: band ?? .whole)
         lock.unlock()
+    }
+
+    /// What the last read gave, when it looked at frame `seq` (the stream has no newer one).
+    func linesIfChecked(seq: Int) -> (lines: [BoardOcrLine], size: (Int, Int))? {
+        lock.lock(); defer { lock.unlock() }
+        guard seq == checkedSeq, !readThumb.isEmpty else { return nil }
+        lastCheck = Date()
+        return (checkedLines, checkedSize)
     }
 
     func currentBand() -> StripArea? {
@@ -768,7 +864,7 @@ private final class ShopStripCache: @unchecked Sendable {
     }
 
     /// The shop names as the shop watcher last read them, while it is running (it looks every
-    /// ~100ms). The board pass takes these instead of reading the same strip a second time.
+    /// ~50ms). The board pass takes these instead of reading the same strip a second time.
     func liveLines(maxAge: TimeInterval) -> [BoardOcrLine]? {
         lock.lock(); defer { lock.unlock() }
         guard Date().timeIntervalSince(lastCheck) <= maxAge, !readThumb.isEmpty else { return nil }
@@ -777,7 +873,7 @@ private final class ShopStripCache: @unchecked Sendable {
 }
 
 /// A live ScreenCaptureKit stream of the TFT window (at most 1600 wide, scaled on the GPU, at most
-/// 8 frames a second: enough for a roll, light on WindowServer). The shop strip is cut out only when a read
+/// 12 frames a second: a new shop is seen ~85ms after it shows, still light on WindowServer). The shop strip is cut out only when a read
 /// asks for it, so frames nobody reads cost no CPU, and a read never waits for a capture to be
 /// set up. (`sourceRect` would stream just the strip, but on the game window it comes back
 /// shifted up by ~36px and the names fall off the bottom.)
@@ -793,20 +889,36 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     private var latestAt = Date.distantPast
 
     /// The shop strip of the newest frame for this window, starting (or restarting) the stream
-    /// when needed.
-    func strip(windowID: UInt32, cached: CaptureCache.CachedFilter) -> (image: CGImage, seq: Int)? {
-        let wanted = "\(windowID)|\(cached.width)x\(cached.height)"
+    /// when needed. Once running for this window, keeps serving frames even after `cachedFilter`
+    /// expires (since `captureWindowOrDisplay` reuses live stream frames instead of refreshing it).
+    func strip(windowID: UInt32, cached: CaptureCache.CachedFilter?) -> (image: CGImage, seq: Int)? {
+        let wanted = cached.map { "\(windowID)|\($0.width)x\($0.height)" }
         lock.lock()
-        let running = stream != nil && key == wanted
+        let running = stream != nil && (wanted.map { key == $0 } ?? key.hasPrefix("\(windowID)|"))
         let pixels = latest
         let seq = latestSeq
         lock.unlock()
         guard running else {
-            start(wanted, cached: cached)
+            if let cached, let wanted {
+                start(wanted, cached: cached)
+            }
             return nil
         }
         guard let pixels, let image = Self.copyStrip(pixels, box: shopNamesBox) else { return nil }
         return (image, seq)
+    }
+
+    /// The newest frame's number when the stream runs for this window, without copying anything.
+    func latestSeq(windowID: UInt32, cached: CaptureCache.CachedFilter?) -> Int? {
+        let wanted = cached.map { "\(windowID)|\($0.width)x\($0.height)" }
+        lock.lock(); defer { lock.unlock() }
+        let matches = wanted.map { key == $0 } ?? key.hasPrefix("\(windowID)|")
+        return stream != nil && matches && latest != nil ? latestSeq : nil
+    }
+
+    func isRunning(windowID: UInt32) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stream != nil && key.hasPrefix("\(windowID)|") && latest != nil
     }
 
     /// The whole newest frame, when the stream runs for this window and is fresh. The board pass
@@ -852,7 +964,7 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         config.width = max(2, (Int(Double(cached.width) * scale) / 2) * 2)
         config.height = max(2, (Int(Double(cached.height) * scale) / 2) * 2)
         config.scalesToFit = true
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 8)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 12)
         config.queueDepth = 3
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.showsCursor = false
@@ -895,7 +1007,9 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 
     func stream(_ s: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         // Frames with no change come as `.idle` without pixels: keep the last complete one, which
-        // is still what the window shows.
+        // is still what the window shows, but count it as a new frame. Once the screen stops
+        // moving only these come, and the shop reader needs a newer frame that looks the same to
+        // know the row holds still (without one it waited, marks blank, until something moved).
         guard type == .screen,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let rawStatus = attachments.first?[.status] as? Int,
@@ -904,11 +1018,11 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         guard pixels != nil || status == .idle else { return }
         lock.lock()
         if stream === s {
-            if let pixels {
-                latest = pixels
+            if let pixels { latest = pixels }
+            if latest != nil {
                 latestSeq += 1
+                latestAt = Date()
             }
-            if latest != nil { latestAt = Date() }
         }
         lock.unlock()
     }
@@ -932,19 +1046,30 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32) -> UnsafeMutablePointe
         ))
     }
     guard #available(macOS 14.0, *) else { return failure("Shop capture needs macOS 14") }
-    guard let cached = CaptureCache.shared.getFilter(windowID: windowId, allowDisplayFallback: false) else {
+    let cached = CaptureCache.shared.getFilter(windowID: windowId, allowDisplayFallback: false)
+    if cached == nil && !ShopStream.shared.isRunning(windowID: windowId) {
         return failure("No TFT window filter yet")
+    }
+    let cache = ShopStripCache.shared
+    // The watcher asks ~20 times a second and the stream brings ~12 frames: a read of a frame
+    // already read returns its names (copying and comparing it again would give the same).
+    if let seq = ShopStream.shared.latestSeq(windowID: windowId, cached: cached),
+       let last = cache.linesIfChecked(seq: seq) {
+        return encodeBoardOcrOutput(BoardOcrOutput(
+            ok: true, error: nil, lines: last.lines, portrait_patches: [],
+            image_width: last.size.0, image_height: last.size.1,
+            elapsed_ms: Int(Date().timeIntervalSince(startTime) * 1000)
+        ))
     }
     guard let (strip, seq) = ShopStream.shared.strip(windowID: windowId, cached: cached) else {
         return failure("Shop stream starting")
     }
-    let cache = ShopStripCache.shared
     let band = cache.currentBand()
     let region = band ?? StripArea.whole
     guard let bandImage = cropStripBand(strip, region) else { return failure("Shop strip crop failed") }
     let thumb = ShopStripCache.thumbnail(bandImage)
     var lines: [BoardOcrLine] = []
-    switch cache.check(thumb, seq: seq) {
+    switch cache.check(thumb, seq: seq, size: (strip.width, strip.height)) {
     case .unchanged(let last):
         lines = last
     case .moving(let last):
@@ -955,6 +1080,9 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32) -> UnsafeMutablePointe
         do {
             // `.accurate`: `.fast` drops or garbles names ("Renata Glasc", "Zoe").
             lines = try readShopBand(bandImage, region)
+            if let band, lines.filter(isShopName).count >= 2 {
+                lines = cache.keepingUnchanged(lines, thumb: thumb, area: band)
+            }
             var learned = band
             if band == nil || lines.filter(isShopName).count < 2 {
                 // First read, or the names left the band: read the whole strip and learn the band.

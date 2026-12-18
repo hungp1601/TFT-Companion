@@ -152,6 +152,23 @@ pub fn clear_false_elimination(
     Ok(())
 }
 
+/// The newest unfinished session whose latest round was recorded at or after `since_ms`: the
+/// match the app was tracking when it was closed or restarted.
+pub fn latest_open_round_session_id(conn: &Connection, since_ms: i64) -> Result<Option<String>, rusqlite::Error> {
+    let mut stmt = conn.prepare(
+        "SELECT s.session_id FROM match_round_sessions s
+         WHERE s.ended_at IS NULL
+           AND (SELECT MAX(r.recorded_at) FROM match_rounds r WHERE r.session_id = s.session_id) >= ?1
+         ORDER BY s.started_at DESC
+         LIMIT 1",
+    )?;
+    let mut rows = stmt.query(params![since_ms])?;
+    Ok(match rows.next()? {
+        Some(row) => Some(row.get(0)?),
+        None => None,
+    })
+}
+
 /// Mark a round-tracking session as ended (with optional final placement).
 pub fn finish_round_session(
     conn: &Connection,

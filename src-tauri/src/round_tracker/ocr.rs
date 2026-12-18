@@ -228,7 +228,48 @@ pub struct ShopSlot {
     pub h: f64,
 }
 
+/// Vision sometimes reads two neighbouring cards as one line ("•1 Varus 91 Sett"): cut it at
+/// the cost numbers between the names, each part placed by its share of the characters. Words
+/// with no letter in them separate names; a name of two words ("Twisted Fate") stays whole.
+fn split_merged_shop_line(line: &BoardOcrLine) -> Vec<BoardOcrLine> {
+    let chars: Vec<char> = line.text.chars().collect();
+    let total = chars.len().max(1) as f64;
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    let mut current: Option<(usize, usize)> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        if chars[start..i].iter().any(|c| c.is_alphabetic()) {
+            current = Some(current.map_or((start, i), |(s, _)| (s, i)));
+        } else if let Some(part) = current.take() {
+            parts.push(part);
+        }
+    }
+    parts.extend(current);
+    if parts.len() < 2 {
+        return vec![line.clone()];
+    }
+    parts
+        .into_iter()
+        .map(|(s, e)| BoardOcrLine {
+            text: chars[s..e].iter().collect(),
+            x: line.x + line.w * s as f64 / total,
+            w: line.w * (e - s) as f64 / total,
+            ..line.clone()
+        })
+        .collect()
+}
+
 pub(super) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Vec<ShopSlot> {
+    let split: Vec<BoardOcrLine> = lines.iter().flat_map(split_merged_shop_line).collect();
+    let lines = split.as_slice();
     // Shop champion names sit along the very bottom strip (y >= 0.940, x: 0.20..0.88).
     // Keep only the lowest row within 0.025 of `max_y` so 16:10/windowed shops at y~0.942-0.949
     // are captured while trait rows above remain excluded.
@@ -253,6 +294,12 @@ pub(super) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Vec<ShopSlot> {
                 && n.as_bytes()[1].is_ascii_alphabetic()
             {
                 n = n[1..].to_string();
+            }
+            // The card's cost can be read onto the end of the name ("Varus 0 1" -> "varus01");
+            // champion names have no digits.
+            let name_len = n.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+            if name_len >= 3 {
+                n.truncate(name_len);
             }
             ShopSlot { token: n, x: l.x, y: l.y, w: l.w, h: l.h }
         })

@@ -9,13 +9,34 @@ export interface Streak {
 export interface StageContext {
   stage: string;
   level: number | null;
+  hp?: number | null;
   streak?: Streak | null;
 }
 
-// Late in stages 2 and 3 a long streak is worth a roll: keep a win streak going, or stop a loss
-// streak from costing more HP.
+// The last PvP round of stages 2 and 3 (2-7 and 3-7 are PvE and do not end a streak): the moment to
+// decide whether to spend to keep a win streak, or to hold a loss streak for its gold.
 const STREAK_ROUNDS = new Set(["2-6", "3-6"]);
+// A streak pays from 3 in a row: +1 gold at 3-4, +2 at 5, +3 at 6 or more (wins and losses alike).
 const STREAK_MIN = 3;
+
+export function streakGold(count: number) {
+  return count >= 6 ? 3 : count >= 5 ? 2 : count >= STREAK_MIN ? 1 : 0;
+}
+
+// At or under this HP a loss streak is a risk, not an economy plan: from stage 3 a loss costs
+// about 10-15 HP, so 40 HP is about three more losses.
+export const STREAK_LOW_HP = 40;
+
+/**
+ * Which hint fits the streak. A lost round costs the stage's base damage plus one per enemy unit
+ * left alive: about 2 + units on stage 2, but 6 + units from stage 3, so a loss streak that is
+ * cheap gold on 2-6 bleeds HP fast on 3-6.
+ */
+export function streakHint(streak: Streak, stage: string, hp?: number | null): "win" | "loss.low" | "loss.early" | "loss.late" {
+  if (streak.kind === "win") return "win";
+  if (hp != null && hp > 0 && hp <= STREAK_LOW_HP) return "loss.low";
+  return stage.startsWith("2-") ? "loss.early" : "loss.late";
+}
 
 export function streakTip(live: StageContext | null): Streak | undefined {
   const streak = live?.streak;

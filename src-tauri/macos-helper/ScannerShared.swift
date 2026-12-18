@@ -248,7 +248,11 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
         CaptureCache.shared.storeFrame(windowID: windowID, image: img, isDisplayFallback: usedDisplayFallback)
         return img
     } catch {
-        CaptureCache.shared.invalidateFilter()
+        // A one-off screenshot refused while the shop stream runs on this same filter says nothing
+        // against the filter: dropping it would leave the shop watcher blind until it is rebuilt.
+        if !ShopStream.shared.isRunning(windowID: windowID) {
+            CaptureCache.shared.invalidateFilter()
+        }
         // Never retry on TCC permission denial (SCStreamError.userDeclined = -3801)
         // and never fall back to full-display capture during background polling (prevents OCR-ing Chrome/IDE on Alt-Tab).
         if (error as NSError).code == -3801 || !allowDisplayFallback {

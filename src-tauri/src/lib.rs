@@ -428,6 +428,7 @@ pub fn run() {
             commands::get_db_path,
             commands::get_active_player,
             commands::log_error,
+            commands::log_shop_marks,
             commands::request_account_deletion,
             commands::sync_meta_data,
             commands::get_meta_game_patch,

@@ -143,6 +143,13 @@ pub(in crate::round_tracker) fn track_shop_rolls(
     }
 }
 
+/// A jump to 100g+ from under 65g, or to the 90s from 25g or less: no round pays that much at
+/// once, but a coin icon or streak counter glued onto the digits reads exactly like it (seen live:
+/// 2 -> 97 and 2 -> 194 on Stage 1-2, 20 -> 204 and 5 -> 204 on Stage 4-5).
+fn looks_glued_gold(prev: i64, raw: i64) -> bool {
+    (raw >= 100 && prev < 65) || ((90..100).contains(&raw) && prev <= 25)
+}
+
 /// Guard against 1-frame gold OCR spikes (e.g. coin icon glued onto "2" -> "92" or stray bench numbers).
 /// Any sudden upward jump > 20g (Stage 1) or > 35g (Stage 2+) requires a 2nd reading >= 600ms later.
 pub(in crate::round_tracker) fn sanitize_self_gold(
@@ -162,6 +169,13 @@ pub(in crate::round_tracker) fn sanitize_self_gold(
     let max_instant_gain = if is_stage1 { 20 } else { 35 };
 
     if let Some(prev) = st.last_self_gold {
+        // The coin icon or the streak counter read as digits beside your gold: "9" or "19" in
+        // front (2 -> 97, 2 -> 194), the streak behind (20 -> 204). The glued text is as still as
+        // the gold itself, so waiting for a 2nd reading confirms it: never accept it.
+        if raw - prev > max_instant_gain && looks_glued_gold(prev, raw) {
+            st.pending_gold_spike = None;
+            return Some(prev);
+        }
         // Guard both sudden upward spikes (coin glued onto digit: 2 -> 92) AND sudden downward
         // 1-frame truncations (52 -> 5) unless sustained >= 600ms.
         let is_up_spike = raw - prev > max_instant_gain;

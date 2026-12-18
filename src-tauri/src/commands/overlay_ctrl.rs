@@ -146,6 +146,13 @@ pub fn get_db_path(_state: State<'_, AppState>) -> Result<String, String> {
 /// ── GDPR ─────────────────────────────────────────────────
 
 
+/// The shop marks as the overlay draws them, logged beside the shop watcher's reads so a missing
+/// mark can be traced to the read, the name match or the card position.
+#[tauri::command]
+pub fn log_shop_marks(marks: String) {
+    hlog!("ShopMarks: {}", marks);
+}
+
 /// Log an error from the frontend to the app log file.
 /// Called by tauriInvoke wrapper on IPC failure.
 #[tauri::command]

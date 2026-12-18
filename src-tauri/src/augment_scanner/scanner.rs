@@ -307,6 +307,102 @@ fn run_augment_scan_opts(
 const IDLE_DELAY: Duration = Duration::from_millis(1200);
 const GAME_INTERVAL: Duration = Duration::from_millis(400);
 const CARD_INTERVAL: Duration = Duration::from_millis(180);
+/// Shown cards that no scan has seen on screen for this long are closed. Without it, a run of
+/// failed captures or a header misread on the board after the pick kept them up indefinitely.
+const CARDS_STALE_AFTER: Duration = Duration::from_millis(2500);
+/// Frames in a row without the choice header before the selection counts as closed. One misread
+/// frame (a cursor or tooltip over the header) used to hide the cards and finalize the pick with
+/// nothing picked, then show them again on the next frame.
+const CLOSE_AFTER_MISSES: u32 = 2;
+
+#[derive(Debug, PartialEq)]
+enum CardAction {
+    Nothing,
+    /// New cards to show.
+    Show,
+    /// One header miss: scan again soon to confirm the selection closed.
+    Recheck,
+    /// Hide the cards; `kind` is what was shown ("augment" | "item" | "").
+    Close { reason: &'static str, kind: String },
+}
+
+/// Decides, frame by frame, when the overlay shows and hides cards. Kept apart from the scanner
+/// thread so frame sequences seen in real games can be replayed in tests.
+struct CardTracker {
+    signature: String,
+    kind: String,
+    misses: u32,
+    last_confirmed: Instant,
+    /// Whether the previous scan saw cards shown: cards shown by Alt+A on another thread start
+    /// their stale timer when this scanner first notices them.
+    tracked: bool,
+}
+
+impl CardTracker {
+    fn new(now: Instant) -> Self {
+        Self { signature: String::new(), kind: String::new(), misses: 0, last_confirmed: now, tracked: false }
+    }
+
+    fn has_cards(&self) -> bool {
+        !self.signature.is_empty()
+    }
+
+    /// Forget the cards (they were hidden elsewhere); returns the kind that was shown.
+    fn reset(&mut self) -> String {
+        self.signature.clear();
+        self.misses = 0;
+        self.tracked = false;
+        std::mem::take(&mut self.kind)
+    }
+
+    fn close(&mut self, reason: &'static str) -> CardAction {
+        CardAction::Close { reason, kind: self.reset() }
+    }
+
+    /// `shown`: cards are on the overlay now; `pending`: an augment offer awaits its pick.
+    fn on_frame(&mut self, p: &AugmentScanPayload, shown: bool, pending: bool, now: Instant) -> CardAction {
+        let matched = p.slots.iter().filter(|s| s.matched_api_name.is_some()).count();
+        let confirms = p.ok && p.is_augment_screen && matched >= 1;
+        if !shown || !self.tracked || confirms {
+            self.last_confirmed = now;
+        }
+        self.tracked = shown;
+        if shown && now.duration_since(self.last_confirmed) >= CARDS_STALE_AFTER {
+            return self.close("not seen on screen");
+        }
+        if p.skipped_unchanged || !p.ok {
+            return CardAction::Nothing;
+        }
+        if p.is_augment_screen {
+            self.misses = 0;
+            if matched < 2 {
+                return CardAction::Nothing;
+            }
+            let sig = p
+                .slots
+                .iter()
+                .map(|s| s.matched_api_name.as_deref().unwrap_or(&s.raw_text))
+                .collect::<Vec<_>>()
+                .join("|");
+            if sig.is_empty() || sig == self.signature {
+                return CardAction::Nothing;
+            }
+            self.signature = sig;
+            self.kind = p.kind.clone();
+            return CardAction::Show;
+        }
+        if !(shown || self.has_cards() || pending) {
+            self.misses = 0;
+            return CardAction::Nothing;
+        }
+        self.misses += 1;
+        if self.misses >= CLOSE_AFTER_MISSES {
+            self.close("selection closed")
+        } else {
+            CardAction::Recheck
+        }
+    }
+}
 
 // A header can appear before the choices fade in. Only a confirmed negative frame
 // is safe to skip by header alone, even if we haven't matched enough cards to show.
@@ -330,8 +426,7 @@ fn next_poll(payload: &AugmentScanPayload, elapsed: Duration) -> (Duration, Opti
 /// can click Chrome/IDE on the other screen without cards flashing off.
 pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
     std::thread::spawn(move || {
-        let mut last_signature = String::new();
-        let mut last_detected_kind = String::new();
+        let mut cards = CardTracker::new(Instant::now());
         let mut last_header_hash: Option<String> = None;
         let mut delay = Duration::ZERO;
         while running.load(Ordering::Relaxed) {
@@ -346,6 +441,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             // selection closes (otherwise they would stay on screen forever).
             if !is_auto_scan_enabled() && !OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
                 last_header_hash = None;
+                cards.reset();
                 continue;
             }
             let tft_running = process_watcher::is_tft_process_running();
@@ -353,15 +449,15 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 last_header_hash = None;
                 // Immediately hide augment/item cards when TFT is minimized or on a hidden Space.
                 // Do NOT finalize augment selection on Alt-Tab/Space switch — user hasn't picked yet.
-                if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || !last_signature.is_empty() {
-                    if !tft_running && last_detected_kind == "augment" {
+                let had_cards = cards.has_cards();
+                let kind = cards.reset();
+                if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || had_cards {
+                    let _ = app_handle.emit("augments-cleared", ());
+                    if !tft_running && kind == "augment" {
                         crate::round_tracker::discard_pending_augment_selection();
-                    } else if tft_running && last_detected_kind == "augment" {
+                    } else if tft_running && kind == "augment" {
                         crate::round_tracker::mark_augment_focus_lost();
                     }
-                    last_signature.clear();
-                    last_detected_kind.clear();
-                    let _ = app_handle.emit("augments-cleared", ());
                     hlog!("Auto-scan cleared cards (TFT not on screen)");
                 }
                 continue;
@@ -370,25 +466,14 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             let state = app_handle.state::<crate::AppState>();
             // While augment/item cards are visible, bypass header-only hash skip so rerolling
             // a single augment card (where the "Chọn Một" header stays unchanged) rescans immediately.
-            let prev_hash_arg = if OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed) {
-                None
-            } else {
-                last_header_hash.as_deref()
-            };
-            let payload = run_augment_scan_opts(
-                &state.db,
-                None,
-                None,
-                true,
-                prev_hash_arg,
-            );
+            let shown = OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed);
+            let prev_hash_arg = if shown { None } else { last_header_hash.as_deref() };
+            let payload = run_augment_scan_opts(&state.db, None, None, true, prev_hash_arg);
             let (wait, hash) = next_poll(&payload, started.elapsed());
             delay = wait;
             last_header_hash = hash.map(str::to_owned);
-            if payload.skipped_unchanged {
-                continue;
-            }
-            if !payload.ok {
+
+            if !payload.ok && !payload.skipped_unchanged {
                 if let Some(ref err) = payload.error {
                     hlog!("Auto-scan error: {}", err);
                     let lower = err.to_lowercase();
@@ -400,27 +485,17 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 // With auto-scan off this loop only follows Alt+A cards: if it cannot scan, close them
                 // rather than leave them stuck on screen.
                 if !is_auto_scan_enabled() && OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) {
-                    last_signature.clear();
-                    last_detected_kind.clear();
+                    cards.reset();
                     let _ = app_handle.emit("augments-cleared", ());
+                    continue;
                 }
-                continue;
             }
 
-            let matched_count = payload
-                .slots
-                .iter()
-                .filter(|s| s.matched_api_name.is_some())
-                .count();
-
-            if payload.is_augment_screen && matched_count >= 2 {
-                let sig = payload
-                    .slots
-                    .iter()
-                    .map(|s| s.matched_api_name.as_deref().unwrap_or(&s.raw_text))
-                    .collect::<Vec<_>>()
-                    .join("|");
-                if !sig.is_empty() && sig != last_signature {
+            let pending = crate::round_tracker::has_pending_augment_selection();
+            match cards.on_frame(&payload, shown, pending, Instant::now()) {
+                CardAction::Nothing => {}
+                CardAction::Recheck => delay = delay.min(CARD_INTERVAL),
+                CardAction::Show => {
                     hlog!(
                         "Auto-scan DETECTED ({}ms, kind={}, header='{}'): {:?}",
                         payload.elapsed_ms,
@@ -440,8 +515,6 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                             ))
                             .collect::<Vec<_>>()
                     );
-                    last_signature = sig;
-                    last_detected_kind = payload.kind.clone();
                     OVERLAY_CARDS_SHOWN.store(true, Ordering::SeqCst);
                     if payload.kind == "augment" {
                         crate::round_tracker::record_augment_offer(&app_handle, &payload);
@@ -451,68 +524,20 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                         crate::overlay::order_front_overlay(&overlay);
                     }
                 }
-            } else if !payload.is_augment_screen
-                && (OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst)
-                    || !last_signature.is_empty()
-                    || crate::round_tracker::has_pending_augment_selection())
-            {
-                if last_detected_kind == "augment" || crate::round_tracker::has_pending_augment_selection() {
-                    crate::round_tracker::finalize_augment_selection(&app_handle);
+                CardAction::Close { reason, kind } => {
+                    // Hide first: finalizing takes locks and reads the window.
+                    OVERLAY_CARDS_SHOWN.store(false, Ordering::SeqCst);
+                    let _ = app_handle.emit("augments-cleared", ());
+                    if kind == "augment" || pending {
+                        crate::round_tracker::finalize_augment_selection(&app_handle);
+                    }
+                    hlog!("Auto-scan cleared cards ({})", reason);
                 }
-                last_signature.clear();
-                last_detected_kind.clear();
-                let _ = app_handle.emit("augments-cleared", ());
-                hlog!("Auto-scan cleared cards (selection closed)");
             }
         }
     });
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn frame() -> AugmentScanPayload {
-        AugmentScanPayload {
-            ok: true,
-            error: None,
-            kind: "augment".into(),
-            is_augment_screen: false,
-            skipped_unchanged: false,
-            header_hash: "abc".into(),
-            header_text: String::new(),
-            slots: vec![],
-            elapsed_ms: 0,
-        }
-    }
-
-    #[test]
-    fn polls_game_on_schedule_and_skips_only_negative_headers() {
-        let mut scan = frame();
-        for unchanged in [false, true] {
-            scan.skipped_unchanged = unchanged;
-            assert_eq!(
-                next_poll(&scan, Duration::from_millis(80)),
-                (Duration::from_millis(320), Some("abc"))
-            );
-        }
-    }
-
-    #[test]
-    fn retries_an_empty_choice_band_even_with_an_unchanged_header() {
-        let mut scan = frame();
-        scan.is_augment_screen = true;
-        assert_eq!(
-            next_poll(&scan, Duration::from_millis(30)),
-            (Duration::from_millis(150), None)
-        );
-        assert_eq!(next_poll(&scan, Duration::from_secs(1)), (Duration::from_millis(50), None));
-    }
-
-    #[test]
-    fn capture_failure_backs_off_and_drops_stale_hash() {
-        let mut scan = frame();
-        scan.ok = false;
-        assert_eq!(next_poll(&scan, Duration::ZERO), (IDLE_DELAY, None));
-    }
-}
+#[path = "../augment_scanner_tests.rs"]
+mod tests;

@@ -44,13 +44,18 @@ export function ShopMarkers({ comp, assets }: { comp: MetaComp; assets: DDragonA
     return () => { tauriInvoke("set_shop_watch", { enabled: false }).catch(() => {}); };
   }, []);
 
-  if (!slots.length) return null;
-  model.current = fitHudModel(slots.map((s) => s.x), width, height, model.current);
+  if (slots.length) model.current = fitHudModel(slots.map((s) => s.x), width, height, model.current);
   const marked = new Set<number>();
-  for (const slot of slots) {
+  const placed = slots.map((slot) => {
     const index = shopSlotIndex(slot.x, width, height, model.current);
     if (index !== null) marked.add(index);
-  }
+    return `${slot.id}@${slot.x.toFixed(3)}→${index ?? "none"}`;
+  });
+  const summary = `[${placed.join(", ")}] ${width}x${height} ${model.current}`;
+  useEffect(() => {
+    tauriInvoke("log_shop_marks", { marks: summary }).catch(() => {});
+  }, [summary]);
+
   if (!marked.size) return null;
   return (
     <div className="hex-shop-markers" aria-hidden="true">

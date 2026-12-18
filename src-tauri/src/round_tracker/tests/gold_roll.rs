@@ -359,3 +359,20 @@ fn shop_flicker_while_a_big_gold_drop_awaits_confirmation_is_not_a_roll() {
     tick(&mut st, 31_000, 28, &c);
     assert_eq!(st.stage_roll_count, 2);
 }
+
+#[test]
+fn sanitize_self_gold_never_confirms_a_still_coin_or_streak_glue() {
+    // Seen live and stored: the glued reading held steady, so the 600ms confirmation took it.
+    for (stage, prev, glued) in [("1-4", 2, 97), ("1-4", 2, 194), ("4-3", 20, 204), ("5-1", 5, 204)] {
+        let mut st = ActiveTrackerState::default();
+        st.last_self_gold = Some(prev);
+        for t in [10_000, 10_700, 12_000, 30_000] {
+            assert_eq!(sanitize_self_gold(&mut st, stage, t, Some(glued)), Some(prev), "{prev} -> {glued}");
+        }
+    }
+    // Real gains still go through: a cash-out, and a rich econ board passing 100g.
+    let mut st = ActiveTrackerState::default();
+    st.last_self_gold = Some(70);
+    assert_eq!(sanitize_self_gold(&mut st, "5-1", 1_000, Some(108)), Some(70));
+    assert_eq!(sanitize_self_gold(&mut st, "5-1", 1_700, Some(108)), Some(108));
+}

@@ -342,3 +342,14 @@ fn timer_auto_pick_without_click_is_left_unknown() {
     // Riot match history, never guessed from where the cursor rests.
     assert!(infer_pick_from_clicks(&three_anchors(), &[], (0, 0, 2560, 1440)).is_none());
 }
+
+#[test]
+fn offer_read_before_the_new_stage_badge_lands_on_the_augment_round() {
+    // Seen live: the 4-2 choice recorded on 4-1 (and 3-2 on 3-1), left there with no pick.
+    assert_eq!(offer_stage_for("1-4"), "2-1");
+    assert_eq!(offer_stage_for("3-1"), "3-2");
+    assert_eq!(offer_stage_for("4-1"), "4-2");
+    for stage in ["2-1", "2-2", "3-2", "4-2", "5-1"] {
+        assert_eq!(offer_stage_for(stage), stage);
+    }
+}

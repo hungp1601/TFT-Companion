@@ -498,6 +498,18 @@ pub(super) fn restore_or_init_pending_augment<'a>(
     st.active_augment_round.as_mut().unwrap()
 }
 
+/// The round an augment offer seen on `last_stage` belongs to. The choice opens as 2-1, 3-2 and
+/// 4-2 begin, often before the new stage badge is read: the offer then lands on 1-4, 3-1 or 4-1,
+/// which never offer augments, and stays there with no pick (seen live on 3-1 and 4-1).
+pub(super) fn offer_stage_for(last_stage: &str) -> &str {
+    match last_stage {
+        "1-3" | "1-4" => "2-1",
+        "3-1" => "3-2",
+        "4-1" => "4-2",
+        other => other,
+    }
+}
+
 /// Record offered/rerolled augments detected by `augment_scanner` onto the current round.
 pub fn record_augment_offer(app: &AppHandle, payload: &AugmentScanPayload) {
     if payload.kind != "augment" || payload.slots.is_empty() {
@@ -523,7 +535,12 @@ pub fn record_augment_offer(app: &AppHandle, payload: &AugmentScanPayload) {
             .clone();
         let need_upsert = !st.session_persisted;
         let stage_provisional = st.last_stage.is_none();
-        let stage = st.last_stage.clone().unwrap_or_else(|| "2-1".to_string());
+        let stage = st
+            .last_stage
+            .as_deref()
+            .map(offer_stage_for)
+            .unwrap_or("2-1")
+            .to_string();
         let pending = restore_or_init_pending_augment(st, &stage, stage_provisional, now);
 
         let changed = merge_augment_offer_slots(&mut pending.choice, &payload.slots);
@@ -711,7 +728,7 @@ fn picked_with_icon(choice: &RoundAugmentChoice) -> Option<(String, String)> {
     (!opt.icon.trim().is_empty()).then(|| (opt.api_name.clone(), opt.icon.clone()))
 }
 
-fn record_own_augment(history: &mut Vec<OwnAugment>, stage: &str, choice: &RoundAugmentChoice) {
+pub(super) fn record_own_augment(history: &mut Vec<OwnAugment>, stage: &str, choice: &RoundAugmentChoice) {
     let pick = picked_with_icon(choice);
     match history.iter_mut().find(|h| h.stage == stage) {
         Some(h) => h.pick = pick,

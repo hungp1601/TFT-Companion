@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fitHudModel, hudUnit, shopCardBox, shopSlotIndex } from "../src/components/meta-comps/shopSlots.ts";
-import { choiceMatch, guideBoards, levelTip, matchesRecipe, nextMilestone, streakTip } from "../src/components/meta-comps/guideUtils.ts";
+import { choiceMatch, guideBoards, levelTip, matchesRecipe, nextMilestone, streakGold, streakHint, streakTip } from "../src/components/meta-comps/guideUtils.ts";
 
 test("a player who levels early sees the next unearned level", () => {
   const levels = [
@@ -116,4 +116,17 @@ test("level-up reminders follow the comp's usual timings and the live level", ()
   // Level unknown: by round only.
   assert.deepEqual(levelTip(levels, { stage: "3-2", level: null }), { kind: "now", level: 6, stage: "3-2" });
   assert.equal(levelTip(levels, null), undefined);
+});
+
+test("streak tips pay gold from 3 in a row and warn harder about losses from stage 3", () => {
+  assert.deepEqual([2, 3, 4, 5, 6, 9].map(streakGold), [0, 1, 1, 2, 3, 3]);
+  assert.equal(streakHint({ kind: "win", count: 4 }, "2-6"), "win");
+  assert.equal(streakHint({ kind: "loss", count: 4 }, "2-6"), "loss.early");
+  assert.equal(streakHint({ kind: "loss", count: 4 }, "3-6"), "loss.late");
+  // Real HP decides once it is known: low HP means stop the streak, whatever the stage.
+  assert.equal(streakHint({ kind: "loss", count: 4 }, "3-6", 72), "loss.late");
+  assert.equal(streakHint({ kind: "loss", count: 4 }, "3-6", 38), "loss.low");
+  assert.equal(streakHint({ kind: "loss", count: 5 }, "2-6", 40), "loss.low");
+  assert.equal(streakHint({ kind: "loss", count: 4 }, "2-6", 81), "loss.early");
+  assert.equal(streakHint({ kind: "win", count: 4 }, "3-6", 20), "win");
 });

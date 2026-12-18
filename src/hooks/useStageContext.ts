@@ -11,7 +11,7 @@ export function useStageContext() {
       const id = ++request;
       const value = await invokeCmd<StageContext | null>("get_stage_context").catch(() => null);
       if (active && request === id) {
-        setLive((last) => last?.stage === value?.stage && last?.level === value?.level &&
+        setLive((last) => last?.stage === value?.stage && last?.level === value?.level && last?.hp === value?.hp &&
           last?.streak?.kind === value?.streak?.kind && last?.streak?.count === value?.streak?.count ? last : value);
       }
     };
