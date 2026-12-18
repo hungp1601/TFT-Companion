@@ -14,7 +14,31 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.2.4 (Latest)
+## What's New in v1.2.5 (Latest)
+
+- **Steady shop marks during rolls and long shops (`BoardOcr.swift`, `ScannerShared.swift`, `round_tracker/mod.rs`, `round_tracker/ocr.rs`)**:
+  - Kept the live shop stream running even after the 5-second window filter cache expires and stopped transient one-off screenshot errors from dropping the shared window filter, preventing shop marks from disappearing mid-round.
+  - Held marks through brief capture hiccups, re-confirmed card names after flip animations sharpen, preserved unchanged card names across partial OCR misses, and stripped trailing cost digits glued onto champion names (e.g. `"Varus 0 1"` → `"varus"`).
+- **Streak bonus gold and HP-aware reminders (`HudTips.tsx`, `guideUtils.ts`)**:
+  - Streak reminders now display the exact bonus gold (`+1g` / `+2g` / `+3g`) and warn more strongly to stabilize on Stage 3+ loss streaks when HP is low.
+- **More reliable augment cards, mid-match session resume, and gold OCR (`augment_scanner/scanner.rs`, `round_tracker/session.rs`, `round_tracker/augment.rs`, `round_tracker/sanitize/gold.rs`)**:
+  - Kept augment overlay cards open through single-frame header occlusion/misreads while closing cleanly right after picking, and mapped round-transition augment offers (`1-4` → `2-1`, `3-1` → `3-2`, `4-1` → `4-2`) to the right stage.
+  - Resumed the open Round Tracker session automatically if HexForge restarts mid-match, and filtered glued coin/streak gold OCR spikes.
+
+### Ghi chú phát hành v1.2.5 (VI)
+
+- **Giữ dấu đánh dấu tướng trên shop ổn định khi roll và giữ shop lâu (`BoardOcr.swift`, `ScannerShared.swift`, `round_tracker/mod.rs`, `round_tracker/ocr.rs`)**:
+  - Giữ luồng quét shop chạy liên tục kể cả khi cache bộ lọc cửa sổ 5 giây hết hạn và không làm rớt bộ lọc khi gặp lỗi chụp màn hình thoáng qua, khắc phục tình trạng dấu đánh dấu shop tự mất giữa vòng.
+  - Giữ dấu qua lỗi đọc ngắn, đọc xác nhận lại tên thẻ sau khi hiệu ứng lật sắc nét, giữ nguyên các tên thẻ không đổi khi OCR đọc sót và cắt chữ số giá vàng dính vào cuối tên tướng (VD `"Varus 0 1"` → `"varus"`).
+- **Hiển thị vàng chuỗi và gợi ý theo máu (`HudTips.tsx`, `guideUtils.ts`)**:
+  - Nhắc chuỗi nay hiển thị rõ số vàng thưởng (`+1g` / `+2g` / `+3g`) và cảnh báo rõ hơn khi đang chuỗi thua từ Stage 3 trở đi lúc máu thấp.
+- **Ổn định thẻ chọn lõi, nối lại session giữa trận và lọc nhiễu vàng (`augment_scanner/scanner.rs`, `round_tracker/session.rs`, `round_tracker/augment.rs`, `round_tracker/sanitize/gold.rs`)**:
+  - Giữ thẻ gợi ý lõi không bị đóng nhầm khi tiêu đề bị che 1 frame nhưng vẫn đóng ngay sau khi chọn xong, đồng thời gán đúng vòng cho các đợt chọn lõi mở sớm ở giao điểm vòng (`1-4` → `2-1`, `3-1` → `3-2`, `4-1` → `4-2`).
+  - Tự nối lại session Round Tracker đang mở nếu mở lại HexForge giữa trận, và chặn nhiễu vàng nhảy vọt do dính icon đồng xu/chuỗi.
+
+---
+
+## What's New in v1.2.4
 
 - **Pinned comp champions marked in the shop (`ShopMarkers.tsx`, `shopSlots.ts`, `BoardOcr.swift`)**:
   - With a comp pinned, every shop card holding one of its champions gets a gold border and a small gem on its top edge, so you see what to buy without reading names.
