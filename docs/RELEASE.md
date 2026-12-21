@@ -14,7 +14,25 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.3.0 (Latest)
+## What's New in v1.3.1 (Latest)
+
+- **Accurate TFT stat & tooltip formatting (`tftText.ts`, `metaCompsUtils.ts`, `tftText.test.ts`)**:
+  - Fixed percentage formatting for shorthand and multiplier tags (`format="p"`, `format="percentMinusOne"`, `format="minus1"`, `format="invertedPercent"`) across both `<TFTCurveTable/>` and `<TFTAttribute/>` — stats like Renegade Crit Chance / Crit Damage / Durability and item/unit multipliers now display `20%` / `10%` instead of raw decimals (`0.2` / `0.1`).
+  - Added linear interpolation for sparse trait breakpoint curve columns (while keeping champion star curves stepped) so intermediate breakpoints like Renegade `(3)`, Arcanist `(2)`, Hyperpop `(3)`, and Pentakill `(5)` show exact values.
+  - Merged `curveTable` and `curveValues` and passed `attributeValues` for items, augments, and traits, fixing missing numbers in Boy Band, Hyperpop, 8-Bit, and item tooltips, and stripped leaked runtime `{Namespace.Key}` tokens.
+  - Added Beach Pop `(3) / (5) / (7)` tier descriptions with inline Attack Speed, Mana, and Health icons read live from MetaTFT's curve table.
+
+### Ghi chú phát hành v1.3.1 (VI)
+
+- **Sửa hiển thị chỉ số phần trăm và mô tả tooltip (`tftText.ts`, `metaCompsUtils.ts`, `tftText.test.ts`)**:
+  - Hỗ trợ đầy đủ các định dạng phần trăm của MetaTFT (`format="p"`, `format="percentMinusOne"`, `format="minus1"`, `format="invertedPercent"`) cho cả `<TFTCurveTable/>` và `<TFTAttribute/>` — các chỉ số như Tỉ Lệ Chí Mạng, Sát Thương Chí Mạng, Chống Chịu của Ngoại Đạo và hệ số trang bị/kỹ năng hiển thị đúng dạng `20%` / `10%` thay vì số thập phân `0.2` / `0.1`.
+  - Nội suy tuyến tính cho các cột mốc tộc/hệ bị lược điểm trung gian (giữ nguyên kiểu bậc cho sao tướng `1★/2★/3★`), hiển thị đúng giá trị các mốc như Ngoại Đạo `(3)`, Pháp Sư `(2)`, Hyperpop `(3)`, Pentakill `(5)`.
+  - Gộp cả `curveTable` và `curveValues`, truyền `attributeValues` cho trang bị/lõi/tộc hệ (khắc phục mất số ở Boy Band, Hyperpop, 8-Bit…) và lọc sạch chuỗi placeholder nội bộ dạng `{...}`.
+  - Bổ sung mô tả theo mốc `(3) / (5) / (7)` cho Beach Pop kèm icon Tốc Độ Đánh, Năng Lượng và Máu đọc trực tiếp từ `curveTable`.
+
+---
+
+## What's New in v1.3.0
 
 - **Champion Rankings tab and a shared rank/day sample (`MetaUnitsPanel.tsx`, `unitStats.ts`, `MetaSampleFilter.tsx`, `meta_data/sample.rs`)**:
   - New Champions tab ranks every unit by average placement, Top 4, win rate and play rate, with their best items, and filters by cost (including unlockable units), trait and search.
