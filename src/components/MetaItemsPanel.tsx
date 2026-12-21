@@ -9,6 +9,8 @@ import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
+import { MetaSampleFilter } from "./meta-comps/MetaSampleFilter";
+import { useMetaSample } from "./meta-comps/metaSample";
 import { hexAssetUrl, useDDragonAssets, useMetaGamePatch } from "./meta-comps/metaCompsUtils";
 import { OverlayScroll } from "./OverlayScroll";
 
@@ -49,10 +51,12 @@ export function MetaItemsPanel({
 }) {
   const { t, tx, locale } = useI18n();
   const { rows: items, loadState, syncing, refresh, status } = useMetaRows("items", 200);
+  const { syncing: sampleSyncing } = useMetaSample();
   const assets = useDDragonAssets();
   const gamePatch = useMetaGamePatch();
   // The overlay drawer unmounts on close; keep its filters between openings.
-  const persist = (name: string) => (overlayMode ? `overlay.items.${name}` : null);
+  // Both the overlay drawer and the Rankings page remember type + components; only the overlay keeps its search.
+  const persist = (name: string) => `${overlayMode ? "overlay" : "rankings"}.items.${name}`;
   const [parts, setParts] = usePersistentState<string[]>(persist("parts"), [], Array.isArray);
   const [selectedType, setSelectedType] = usePersistentState<string>(
     persist("type"),
@@ -60,7 +64,7 @@ export function MetaItemsPanel({
     (v) => typeof v === "string" && (ITEM_TYPES as readonly string[]).includes(v)
   );
   const [search, setSearch] = usePersistentState<string>(
-    persist("search"),
+    overlayMode ? persist("search") : null,
     "",
     (v) => typeof v === "string"
   );
@@ -129,13 +133,14 @@ export function MetaItemsPanel({
         search={search}
         onSearch={updateSearch}
         onRefresh={refresh}
-        syncing={syncing}
+        syncing={syncing || sampleSyncing}
         status={status}
         preview={loadState === "preview" && !overlayMode}
         overlay={overlayMode ? { drag, onClose } : undefined}
       />
 
       {(items.length > 0 || overlayMode) && (
+        <div className="hex-items-filter-row">
         <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
           {ITEM_TYPES.map((typeKey) => (
             <button
@@ -149,6 +154,12 @@ export function MetaItemsPanel({
               {t(`items.type${typeKey}`)}
             </button>
           ))}
+        </div>
+        {!overlayMode && (
+          <div className="hex-sample-filter">
+            <MetaSampleFilter />
+          </div>
+        )}
         </div>
       )}
 
@@ -200,6 +211,15 @@ export function MetaItemsPanel({
                           description:
                             assets?.itemDescs[it.item_name] ||
                             `${t("items.colAvg")} ${it.avg_placement.toFixed(2)} • ${t("items.colWin")} ${it.win_rate.toFixed(1)}%`,
+                          itemsLabel: it.popular_units.length ? `${t("items.colPopularUnits")}:` : undefined,
+                          items: it.popular_units.map((uId) => {
+                            const c = assets?.champions[uId];
+                            return {
+                              name: c?.name ?? cleanItemToken(uId),
+                              color: CHAMPION_COST_COLORS[c?.tier ?? 1] ?? CHAMPION_COST_COLORS[1],
+                              icon: assets && c?.image?.full ? hexAssetUrl(assets.version, "tft-champion", c.image.full) : null,
+                            };
+                          }),
                         }}
                       >
                         <div className="hex-item-cell">

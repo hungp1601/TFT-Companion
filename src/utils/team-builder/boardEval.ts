@@ -1,14 +1,12 @@
+import type { BuilderChampion, TeamBuilderDataset, UnitTier } from "../../data/teamBuilderData";
+import { rolldownProfile } from "../../data/rolldown";
 import {
-  BuilderChampion,
-  rolldownProfile,
   STRENGTH_PENALTY_MAX_4COST,
   STRENGTH_PENALTY_MAX_5COST,
-  TeamBuilderDataset,
   TRAIT_ID_COLLAB,
   TRAIT_ID_JAZZ,
   TRAIT_ID_KDA,
-  UnitTier,
-} from "../../data/teamBuilderData";
+} from "../../data/teamBuilderConstants";
 import type {
   ActiveTraitSummary,
   CostBounds,
@@ -16,6 +14,9 @@ import type {
   SolvedTeam,
   SolverInput,
 } from "./solverTypes";
+import { roleBalancePenalty } from "./roleBalance";
+import { assignEmblemHolders } from "../../data/emblemFit";
+import { traitPowerAt } from "../../data/traitPower";
 
 const TRAIT_TIER_WEIGHTS = [1.0, 2.4, 3.8, 5.5, 7.0];
 /** Strength per carrier past the last breakpoint of a scaling trait (e.g. Beach Pop). */
@@ -29,6 +30,26 @@ const JAZZ_TIER_MULT = [0.9, 1.4, 1.9];
  */
 const OVER_ROLLDOWN_PENALTY = 1.5;
 const OVER_ROLLDOWN_CARRY_PENALTY = 3.5;
+/** Objective points per unit of role imbalance (see roleBalance). */
+const ROLE_BALANCE_OBJECTIVE = 6;
+/** Displayed 0..100 score points per unit of role imbalance. */
+const ROLE_BALANCE_DISPLAY = 4;
+/**
+ * Objective points per placement an emblem holder gains over the usual holder (see emblemFit):
+ * a holder 0.6 better is worth about a third of an extra active trait.
+ */
+const HOLDER_FIT_OBJECTIVE = 6;
+/** Displayed 0..100 score points per placement gained by the emblem holders. */
+const HOLDER_FIT_DISPLAY = 5;
+/**
+ * Points per placement gained by the board's two strongest trait breakpoints in practice (see
+ * traitPower). Smeech and Ladder chase trait count by design, so this only breaks ties between
+ * boards with the same count toward breakpoints that win (6 Bodyguard over 4).
+ */
+const TRAIT_POWER_OBJECTIVE = 4;
+const TRAIT_POWER_DISPLAY = 3;
+/** High-cost tanks past this many add no strength: the rest is just more frontline. */
+const HIGH_TANK_BONUS_CAP = 2;
 const COST_CURVE = [
   0,
   1,
@@ -44,6 +65,8 @@ export interface FastUnit {
   costCurve: number;
   isTank: boolean;
   isDame: boolean;
+  /** Fighter that is not the player's carry: half frontline, half damage. */
+  isFighter: boolean;
   isHighTank: boolean;
   isMainTank4: boolean;
   isUnlockable: boolean;
@@ -60,15 +83,23 @@ export interface FastEvalCtx {
   breakpoints: number[][];
   /** 1 for traits that keep scaling past their last breakpoint. */
   scaling: Uint8Array;
+  /** Trait index -> placement gain per breakpoint index (see traitPower). */
+  traitPower: Float32Array[];
   jazzIdx: number;
   emblemBase: Int32Array;
   /** Trait indices with at least one emblem held. */
   emblemTraitIdx: number[];
+  /**
+   * Champion id -> holder fit per entry of `emblemTraitIdx` (NaN: already has the trait, so it
+   * cannot hold that emblem). Null when no emblem is held.
+   */
+  holderFit: Map<string, Float32Array> | null;
   counts: Int32Array;
   /** Scratch: champions on the board carrying each trait (emblem holders must lack it). */
   unitHas: Int32Array;
   effMinTank: number;
   effMinDame: number;
+  slots: number;
   requireMainTank4: boolean;
   forceJazz: number;
   isCollabMode: boolean;
@@ -97,6 +128,7 @@ export function createFastEvalCtx(
   const traitIndexMap = new Map<string, number>();
   const breakpoints: number[][] = [];
   const scaling: number[] = [];
+  const traitPower: Float32Array[] = [];
   let jazzIdx = -1;
 
   for (const tr of Object.values(dataset.traits)) {
@@ -105,6 +137,7 @@ export function createFastEvalCtx(
     traitIndexMap.set(tr.id, idx);
     breakpoints.push(tr.breakpoints);
     scaling.push(tr.scaling ? 1 : 0);
+    traitPower.push(Float32Array.from(dataset.traitPower?.[tr.id] ?? []));
     if (tr.id === TRAIT_ID_JAZZ) jazzIdx = idx;
   }
 
@@ -119,18 +152,38 @@ export function createFastEvalCtx(
     if (n > 0) emblemTraitIdx.push(t);
   });
 
+  let holderFit: Map<string, Float32Array> | null = null;
+  if (emblemTraitIdx.length > 0) {
+    const traitIdOf = new Map<number, string>();
+    for (const [id, idx] of traitIndexMap) traitIdOf.set(idx, id);
+    holderFit = new Map();
+    for (const champ of dataset.champions) {
+      const row = new Float32Array(emblemTraitIdx.length);
+      emblemTraitIdx.forEach((t, k) => {
+        const traitId = traitIdOf.get(t) ?? "";
+        row[k] = champ.traits.includes(traitId)
+          ? Number.NaN
+          : dataset.emblemFit?.[traitId]?.[champ.id] ?? 0;
+      });
+      holderFit.set(champ.id, row);
+    }
+  }
+
   return {
     ctx: {
       numTraits,
       breakpoints,
       scaling: Uint8Array.from(scaling),
+      traitPower,
       jazzIdx,
       emblemBase,
       emblemTraitIdx,
+      holderFit,
       counts: new Int32Array(numTraits),
       unitHas: new Int32Array(numTraits),
       effMinTank: Math.min(input.minTank, Math.floor(slots / 2)),
       effMinDame: Math.min(input.minDame, Math.floor(slots / 2)),
+      slots,
       requireMainTank4,
       forceJazz: input.forceJazz,
       isCollabMode: input.mode === "collab",
@@ -187,6 +240,7 @@ export function compileFastUnit(
     costCurve: COST_CURVE[Math.min(u.cost, 5)] ?? 1,
     isTank: u.role === "tank",
     isDame: isCarry || u.role === "dame",
+    isFighter: !isCarry && u.role === "fighter",
     isHighTank: u.role === "tank" && u.cost >= 3,
     isMainTank4: u.role === "tank" && u.cost >= 4,
     isUnlockable: u.unlockable,
@@ -207,6 +261,7 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
 
   let tankCount = 0;
   let dameCount = 0;
+  let fighterCount = 0;
   let maxDameCost = 0;
   let secondDameCost = 0;
   let highCostTankCount = 0;
@@ -233,6 +288,7 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
       if (u.isHighTank) highCostTankCount++;
       if (u.isMainTank4) hasMainTank4 = true;
     }
+    if (u.isFighter) fighterCount++;
     if (u.isDame) {
       dameCount++;
       // Only a carry the roll-down can 2-star earns the carry bonus.
@@ -271,8 +327,34 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     if (free > 0) counts[t] += ctx.emblemBase[t] < free ? ctx.emblemBase[t] : free;
   }
 
+  // Each emblem goes to the free champion that holds it best (one emblem per champion).
+  let holderFitSum = 0;
+  if (ctx.holderFit) {
+    let used = 0;
+    const eIdx = ctx.emblemTraitIdx;
+    for (let k = 0; k < eIdx.length; k++) {
+      for (let copy = 0; copy < ctx.emblemBase[eIdx[k]]; copy++) {
+        let best = -1;
+        let bestFit = -Infinity;
+        for (let i = 0; i < board.length; i++) {
+          if (used & (1 << i)) continue;
+          const f = ctx.holderFit.get(board[i].champ.id)?.[k] ?? 0;
+          if (f > bestFit) {
+            bestFit = f;
+            best = i;
+          }
+        }
+        if (best < 0) break;
+        used |= 1 << best;
+        holderFitSum += bestFit;
+      }
+    }
+  }
+
   let activeTraitCount = 0;
   let traitTierBonus = 0;
+  let power1 = -Infinity;
+  let power2 = -Infinity;
   let jazzCount = 0;
   let jazzTierIdx = -1;
   const bps = ctx.breakpoints;
@@ -289,6 +371,13 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     }
     activeTraitCount++;
     traitTierBonus += TRAIT_TIER_WEIGHTS[tierIdx < 5 ? tierIdx : 4];
+    const p = ctx.traitPower[t][tierIdx] ?? 0;
+    if (p > power1) {
+      power2 = power1;
+      power1 = p;
+    } else if (p > power2) {
+      power2 = p;
+    }
     // Scaling traits keep gaining power past their last breakpoint.
     if (ctx.scaling[t] && tierIdx === bp.length - 1) {
       traitTierBonus += (cnt - bp[tierIdx]) * SCALING_EXTRA_WEIGHT;
@@ -299,9 +388,12 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     }
   }
 
+  // A fighter is half frontline, half damage, for the player's minimums too.
+  const frontline = tankCount + 0.5 * fighterCount;
+  const damage = dameCount + 0.5 * fighterCount;
   let deficit = 0;
-  if (tankCount < ctx.effMinTank) deficit += ctx.effMinTank - tankCount;
-  if (dameCount < ctx.effMinDame) deficit += ctx.effMinDame - dameCount;
+  if (frontline < ctx.effMinTank) deficit += ctx.effMinTank - frontline;
+  if (damage < ctx.effMinDame) deficit += ctx.effMinDame - damage;
   if (ctx.requireMainTank4 && !hasMainTank4) deficit += 1;
   if (ctx.forceJazz > 0 && jazzCount < ctx.forceJazz) deficit += ctx.forceJazz - jazzCount;
   if (ctx.isCollabMode && collabCount < ctx.minCollab) deficit += (ctx.minCollab - collabCount) * 2;
@@ -318,7 +410,7 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     costCurve * 0.55 +
     (CARRY_COST_BONUS[maxDameCost < 5 ? maxDameCost : 5] ?? 0) +
     (secondDameCost >= 3 ? 2.0 : 0) +
-    (highCostTankCount < 3 ? highCostTankCount : 3) * 1.5;
+    (highCostTankCount < HIGH_TANK_BONUS_CAP ? highCostTankCount : HIGH_TANK_BONUS_CAP) * 1.5;
 
   if (jazzTierIdx >= 0 && activeTraitCount > 1) {
     rawStrength +=
@@ -330,6 +422,12 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
   const rolldownPenalty =
     overRolldown * OVER_ROLLDOWN_PENALTY + overRolldownCarry * OVER_ROLLDOWN_CARRY_PENALTY;
 
+  const roleBalance = roleBalancePenalty(
+    { tanks: tankCount, fighters: fighterCount, damage: dameCount },
+    board.length
+  );
+  const traitPower = (power1 > -Infinity ? power1 : 0) + (power2 > -Infinity ? power2 : 0);
+
   const tierScore = weightTotal > 0 ? weightedTierSum / weightTotal : 50;
   const tierBonus = (tierScore - 50) * 0.12;
   const targetShortfall =
@@ -338,14 +436,20 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
       : 0;
   const objective = ctx.isCollabMode
     ? rawStrength + activeTraitCount * 1.5 + tierBonus * 2.2 - deficit * 12 + keptPreferred * 4 -
-      rolldownPenalty
+      rolldownPenalty -
+      roleBalance * ROLE_BALANCE_OBJECTIVE +
+      holderFitSum * HOLDER_FIT_OBJECTIVE +
+      traitPower * TRAIT_POWER_OBJECTIVE
     : activeTraitCount * 10 +
       rawStrength * 0.25 +
       tierBonus -
       deficit * 12 -
       targetShortfall * 25 +
       keptPreferred * 4 -
-      rolldownPenalty;
+      rolldownPenalty -
+      roleBalance * ROLE_BALANCE_OBJECTIVE +
+      holderFitSum * HOLDER_FIT_OBJECTIVE +
+      traitPower * TRAIT_POWER_OBJECTIVE;
 
   return {
     objective,
@@ -353,7 +457,18 @@ export function evaluateBoardFast(board: FastUnit[], ctx: FastEvalCtx): EvalResu
     activeTraitCount,
     deficit,
     tierScore,
+    roleBalance,
+    holderFit: holderFitSum,
+    traitPower,
   };
+}
+
+/** The two strongest active breakpoints' placement gain, as evaluateBoardFast sums it. */
+function traitPowerOf(active: ActiveTraitSummary[], dataset: TeamBuilderDataset): number {
+  const gains = active
+    .map((a) => traitPowerAt(dataset.traitPower, a.trait.id, a.tierIndex))
+    .sort((a, b) => b - a);
+  return (gains[0] ?? 0) + (gains[1] ?? 0);
 }
 
 export function buildSolvedTeam(
@@ -370,6 +485,7 @@ export function buildSolvedTeam(
 
   let tankCount = 0;
   let dameCount = 0;
+  let fighterCount = 0;
   let hasMainTank4Plus = false;
   let totalGold = 0;
   let unlockCount = 0;
@@ -385,6 +501,7 @@ export function buildSolvedTeam(
       if (u.cost >= 4) hasMainTank4Plus = true;
     }
     if (isCarry || u.role === "dame") dameCount++;
+    else if (u.role === "fighter") fighterCount++;
     totalGold += u.cost;
     if (u.unlockable) unlockCount++;
     tierBreakdown[u.tier]++;
@@ -452,9 +569,25 @@ export function buildSolvedTeam(
     Math.min(100, Math.round((rawStrength / (expectedBase * 1.45)) * 100))
   );
 
+  // The shown score must agree with the ranking: an unbalanced board loses points here too.
+  const roleBalance = roleBalancePenalty(
+    { tanks: tankCount, fighters: fighterCount, damage: dameCount },
+    board.length
+  );
+  const emblemHolders = assignEmblemHolders(board, input.emblemTraitIds, dataset.emblemFit);
+  const holderFit = emblemHolders.reduce((sum, h) => sum + h.fit, 0);
   const totalScore = Math.max(
     0,
-    Math.min(100, Math.round(tierScore * 0.48 + synergyScore * 0.52))
+    Math.min(
+      100,
+      Math.round(
+        tierScore * 0.48 +
+          synergyScore * 0.52 -
+          roleBalance * ROLE_BALANCE_DISPLAY +
+          holderFit * HOLDER_FIT_DISPLAY +
+          traitPowerOf(activeTraits, dataset) * TRAIT_POWER_DISPLAY
+      )
+    )
   );
   const grade: "S" | "A" | "B" | "C" =
     totalScore >= 82 ? "S" : totalScore >= 72 ? "A" : totalScore >= 60 ? "B" : "C";
@@ -483,5 +616,6 @@ export function buildSolvedTeam(
     rawStrength,
     meetsGoal,
     fallbackMainTank,
+    emblemHolders,
   };
 }

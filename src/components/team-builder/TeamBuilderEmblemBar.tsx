@@ -1,5 +1,6 @@
 import type { BuilderEmblem, TeamBuilderDataset } from "../../data/teamBuilderData";
 import { tNow, useI18n } from "../../i18n";
+import { CHAMPION_COST_COLORS } from "../../styles/colorTokens";
 import { GameTooltip, type TooltipData } from "../GameTooltip";
 import { traitTooltipData, useTraitMeta } from "../TraitChip";
 import type { TraitLookupMeta } from "../meta-comps/metaCompsUtils";
@@ -19,7 +20,11 @@ function emblemTooltip(
     // allTraits: tiers-less traits (e.g. Beach Pop) are left out of `traits`.
     .filter((u) => (u.allTraits ?? u.traits).includes(emb.traitId))
     .sort((a, b) => a.cost - b.cost)
-    .map((u) => u.name);
+    .map((u) => ({
+      name: u.name,
+      icon: u.imageUrl || null,
+      color: CHAMPION_COST_COLORS[u.cost] ?? CHAMPION_COST_COLORS[1],
+    }));
   const hint = tNow("tb.emblemHint");
   return {
     title: emb.name,
@@ -32,7 +37,8 @@ function emblemTooltip(
       : undefined,
     icon: emb.imageUrl || null,
     badge: count > 0 ? `×${count}` : undefined,
-    tags: holders.length ? holders : undefined,
+    itemsLabel: holders.length ? tNow("tb.emblemUnits", { trait: trait?.name ?? "" }) : undefined,
+    items: holders,
     description: [emb.description, traitDesc, hint].filter(Boolean).join("\n\n"),
   };
 }

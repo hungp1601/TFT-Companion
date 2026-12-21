@@ -519,10 +519,24 @@
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 }
 .hex-lobby-name-wrap {
+  appearance: none;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   min-width: 0;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: copy;
+  &:hover .hex-lobby-name > span:first-child { text-decoration: underline; text-underline-offset: 2px; }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
+.hex-lobby-tag-copied { color: var(--status-ok); font-weight: var(--weight-semibold); }
 .hex-lobby-name {
   @include m.flex-row(5px);
   font-weight: var(--weight-semibold);
@@ -684,13 +698,12 @@
   flex: none;
   min-width: 0;
   will-change: transform;
-  transition: transform var(--hex-oscroll-ms, 130ms) linear;
+  transition: transform var(--hex-oscroll-ms, 240ms) var(--hex-oscroll-ease, ease-out);
 }
-// Sticky headers cannot stick in a box that never scrolls: move them back by the same amount.
+// Sticky headers cannot stick in a box that never scrolls: OverlayScroll moves them back.
 .hex-oscroll > .hex-oscroll-inner th {
   position: relative;
-  transform: translate3d(0, var(--hex-oscroll-y, 0px), 0);
-  transition: transform var(--hex-oscroll-ms, 130ms) linear;
+  transition: transform var(--hex-oscroll-ms, 240ms) var(--hex-oscroll-ease, ease-out);
   will-change: transform;
 }
 .hex-oscroll-thumb {
@@ -702,13 +715,17 @@
   background: var(--text-muted);
   opacity: 0;
   will-change: transform;
-  transition: transform var(--hex-oscroll-ms, 130ms) linear, opacity 160ms ease;
+  transition: transform var(--hex-oscroll-ms, 240ms) var(--hex-oscroll-ease, ease-out), opacity 160ms ease;
   cursor: default;
   z-index: 3;
 }
 .hex-oscroll.has-overflow .hex-oscroll-thumb { opacity: 0.35; }
 .hex-oscroll.has-overflow:hover .hex-oscroll-thumb,
 .hex-oscroll.is-thumb-drag .hex-oscroll-thumb { opacity: 0.6; }
+// Dragging the thumb follows the pointer directly; a glide would trail behind it.
+.hex-oscroll.is-thumb-drag .hex-oscroll-inner,
+.hex-oscroll.is-thumb-drag .hex-oscroll-inner th,
+.hex-oscroll.is-thumb-drag .hex-oscroll-thumb { transition-duration: 0ms; }
 
 // Pinned-comp marks on the shop cards. ShopMarkers sets each mark's box in px from the window
 // size (see shopSlots.ts), so it follows the card on any screen.
@@ -754,6 +771,12 @@
   align-items: center;
   gap: 8px;
   pointer-events: none;
+}
+// Settings' inline preview: the same cards, in the page flow instead of over the game.
+.hex-hud-tips.hex-hud-tips-sample {
+  position: static;
+  align-items: flex-start;
+  .hex-hud-tip { white-space: normal; }
 }
 .hex-hud-tip {
   // Each kind tints the card, its border and its badge with one status colour.

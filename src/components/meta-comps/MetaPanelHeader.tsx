@@ -3,7 +3,7 @@ import { useI18n } from "../../i18n";
 import { IconClose, IconGrid, IconMonitor, IconRefresh, IconReset } from "../icons";
 
 interface HeaderProps {
-  section: "comps" | "items" | "augments" | "traits";
+  section: "comps" | "items" | "augments" | "traits" | "units";
   version?: string;
   count?: number;
   search: string;

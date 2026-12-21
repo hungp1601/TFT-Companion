@@ -11,6 +11,7 @@ import {
   encodeTeamPlannerCode,
   getDefaultLadderTarget,
   loadTeamBuilderDataset,
+  loadTeamBuilderEmblemFit,
 } from "../data/teamBuilderData";
 import {
   BuilderMode,
@@ -110,6 +111,12 @@ export function TeamBuilderPanel({
           if (!hasPersistedState(persist("excludeIds"))) setExcludeIds(ds.defaultExcludedIds);
         }
         setDataset(ds);
+        // Holder stats arrive after the tab is usable; swap them in once, when they land.
+        loadTeamBuilderEmblemFit(ds)
+          .then((full) => {
+            if (alive && full !== ds) setDataset(full);
+          })
+          .catch(() => {});
       })
       .catch((err) => {
         if (!alive) return;

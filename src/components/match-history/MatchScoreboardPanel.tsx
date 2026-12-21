@@ -1,5 +1,6 @@
 import { useI18n } from "../../i18n";
 import { GameTooltip } from "../GameTooltip";
+import { PlacementBadge } from "../PlacementBadge";
 import { hexAssetUrl, type DDragonAssets } from "../MetaCompsPanel";
 import {
   IconCheck,
@@ -20,7 +21,6 @@ import {
   type MatchScoreboard,
   type MatchUnit,
   MatchUnitsRow,
-  placementColor,
   sortMatchUnits,
   TeamGoldBadge,
   TraitStrip,
@@ -68,7 +68,7 @@ export function MatchScoreboardPanel({
             })}
           </div>
         ) : (
-          <div style={{ fontSize: 11, color: "var(--status-danger)" }}>{error}</div>
+          <div style={{ fontSize: "var(--text-xs)", color: "var(--status-danger)" }}>{error}</div>
         ))}
       {scoreboard && (
         <div className="hex-scoreboard-summary">
@@ -154,15 +154,10 @@ export function MatchScoreboardPanel({
               )}
               <div className="hex-match-meta-col" style={{ width: 168 }}>
                 <div className="hex-match-top-line">
-                  <span
-                    className="hex-placement-badge"
-                    style={{ background: placementColor(p.placement), color: "var(--ink-on-badge)" }}
-                  >
-                    #{p.placement}
-                  </span>
-                  <span style={{ fontSize: 11, color: "var(--text-muted)" }}>Lv.{p.level}</span>
+                  <PlacementBadge placement={p.placement} variant="pill" />
+                  <span style={{ fontSize: "var(--text-xs)", color: "var(--text-muted)" }}>Lv.{p.level}</span>
                   {pTeamGold > 0 && (
-                    <span style={{ fontSize: 11 }}>
+                    <span style={{ fontSize: "var(--text-xs)" }}>
                       · <TeamGoldBadge gold={pTeamGold} />
                     </span>
                   )}

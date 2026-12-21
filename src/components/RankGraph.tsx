@@ -165,7 +165,6 @@ function buildDays(points: GraphPoint[]): DaySpan[] {
 
 export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphProps = {}) {
   const { t } = useI18n();
-  const [mode, setMode] = useState<"lp" | "placement">("lp");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [gameCount, setGameCount] = useState<GameCount>(20);
   const [history, setHistory] = useState<Partial<Record<GameCount, DetailedMatch[]>>>({});
@@ -235,7 +234,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
   }, [shownMatches, tftRank, gameCount]);
   const days = useMemo(() => buildDays(points), [points]);
 
-  if (points.length === 0 || (mode === "lp" && ranksLoading && !tftRank)) {
+  if (points.length === 0 || (ranksLoading && !tftRank)) {
     return null;
   }
 
@@ -275,10 +274,6 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     PAD_L + (totalSlots === 0 ? plotW / 2 : (slotOf[i] / totalSlots) * plotW);
 
   const getY = (p: GraphPoint) => {
-    if (mode === "placement") {
-      // #1 at top, #8 at bottom
-      return PAD_T + ((p.placement - 1) / 7) * plotH;
-    }
     const span = Math.max(1, maxY - minY);
     return PAD_T + (1 - (p.score - minY) / span) * plotH;
   };
@@ -290,13 +285,6 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     ` L ${getX(points.length - 1).toFixed(1)},${(PAD_T + plotH).toFixed(1)} Z`;
 
   const yTicks: { y: number; label: string; color?: string }[] = (() => {
-    if (mode === "placement") {
-      return [
-        { y: PAD_T, label: "#1" },
-        { y: PAD_T + (3 / 7) * plotH, label: "#4" },
-        { y: PAD_T + plotH, label: "#8" },
-      ];
-    }
     const span = maxY - minY;
     const step = span <= 100 ? 50 : span <= 500 ? 100 : 200;
     const ticks: { y: number; label: string; color?: string }[] = [];
@@ -304,7 +292,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
       const y = PAD_T + (1 - (v - minY) / span) * plotH;
       ticks.push({
         y,
-        label: `${scoreToLabel(v)}${t("match.lpSuffix")}`,
+        label: scoreToLabel(v).replace(/ 0$/, ""),
         color: rankTierColor(scoreToTier(v), "var(--accent)"),
       });
     }
@@ -328,7 +316,7 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
     hoverIdx !== null ? days.find((d) => hoverIdx >= d.start && hoverIdx <= d.end) ?? null : null;
 
   const hovered = hoverIdx !== null ? points[hoverIdx] : null;
-  const top4Y = PAD_T + (3.5 / 7) * plotH;
+
 
   return (
     <div
@@ -346,18 +334,17 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text-primary)" }}>
-            {mode === "lp" ? t("chart.rankLpTitle") : t("chart.placementTrendTitle")}
+          <span style={{ fontSize: "var(--text-base)", fontWeight: 700, color: "var(--text-primary)" }}>
+            {t("chart.rankLpTitle")}
           </span>
-          {mode === "lp" && !hasExactLp && (
-            <span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+          {!hasExactLp && (
+            <span style={{ fontSize: "var(--text-xs)", color: "var(--text-muted)" }}>
               {t("chart.estimatedShort")}
             </span>
           )}
-          {mode === "lp" && (
-            <span
+          <span
               style={{
-                fontSize: 11,
+                fontSize: "var(--text-xs)",
                 fontWeight: 700,
                 padding: "1px 6px",
                 borderRadius: 4,
@@ -367,12 +354,11 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
             >
               {netDelta >= 0 ? `+${netDelta}` : netDelta} {t("profile.lpUnit")}
             </span>
-          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {hovered && (
-            <span style={{ fontSize: 11, color: "var(--text-secondary)", marginRight: 6 }}>
+            <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginRight: 6 }}>
               <strong style={{ color: placementColor(hovered.placement) }}>
                 #{hovered.placement}
               </strong>{" "}
@@ -409,22 +395,6 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
               </button>
             ))}
           </div>
-          <div className="hex-tier-filters" style={{ margin: 0 }}>
-            <button
-              type="button"
-              className={`hex-tier-filter-btn ${mode === "lp" ? "hex-tier-filter-active" : ""}`}
-              onClick={() => setMode("lp")}
-            >
-              LP
-            </button>
-            <button
-              type="button"
-              className={`hex-tier-filter-btn ${mode === "placement" ? "hex-tier-filter-active" : ""}`}
-              onClick={() => setMode("placement")}
-            >
-              Top
-            </button>
-          </div>
         </div>
       </div>
 
@@ -454,25 +424,14 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
               x={PAD_L - 8}
               y={tk.y + 4}
               textAnchor="end"
-              fontSize="10"
+              fontSize="11"
+              fontWeight={600}
               fill={tk.color ?? "var(--text-muted)"}
-              fontFamily="monospace"
             >
               {tk.label}
             </text>
           </g>
         ))}
-
-        {mode === "placement" && (
-          <line
-            x1={PAD_L}
-            y1={top4Y}
-            x2={W - PAD_R}
-            y2={top4Y}
-            stroke="var(--status-ok-border)"
-            strokeDasharray="4 4"
-          />
-        )}
 
         {bands.map((b, k) => (
           <rect
@@ -529,27 +488,26 @@ export function RankGraph({ ranks, ranksLoading = false, matches }: RankGraphPro
                 x={b.mid}
                 y={PAD_T + plotH + 14}
                 textAnchor="middle"
-                fontSize="10"
+                fontSize="11"
                 fill={hoveredDay?.key === b.key ? "var(--text-secondary)" : "var(--text-faint)"}
               >
                 {formatShortDate(b.timestamp)}
               </text>
-              {mode === "lp" && (
-                <text
+              <text
                   x={b.mid}
                   y={PAD_T + plotH + 27}
                   textAnchor="middle"
-                  fontSize="10"
+                  fontSize="11"
                   fontWeight={700}
                   fill={b.delta >= 0 ? "var(--status-ok)" : "var(--status-danger)"}
                 >
                   {b.delta >= 0 ? `+${b.delta}` : b.delta}
                 </text>
-              )}
             </g>
           );
         })}
       </svg>
+
     </div>
   );
 }

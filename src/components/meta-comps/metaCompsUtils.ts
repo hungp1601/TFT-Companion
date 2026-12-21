@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { resolveLocale, tNow, useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
+import { normalizeStatKey, statToken, traitToken } from "../../utils/statTokens";
 
 export interface MetaCompBuild {
   unit: string;
@@ -248,14 +249,25 @@ export function renderTftText(
     const column = /column="(\d+)"/i.exec(attrStr)?.[1];
     const levels = column ? [Number(column)] : stars;
     const text = joinStarValues(levels.map((s) => curveAt(rows, s)), percent);
-    return /parens="true"/i.test(attrStr) ? `(${text})` : text;
+    const value = /parens="true"/i.test(attrStr) ? `(${text})` : text;
+    // Stat lines show the icon first ("⟦AP⟧ 15"), sentences after the value ("40% ⟦AP⟧").
+    return withStatIcons(value, attrStr, /type="stat"/i.test(attrStr));
   });
   out = out.replace(/<TFTAttribute\b([^>]*)\/>/gi, (_m, attrStr: string) => {
     const id = /attributeID="([^"]+)"/i.exec(attrStr)?.[1] ?? "";
     const vals = attrs[id];
     if (!vals || vals.length === 0) return "";
     // attributeValues are indexed by star level starting at 1★ (index 0).
-    return joinStarValues(stars.map((s) => vals[s - 1]), false);
+    return withStatIcons(joinStarValues(stars.map((s) => vals[s - 1]), false), attrStr, false);
+  });
+  // Inline icons: <img id="Icon.Health"/> (stat), <img id="Icon.KDA"/> (trait), <img id="icon.Star"/>.
+  out = out.replace(/<img\b[^>]*\bid="([^"]+)"[^>]*\/?>/gi, (_m, id: string) => {
+    const stat = normalizeStatKey(id);
+    if (stat) return statToken(stat);
+    const key = id.replace(/^icon\./i, "").toLowerCase();
+    if (/^\d*star$/.test(key)) return key === "star" ? "★" : `${key.replace("star", "")}★`;
+    const trait = traitImgIds[key];
+    return trait ? traitToken(trait) : "";
   });
   if (opts.effects) {
     for (const [ek, ev] of Object.entries(opts.effects)) {
@@ -273,6 +285,47 @@ export function renderTftText(
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Adds the `icon="icon.AD, icon.AP"` markers of a TFT tag around its rendered value. */
+function withStatIcons(value: string, attrStr: string, before: boolean): string {
+  const raw = /icon="([^"]+)"/i.exec(attrStr)?.[1];
+  if (!raw || !value) return value;
+  const icons = raw
+    .split(",")
+    .map((part) => {
+      if (!part.trim()) return "";
+      const key = normalizeStatKey(part);
+      return key ? statToken(key) : statLabel(part);
+    })
+    .filter(Boolean)
+    .join("");
+  if (!icons) return value;
+  return before ? `${icons}${value}` : `${value} ${icons}`;
+}
+
+/**
+ * `<img id="Icon.X"/>` trait ids → trait api name. The id follows the trait's internal name
+ * (Icon.Glitterbomb is Hyperpop, Icon.OceanSong is Beach Pop), so match it against the api
+ * name, the icon file and the English name. Filled from the lookup before any text renders.
+ */
+let traitImgIds: Record<string, string> = {};
+
+function buildTraitImgIds(traits: any[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const squash = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const tr of traits) {
+    if (typeof tr?.apiName !== "string") continue;
+    // Unique traits (e.g. DA_Akali_TrueDamage19_UniqueTrait) must not take a shared id.
+    const unique = /unique/i.test(tr.apiName);
+    const keys = [
+      squash(String(tr.apiName).replace(/^DA_/i, "").replace(/\d+$/, "")),
+      squash(String(tr.icon ?? "").replace(/^T_TraitIcon_\d+_/i, "")),
+      squash(tr.name),
+    ];
+    for (const k of keys) if (k && (!unique || !out[k])) out[k] = tr.apiName;
+  }
+  return out;
 }
 
 function toCurveRows(v: unknown): CurveRows {
@@ -400,6 +453,9 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       fetch(`${base}/tft-augments.json`).then((r) => r.json()).catch(() => ({ data: {} })),
     ]);
 
+    // English trait names/ids map the same in every locale; the localized lookup carries both.
+    traitImgIds = buildTraitImgIds(lookupRes?.traits ?? []);
+
     const plannerCodes: Record<string, string> = {};
     const championMeta: Record<string, ChampionLookupMeta> = {};
     const abilities: Record<string, ChampionAbility> = {};
@@ -443,9 +499,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       }
       const curves = toCurveRows(it.curveTable ?? it.curveValues);
       const stats = it.statLine
-        ? renderTftText(String(it.statLine).replace(/<TFTCurveTable\b([^>]*)icon="([^"]+)"([^>]*)\/>/gi,
-            (_m, a: string, icon: string, b: string) =>
-              `<TFTCurveTable${a}${b}/> ${statLabel(icon)}  `), { curves })
+        ? renderTftText(String(it.statLine).replace(/(<TFTCurveTable\b[^>]*\/>)/gi, "$1  "), { curves })
         : "";
       const desc = it.desc ? renderTftText(String(it.desc), { curves, effects: it.effects }) : "";
       const text = [stats, desc].filter(Boolean).join("\n");
@@ -571,13 +625,18 @@ export function useDDragonAssets(): DDragonAssets | null {
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (isTauri()) {
-      await invokeCmd("copy_to_clipboard", { text });
-      return true;
+  if (isTauri()) {
+    // The native command is the only path that works from the unfocused overlay: the browser
+    // APIs below need document focus. Another app holding the clipboard is the usual failure,
+    // so try once more before falling back.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await invokeCmd("copy_to_clipboard", { text });
+        return true;
+      } catch {
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 150));
+      }
     }
-  } catch {
-    // Fall through to browser clipboard APIs
   }
   try {
     await navigator.clipboard.writeText(text);

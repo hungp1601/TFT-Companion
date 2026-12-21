@@ -1,5 +1,6 @@
 mod matcher;
 mod parsers;
+mod sample;
 mod storage;
 mod sync;
 
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub use matcher::*;
 #[allow(unused_imports)]
 pub use parsers::*;
+pub use sample::*;
 pub use storage::*;
 pub use sync::*;
 

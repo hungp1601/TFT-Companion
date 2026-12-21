@@ -111,6 +111,15 @@
   --shadow-icon: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
   --ink-on-badge: #0b101b;
   --ink-on-dark: #f8fafc;
+  /* Placement 1–8: medals for 1–3, green for the last top-4 spot, then a slate-to-red slide for 5–8. */
+  --place-1: #e9c25b;
+  --place-2: #b8c4d6;
+  --place-3: #cf8a5c;
+  --place-4: #5fae8a;
+  --place-5: #4b5565;
+  --place-6: #5e4b5c;
+  --place-7: #7c3f4d;
+  --place-8: #a8384a;
   --bg-emblem-chip: var(--bg-surface);
   --bg-emblem-chip-hover: var(--bg-surface-hover);
   --bg-emblem-chip-active: var(--accent-soft);
@@ -276,6 +285,14 @@
   --shadow-icon: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.3));
   --ink-on-badge: #0b101b;
   --ink-on-dark: #f8fafc;
+  --place-1: #e0b23e;
+  --place-2: #aab6c8;
+  --place-3: #c27a4a;
+  --place-4: #4f9e7a;
+  --place-5: #64748b;
+  --place-6: #765a70;
+  --place-7: #8f4352;
+  --place-8: #b23246;
   --bg-emblem-chip: #334155;
   --bg-emblem-chip-hover: #1e293b;
   --bg-emblem-chip-active: #475569;

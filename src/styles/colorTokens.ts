@@ -5,6 +5,8 @@ export const CHAMPION_COST_COLORS: Record<number, string> = {
   4: "var(--cost-4)",
   5: "var(--cost-5)",
   6: "var(--cost-6)",
+  // Unlockable champions (e.g. Smeech, Baron) list as cost 7 in the MetaTFT lookup.
+  7: "var(--cost-6)",
 };
 
 export const META_TIER_COLORS: Record<string, string> = {
@@ -35,8 +37,6 @@ export function rankTierColor(tier?: string, fallback = "var(--text-muted)"): st
 
 export function placementColor(p: number | null): string {
   if (p === null) return "var(--text-muted)";
-  if (p === 1) return "var(--accent)";
-  if (p <= 4) return "var(--status-ok)";
-  if (p <= 6) return "var(--status-warn)";
-  return "var(--status-danger)";
+  // Same scale as PlacementBadge.
+  return `var(--place-${Math.min(8, Math.max(1, Math.round(p) || 8))})`;
 }

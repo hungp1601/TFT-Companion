@@ -1,9 +1,13 @@
 import { useEffect, useState, useRef, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { StatText } from "./StatText";
+import { hexAssetUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
 
 export interface TooltipItem {
   name: string;
   icon: string | null;
+  /** Border colour, e.g. a champion's cost colour. */
+  color?: string;
 }
 
 export interface TooltipAbility {
@@ -22,8 +26,41 @@ export interface TooltipData {
   icon?: string | null;
   tags?: string[];
   items?: TooltipItem[];
+  /** Label before the items row (e.g. "Top users:"); the row moves below the description. */
+  itemsLabel?: string;
   description?: string;
   ability?: TooltipAbility;
+}
+
+/**
+ * Tag chips; a tag that names a trait (display name or api name) gets its icon. Mounted only
+ * while the tooltip is open, so the shared asset cache is read on hover, not per trigger.
+ */
+function TooltipTags({ tags }: { tags: string[] }) {
+  const assets = useDDragonAssets();
+  const iconFor = (tag: string): string | null => {
+    if (!assets) return null;
+    const direct = assets.traits[tag];
+    const hit = direct ?? Object.values(assets.traits).find((tr) => tr?.name === tag);
+    return hit?.image?.full ? hexAssetUrl(assets.version, "tft-trait", hit.image.full) : null;
+  };
+  return (
+    <div className="hex-tooltip-tags">
+      {tags.map((t, i) => {
+        const icon = iconFor(t);
+        return (
+          <span key={i} className="hex-tooltip-tag">
+            {icon && (
+              <span className="hex-tooltip-tag-icon">
+                <img src={icon} alt="" />
+              </span>
+            )}
+            {assets?.traits[t]?.name ?? t}
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 export function GameTooltip({
@@ -70,6 +107,28 @@ export function GameTooltip({
     }
   };
 
+  const itemsRow = data.items && data.items.length > 0 && (
+    <div className="hex-tooltip-items-row">
+      {data.itemsLabel && <span className="hex-tooltip-items-label">{data.itemsLabel}</span>}
+      {data.items.map((it, i) =>
+        it.icon ? (
+          <img
+            key={i}
+            src={it.icon}
+            alt={it.name}
+            title={it.name}
+            className="hex-tooltip-item-icon"
+            style={it.color ? { borderColor: it.color } : undefined}
+          />
+        ) : (
+          <span key={i} className="hex-tooltip-tag">
+            {it.name}
+          </span>
+        )
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={triggerRef}
@@ -111,35 +170,9 @@ export function GameTooltip({
             )}
           </div>
 
-          {data.tags && data.tags.length > 0 && (
-            <div className="hex-tooltip-tags">
-              {data.tags.map((t, i) => (
-                <span key={i} className="hex-tooltip-tag">
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
+          {data.tags && data.tags.length > 0 && <TooltipTags tags={data.tags} />}
 
-          {data.items && data.items.length > 0 && (
-            <div className="hex-tooltip-items-row">
-              {data.items.map((it, i) =>
-                it.icon ? (
-                  <img
-                    key={i}
-                    src={it.icon}
-                    alt={it.name}
-                    title={it.name}
-                    className="hex-tooltip-item-icon"
-                  />
-                ) : (
-                  <span key={i} className="hex-tooltip-tag">
-                    {it.name}
-                  </span>
-                )
-              )}
-            </div>
-          )}
+          {!data.itemsLabel && itemsRow}
 
           {data.ability && (
             <div className="hex-tooltip-ability">
@@ -154,13 +187,15 @@ export function GameTooltip({
                   </span>
                 )}
               </div>
-              <div className="hex-tooltip-ability-desc">{data.ability.desc}</div>
+              <div className="hex-tooltip-ability-desc"><StatText text={data.ability.desc} /></div>
             </div>
           )}
 
           {data.description && (
-            <div className="hex-tooltip-desc">{data.description}</div>
+            <div className="hex-tooltip-desc"><StatText text={data.description} /></div>
           )}
+
+          {data.itemsLabel && itemsRow}
         </div>,
         // On the body: a fixed box inside a transformed ancestor (OverlayScroll) would be
         // placed and clipped by that ancestor instead of the viewport.

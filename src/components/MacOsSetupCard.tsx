@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AugmentScanPayload } from "./AugmentTierOverlay";
 import { IconMonitor } from "./icons";
-import { INGAME_GUIDE_KEY, previewHudTips } from "./app/HudTips";
+import { HudTipsSample, INGAME_GUIDE_KEY, previewHudTips, SHOP_MARKERS_KEY, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "./app/HudTips";
 import { usePreference } from "../hooks/usePreference";
 import { useI18n } from "../i18n";
 
@@ -42,6 +42,14 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
 export function MacOsSetupCard() {
   const { t } = useI18n();
   const [ingameGuide, toggleIngameGuide] = usePreference(INGAME_GUIDE_KEY);
+  const [stageTips, toggleStageTips] = usePreference(STAGE_TIPS_KEY);
+  const [shopMarkers, toggleShopMarkers] = usePreference(SHOP_MARKERS_KEY);
+  const [streakTips, toggleStreakTips] = usePreference(STREAK_TIPS_KEY);
+  const guideOptions = [
+    { label: t("guide.tips"), checked: stageTips, toggle: toggleStageTips },
+    { label: t("settings.guideShop"), checked: shopMarkers, toggle: toggleShopMarkers },
+    { label: t("guide.streakTips"), checked: streakTips, toggle: toggleStreakTips },
+  ];
   const [perm, setPerm] = useState<MacOsPermissionStatus | null>(null);
   const [autoScan, setAutoScan] = useState(true);
   const [testImage, setTestImage] = useState("");
@@ -215,10 +223,20 @@ export function MacOsSetupCard() {
             <input type="checkbox" checked={ingameGuide} onChange={toggleIngameGuide} />
             <span>{t("settings.guideToggle")}</span>
           </label>
-          <button type="button" className="hex-small-btn" onClick={previewHudTips} disabled={!ingameGuide}>
+          <button type="button" className="hex-small-btn" onClick={previewHudTips}
+            disabled={!ingameGuide || (!stageTips && !streakTips)}>
             {t("guide.previewTips")}
           </button>
         </div>
+        <div className="hex-guide-options" role="group" aria-label={t("settings.guideToggle")}>
+          {guideOptions.map((option) => (
+            <label key={option.label} className="hex-macos-toggle">
+              <input type="checkbox" checked={option.checked} onChange={option.toggle} disabled={!ingameGuide} />
+              <span title={option.label}>{option.label}</span>
+            </label>
+          ))}
+        </div>
+        <HudTipsSample level={stageTips} streak={streakTips} />
       </div>
 
       {recStatus?.supported && (

@@ -1,3 +1,5 @@
+import type { StatKey } from "../utils/statTokens";
+
 export interface IconProps {
   size?: number;
   strokeWidth?: number;
@@ -168,6 +170,15 @@ export const IconHome = ({ size = 15, strokeWidth = 2, className }: IconProps) =
   </svg>
 );
 
+/** Champion portrait in a hex frame (Champions rankings tab). */
+export const IconChampion = ({ size = 15, strokeWidth = 2, className }: IconProps) => (
+  <svg {...baseProps(size, strokeWidth, className)}>
+    <path d="M12 2.5 20.5 7.5v9L12 21.5 3.5 16.5v-9z" />
+    <circle cx="12" cy="10" r="2.6" />
+    <path d="M7.8 16.6a4.6 4.6 0 0 1 8.4 0" />
+  </svg>
+);
+
 export const IconClock = ({ size = 12, strokeWidth = 2, className }: IconProps) => (
   <svg {...baseProps(size, strokeWidth, className)}>
     <circle cx="12" cy="12" r="10" />
@@ -239,4 +250,17 @@ export const IconFlame = ({ size = 16, strokeWidth = 2, className }: IconProps) 
   <svg {...baseProps(size, strokeWidth, className)}>
     <path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3 0-3 0-6 1-8.5z" />
   </svg>
+);
+
+/** Game stat icon (armor, MR, AD, AP…) for TFT text, bundled under public/stat-icons. */
+export const StatIcon = ({ stat, size = 14, title }: { stat: StatKey; size?: number; title?: string }) => (
+  <img
+    src={`/stat-icons/${stat}.png`}
+    width={size}
+    height={size}
+    alt={title ?? ""}
+    title={title}
+    className="hex-stat-icon"
+    draggable={false}
+  />
 );

@@ -5,7 +5,7 @@ import { useShopMatches } from "../../hooks/useShopMatches";
 import { useStageContext } from "../../hooks/useStageContext";
 import { useI18n } from "../../i18n";
 import { handleTabKeyDown } from "../app/handleTabKeyDown";
-import { previewHudTips, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "../app/HudTips";
+import { SHOP_MARKERS_KEY, STAGE_TIPS_KEY } from "../app/HudTips";
 import { GameTooltip } from "../GameTooltip";
 import { IconChevronDown, IconClose, IconGrid, IconPin, IconStar } from "../icons";
 import { CompAugments } from "./CompAugments";
@@ -96,8 +96,6 @@ function loadPlan(key: string): Plan {
   return { notes: "", stars: [] };
 }
 
-export const SHOP_MARKERS_KEY = "hexforge_shop_markers";
-
 const tabs = ["levels", "positioning", "items", "notes"] as const;
 
 function PinnedLineup({ comp, assets, expanded }: {
@@ -113,9 +111,9 @@ function PinnedLineup({ comp, assets, expanded }: {
   const key = "hexforge_plan:" + compKey(comp);
   const [plan, setPlan] = useState(() => loadPlan(key));
   const [saveFailed, setSaveFailed] = useState(false);
-  const [tips, toggleTips] = usePreference(STAGE_TIPS_KEY);
-  const [markers, toggleMarkers] = usePreference(SHOP_MARKERS_KEY);
-  const [streakTips, toggleStreakTips] = usePreference(STREAK_TIPS_KEY);
+  // Toggled in Settings, under the in-game guide switch.
+  const [tips] = usePreference(STAGE_TIPS_KEY);
+  const [markers] = usePreference(SHOP_MARKERS_KEY);
   const [selection, setSelection] = useState<number | null>(null);
   const unitItems = compItems(comp);
   const step = nextMilestone(details?.levels ?? [], live);
@@ -188,10 +186,6 @@ function PinnedLineup({ comp, assets, expanded }: {
               <>
                 <div className="hex-guide-caption">
                   <strong>{live ? live.stage + (live.level ? " · " + levelLabel(live.level) : "") : t("guide.schedule")}</strong>
-                  <label><input type="checkbox" checked={tips} onChange={toggleTips} />{t("guide.tips")}</label>
-                  <label><input type="checkbox" checked={markers} onChange={toggleMarkers} />{t("guide.shop")}</label>
-                  <label><input type="checkbox" checked={streakTips} onChange={toggleStreakTips} />{t("guide.streakTips")}</label>
-                  <button type="button" onClick={previewHudTips}>{t("guide.previewTips")}</button>
                 </div>
                 <div className="hex-guide-levels">
                   {levels.map((n) => {

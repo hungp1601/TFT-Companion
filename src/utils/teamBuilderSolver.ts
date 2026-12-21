@@ -1,9 +1,5 @@
-import {
-  BuilderChampion,
-  TeamBuilderDataset,
-  TRAIT_ID_KDA,
-  getDefaultLadderTarget,
-} from "../data/teamBuilderData";
+import type { BuilderChampion, TeamBuilderDataset } from "../data/teamBuilderData";
+import { TRAIT_ID_KDA, getDefaultLadderTarget } from "../data/teamBuilderConstants";
 import {
   buildSolvedTeam,
   compileFastUnit,

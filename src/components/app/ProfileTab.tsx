@@ -8,7 +8,6 @@ import { MatchHistory } from "../MatchHistory";
 import type { DetailedMatch } from "../match-history/matchHistoryUtils";
 import { hexAssetUrl } from "../MetaCompsPanel";
 import { PlayerSearch } from "../PlayerSearch";
-import { PlayerStats } from "../PlayerStats";
 import { RankDisplay, type RankDisplayRankInfo } from "../RankDisplay";
 import { RankGraph } from "../RankGraph";
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
@@ -286,10 +285,9 @@ function ProfileWidgets({
   const listedMatches = extended ?? matches;
 
   return (
-    <>
+    <div className="hex-profile">
       <RankDisplay ranks={ranks} loading={ranksLoading} refreshKey={refreshKey} />
       <RankGraph ranks={ranks} ranksLoading={ranksLoading} matches={matches} />
-      <PlayerStats refreshKey={refreshKey} />
       <MatchHistory
         key={playerPuuid}
         matches={listedMatches}
@@ -301,6 +299,6 @@ function ProfileWidgets({
         refreshLoading={refreshLoading}
         onInspectPlayer={onInspectPlayer}
       />
-    </>
+    </div>
   );
 }
