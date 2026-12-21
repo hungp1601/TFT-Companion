@@ -27,10 +27,15 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      # Tag builds cannot read caches saved by other tags, only ones saved on
+      # main. verify.yml's `warm-release-cache` job keeps this key fresh on main,
+      # so here we only restore; saving from a tag ref would never be reused.
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
+          shared-key: macos-release-aarch64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install frontend dependencies
         run: npm ci
