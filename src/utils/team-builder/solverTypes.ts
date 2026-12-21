@@ -1,13 +1,12 @@
-import {
+import type {
   BuilderChampion,
   BuilderTrait,
-  LADDER_MAX_3COST,
-  LADDER_MAX_4COST,
-  LADDER_MAX_5COST,
-  rolldownProfile,
   TeamBuilderDataset,
   UnitTier,
 } from "../../data/teamBuilderData";
+import { rolldownProfile } from "../../data/rolldown";
+import type { EmblemHolder } from "../../data/emblemFit";
+import { LADDER_MAX_3COST, LADDER_MAX_4COST, LADDER_MAX_5COST } from "../../data/teamBuilderConstants";
 
 export type BuilderMode = "smeech" | "ladder" | "collab";
 export type UnlockFilter = "all" | "available" | "unlock_only";
@@ -70,6 +69,8 @@ export interface SolvedTeam {
   rawStrength: number;
   meetsGoal: boolean;
   fallbackMainTank: boolean;
+  /** Who holds each emblem, best holder first. */
+  emblemHolders: EmblemHolder[];
 }
 
 export interface SwapSuggestion {
@@ -108,6 +109,12 @@ export interface EvalResult {
   activeTraitCount: number;
   deficit: number;
   tierScore: number;
+  /** Tank/damage imbalance in units out of place (0 = balanced), see roleBalance. */
+  roleBalance: number;
+  /** Placements gained by the board's emblem holders (see emblemFit). */
+  holderFit: number;
+  /** Placement gain of the two strongest active trait breakpoints (see traitPower). */
+  traitPower: number;
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   IconLoss,
   IconRoll,
   IconWin,
+  isPvpResult,
   loadAugmentIconMap,
   type MatchRoundSession,
   normAugKey,
@@ -205,10 +206,26 @@ export function MatchRoundDetail({
     [rounds, augmentByStage]
   );
 
+  // One row per stage, each round pinned to its column (x-1 … x-7) so carousels and PvE line up.
+  const stageRows = useMemo(() => {
+    const rows: { stage: string; cells: { r: (typeof rounds)[number]; idx: number; col: number }[] }[] = [];
+    rounds.forEach((r, idx) => {
+      const [stageNum, roundNum] = r.stage.split("-");
+      let row = rows[rows.length - 1];
+      if (!row || row.stage !== stageNum) {
+        row = { stage: stageNum, cells: [] };
+        rows.push(row);
+      }
+      const col = Number(roundNum);
+      row.cells.push({ r, idx, col: Number.isFinite(col) && col >= 1 && col <= 7 ? col : 0 });
+    });
+    return rows;
+  }, [rounds]);
+
   const stats = useMemo(() => {
     let wins = 0;
     let losses = 0;
-    let pve = 0;
+    let pvp = 0;
     let maxGold = 0;
     let totalRolls = 0;
     const levelUpEvents: string[] = [];
@@ -216,14 +233,14 @@ export function MatchRoundDetail({
       const res = normalizedResult(r);
       if (res === "WIN") wins++;
       else if (res === "LOSS") losses++;
-      else if (res === "PVE") pve++;
+      if (isPvpResult(res)) pvp++;
       if (typeof r.self_gold === "number" && r.self_gold > maxGold) maxGold = r.self_gold;
       if (typeof r.roll_count === "number" && r.roll_count > 0) totalRolls += r.roll_count;
       if (r.leveled_up && r.self_level != null) {
         levelUpEvents.push(`${r.stage} (Lv.${r.self_level})`);
       }
     }
-    return { wins, losses, pve, maxGold, totalRolls, levelUpEvents };
+    return { wins, losses, pvp, maxGold, totalRolls, levelUpEvents };
   }, [rounds]);
 
   if (rounds.length === 0) {
@@ -249,7 +266,7 @@ export function MatchRoundDetail({
           </span>
           <span className="rh-metric-sep" aria-hidden="true">·</span>
           <span className="rh-metric rh-metric-muted">
-            {rounds.length} round{stats.pve > 0 ? ` (${stats.pve} PvE)` : ""}
+            {stats.pvp} round PvP
           </span>
           {stats.maxGold > 0 && (
             <>
@@ -290,53 +307,60 @@ export function MatchRoundDetail({
         onSelectIdx={setSelectedIdx}
       />
 
-      {/* Round-by-Round Clickable Strip */}
+      {/* Round grid: one row per stage */}
       <div className="rh-strip" role="group" aria-label={t("round.stripAria")}>
-        {rounds.map((r, i) => {
-          const res = normalizedResult(r);
-          const opp = effectiveOpponent(r);
-          const hasAug = Boolean(augmentByStage[r.stage]);
-          return (
-            <button
-              key={`${r.stage}-${r.id}`}
-              type="button"
-              aria-pressed={i === safeIdx}
-              className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
-              onClick={() => setSelectedIdx(i)}
-              title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
-                r.self_hp != null ? ` · ${r.self_hp} HP` : ""
-              }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}${
-                hasAug ? t("round.augmentRoundDot") : ""
-              }`}
-            >
-              <span className="rh-round-stage">
-                <span>{r.stage}</span>
-                {hasAug && (
-                  <span className="rh-round-aug-mark" title={t("round.augmentRound")}>
-                    <IconAugment size={10} />
+        {stageRows.map((row) => (
+          <div key={row.stage} className="rh-stage-row">
+            {row.cells.map(({ r, idx: i, col }) => {
+              const res = normalizedResult(r);
+              const opp = effectiveOpponent(r);
+              const hasAug = Boolean(augmentByStage[r.stage]);
+              return (
+                <button
+                  key={`${r.stage}-${r.id}`}
+                  type="button"
+                  aria-pressed={i === safeIdx}
+                  className={`rh-round-btn rh-round-${res} ${i === safeIdx ? "rh-round-btn-active" : ""}`}
+                  style={col ? { gridColumnStart: col } : undefined}
+                  onClick={() => setSelectedIdx(i)}
+                  title={`${r.stage}: ${resultFullVi(res)}${opp ? ` vs ${opp}` : ""}${
+                    r.self_hp != null ? ` · ${r.self_hp} HP` : ""
+                  }${r.self_gold != null ? ` · ${r.self_gold}g` : ""}${
+                    hasAug ? t("round.augmentRoundDot") : ""
+                  }`}
+                >
+                  <span className="rh-round-line">
+                    <span className="rh-round-stage">
+                      <span>{r.stage}</span>
+                      {hasAug && (
+                        <span className="rh-round-aug-mark" title={t("round.augmentRound")}>
+                          <IconAugment size={10} />
+                        </span>
+                      )}
+                      {r.leveled_up ? "↑" : ""}
+                    </span>
+                    <span className={`rh-round-res rh-round-res-${res}`}>
+                      {resultShort(res)}
+                      {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
+                    </span>
                   </span>
-                )}
-                {r.leveled_up ? "↑" : ""}
-              </span>
-              <span className={`rh-round-res-${res}`}>
-                {resultShort(res)}
-                {typeof r.roll_count === "number" && r.roll_count > 0 ? ` · R${r.roll_count}` : ""}
-              </span>
-              <span className="rh-round-opp">
-                {opp ? (
-                  opp
-                ) : r.self_hp != null ? (
-                  <span className="rh-round-hp-inline">
-                    {r.self_hp}
-                    <IconHeart />
+                  <span className="rh-round-opp">
+                    {opp ? (
+                      opp
+                    ) : r.self_hp != null ? (
+                      <span className="rh-round-hp-inline">
+                        {r.self_hp}
+                        <IconHeart />
+                      </span>
+                    ) : (
+                      "—"
+                    )}
                   </span>
-                ) : (
-                  "—"
-                )}
-              </span>
-            </button>
-          );
-        })}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
       <MatchRoundChart

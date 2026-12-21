@@ -28,6 +28,7 @@
       },
       {
         "label": "overlay",
+        "acceptFirstMouse": true,
         "title": "HexForge Companion",
         "width": 320,
         "height": 400,

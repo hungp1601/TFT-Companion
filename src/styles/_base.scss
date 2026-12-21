@@ -64,34 +64,28 @@ body {
 }
 .hex-stat-card {
   background: var(--hex-surface-subtle);
-  padding: 4px 10px;
-  border-radius: 4px;
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
   text-align: center;
-  min-width: 56px;
+  min-width: 80px;
   border: 1px solid var(--border-subtle);
 }
 .hex-stat-value {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 700;
   color: var(--hex-accent);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 .hex-stat-label { font-size: var(--text-xs); color: var(--hex-text-muted); }
+.hex-stat-value-pos { color: var(--status-ok); }
+.hex-stat-value-neg { color: var(--status-danger); }
+.hex-match-stats { margin-bottom: var(--space-3); align-items: center; }
+.hex-stat-detail { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .hex-match-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-.hex-placement-badge {
-  display: inline-block;
-  width: 28px;
-  text-align: center;
-  font-weight: 700;
-  font-size: var(--text-xs);
-  color: var(--accent-ink);
-  border-radius: 3px;
-  padding: 1px 0;
 }
 .hex-loading-pulse {
   height: 14px;
@@ -227,11 +221,30 @@ body {
   gap: 4px;
 }
 .hex-tooltip-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-xs);
   padding: 1px 6px;
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--text-primary);
+}
+/* Trait glyphs are white: sit them on the trait-chip surface so they read in light mode too. */
+.hex-tooltip-tag-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: -3px;
+  border-radius: 2px;
+  background: var(--bg-trait-chip);
+}
+.hex-tooltip-tag-icon img {
+  width: 11px;
+  height: 11px;
+  object-fit: contain;
 }
 .hex-tooltip-items-row {
   display: flex;
@@ -256,6 +269,30 @@ body {
   border-top: 1px solid var(--border-subtle);
   padding-top: 4px;
   white-space: pre-line;
+}
+.hex-tooltip-items-label {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  margin-right: 2px;
+}
+.hex-stat-icon {
+  display: inline-block;
+  vertical-align: -3px;
+  margin: 0 1px;
+  object-fit: contain;
+}
+// A trait's white glyph inside text: on the trait-chip surface so it reads in both themes.
+.hex-text-trait-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+  vertical-align: -3px;
+  border-radius: 2px;
+  background: var(--bg-trait-chip);
+  img { width: 11px; height: 11px; object-fit: contain; }
 }
 .hex-tooltip-wide { width: 300px; }
 .hex-tooltip-ability {
@@ -331,6 +368,31 @@ body {
   border-color: var(--border-accent);
   color: var(--accent);
 }
+/* Rank graph: last N games as placement tiles, newest first */
+.hex-recent-games {
+  display: grid;
+  grid-template-columns: repeat(10, 28px);
+  gap: 5px;
+  align-content: center;
+  margin-left: auto;
+}
+.hex-place {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.hex-place-tile { width: 28px; height: 28px; font-size: 14px; }
+.hex-place-pill { min-width: 32px; height: 22px; padding: 0 6px; font-size: var(--text-sm); }
+.hex-place-1, .hex-place-2, .hex-place-3, .hex-place-4 { color: var(--ink-on-badge); }
+.hex-place-5, .hex-place-6, .hex-place-7, .hex-place-8 { color: var(--ink-on-dark); }
+@for $i from 1 through 8 {
+  .hex-place-#{$i} { background: var(--place-#{$i}); }
+}
+.hex-place-highlight { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 .hex-theme-switcher {
   display: inline-flex;
   align-items: center;
@@ -468,4 +530,12 @@ body {
 // Infinite-scroll sentinel at the end of the match list (also holds the loading bar).
 .hex-match-load-more {
   min-height: 24px;
+}
+
+/* Profile tab reads at desk distance: one step up the type scale (the in-game overlay keeps its own). */
+.hex-profile {
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  display: contents;
 }

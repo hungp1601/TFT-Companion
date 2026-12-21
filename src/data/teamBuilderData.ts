@@ -1,5 +1,5 @@
 import { hexAssetUrl, loadDDragonAssets } from "../components/MetaCompsPanel";
-import { fetchMetatftLookup, stripTags } from "../components/meta-comps/metaCompsUtils";
+import { fetchMetatftLookup, metatftIconUrl, stripTags } from "../components/meta-comps/metaCompsUtils";
 import { resolveLocale, tNow } from "../i18n";
 
 export type UnitRole = "tank" | "dame" | "fighter";
@@ -64,90 +64,79 @@ export interface TeamBuilderDataset {
   championById: Record<string, BuilderChampion>;
   traits: Record<string, BuilderTrait>;
   emblems: BuilderEmblem[];
+  /** How well each champion holds each emblem (see emblemFit). Empty when MetaTFT is down. */
+  emblemFit?: EmblemFitTable;
+  /** How strong each trait breakpoint is in practice (see traitPower). Empty when MetaTFT is down. */
+  traitPower?: TraitPowerTable;
   collabSets: CollabPreset[];
   defaultExcludedIds: string[];
   codeToChampionId: Record<string, string>;
   hasLiveTiers: boolean;
 }
 
-export const TRAIT_ID_KDA = "DA_KDA19";
-export const TRAIT_ID_JAZZ = "DA_Jazz19";
-export const TRAIT_ID_COLLAB = "DA_Collab19";
-export const TRAIT_ID_MYSTIC = "DA_MysticInstrument19";
+export {
+  TRAIT_ID_KDA,
+  TRAIT_ID_JAZZ,
+  TRAIT_ID_COLLAB,
+  TRAIT_ID_MYSTIC,
+  TRAIT_LADDER_MILESTONES,
+  DEFAULT_TRAIT_TARGET_BY_SLOTS,
+  getDefaultLadderTarget,
+  STRENGTH_PENALTY_MAX_4COST,
+  STRENGTH_PENALTY_MAX_5COST,
+  LADDER_MAX_3COST,
+  LADDER_MAX_4COST,
+  LADDER_MAX_5COST,
+} from "./teamBuilderConstants";
+import { TRAIT_ID_COLLAB, TRAIT_ID_MYSTIC } from "./teamBuilderConstants";
+import { parseTraitPower, TRAIT_POWER_URL, type TraitPowerTable } from "./traitPower";
+import { emblemFitUrl, matchEmblemItems, parseEmblemHolderFit, type EmblemFitTable } from "./emblemFit";
 
-export const TRAIT_LADDER_MILESTONES = [2, 3, 4, 5, 6, 7, 8, 9, 13] as const;
+/** Holder stats for every emblem, fetched in parallel; a failed emblem just has no data. */
+const EMBLEM_FIT_CACHE_KEY = "hexforge.tb.emblemFit.v1";
+const EMBLEM_FIT_TTL_MS = 6 * 60 * 60 * 1000;
 
-export const DEFAULT_TRAIT_TARGET_BY_SLOTS: Record<number, number> = {
-  3: 2,
-  4: 3,
-  5: 4,
-  6: 5,
-  7: 6,
-  8: 7,
-  9: 8,
-  10: 13,
-};
-
-export function getDefaultLadderTarget(slots: number): number {
-  if (slots >= 11) return 13;
-  const clamped = Math.max(3, Math.min(10, slots));
-  return DEFAULT_TRAIT_TARGET_BY_SLOTS[clamped] ?? 7;
+function readCachedEmblemFit(): EmblemFitTable | undefined {
+  try {
+    const raw = localStorage.getItem(EMBLEM_FIT_CACHE_KEY);
+    if (!raw) return undefined;
+    const { at, table } = JSON.parse(raw) as { at: number; table: EmblemFitTable };
+    if (!table || typeof at !== "number" || Date.now() - at > EMBLEM_FIT_TTL_MS) return undefined;
+    return table;
+  } catch {
+    return undefined;
+  }
 }
 
-export const STRENGTH_PENALTY_MAX_4COST: Record<number, number> = {
-  4: 0,
-  5: 0,
-  6: 1,
-  7: 2,
-  8: 4,
-  9: 5,
-  10: 6,
-};
-
-export const STRENGTH_PENALTY_MAX_5COST: Record<number, number> = {
-  4: 0,
-  5: 0,
-  6: 0,
-  7: 0,
-  8: 1,
-  9: 2,
-  10: 4,
-};
+/** One request per emblem; a failed emblem keeps an empty row so holders fall back to neutral. */
+async function loadEmblemFit(emblems: BuilderEmblem[]): Promise<EmblemFitTable> {
+  let failed = 0;
+  const rows = await Promise.all(
+    emblems.map((e) =>
+      fetch(emblemFitUrl(e.id), { signal: AbortSignal.timeout(10_000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (!json) failed++;
+          return [e.traitId, json ? parseEmblemHolderFit(json) : {}] as const;
+        })
+        .catch(() => {
+          failed++;
+          return [e.traitId, {}] as const;
+        })
+    )
+  );
+  const table: EmblemFitTable = Object.fromEntries(rows);
+  if (failed === 0) {
+    try {
+      localStorage.setItem(EMBLEM_FIT_CACHE_KEY, JSON.stringify({ at: Date.now(), table }));
+    } catch {
+      // Storage full or unavailable: the table is only a cache.
+    }
+  }
+  return table;
+}
 
 export { ROLLDOWN_PROFILE, rolldownProfile, type RolldownProfile } from "./rolldown";
-
-export const LADDER_MAX_3COST: Record<number, number> = {
-  3: 0,
-  4: 1,
-  5: 2,
-  6: 9,
-  7: 9,
-  8: 9,
-  9: 9,
-  10: 9,
-};
-
-export const LADDER_MAX_4COST: Record<number, number> = {
-  3: 0,
-  4: 0,
-  5: 0,
-  6: 0,
-  7: 1,
-  8: 3,
-  9: 5,
-  10: 6,
-};
-
-export const LADDER_MAX_5COST: Record<number, number> = {
-  3: 0,
-  4: 0,
-  5: 0,
-  6: 0,
-  7: 0,
-  8: 1,
-  9: 2,
-  10: 4,
-};
 
 /** 7 niche unlockable champions excluded by default (same baseline as Set 19 flex rules) */
 const DEFAULT_EXCLUDED_RAW = [
@@ -274,7 +263,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
   if (cachedDatasetPromise && cachedDatasetLocale === locale) return cachedDatasetPromise;
   cachedDatasetLocale = locale;
   cachedDatasetPromise = (async () => {
-    const [dd, lookupRes, unitStatsRes] = await Promise.all([
+    const [dd, lookupRes, unitStatsRes, traitPower] = await Promise.all([
       loadDDragonAssets(),
       fetchMetatftLookup("en_us").catch(() => ({ units: [], traits: [], items: [] })),
       fetch("https://api-hc.metatft.com/tft-stat-api/units?queue=1100")
@@ -283,6 +272,10 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
           return r.json();
         })
         .catch(() => ({ results: [] })),
+      fetch(TRAIT_POWER_URL, { signal: AbortSignal.timeout(10_000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => parseTraitPower(json))
+        .catch((): TraitPowerTable => ({})),
     ]);
 
     // 1. Parse live MetaTFT unit stats
@@ -346,22 +339,29 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       traitIdByLower[apiName.toLowerCase()] = apiName;
     }
 
-    // 3. Build emblems: only traits that have a real Set 19 emblem item in DDragon.
-    const emblems: BuilderEmblem[] = [];
-    for (const [itemId, ddItem] of Object.entries(dd.items)) {
-      if (!itemId.includes("Emblem") || !itemId.includes("19")) continue;
-      const rawTraitId = itemId.replace(/_Emblem$/i, "");
-      const matchedTraitId = traitIdByLower[rawTraitId.toLowerCase()];
-      if (!matchedTraitId || !traits[matchedTraitId] || traits[matchedTraitId].isUnique) continue;
-      const imgFile = ddItem?.image?.full ?? "";
-      emblems.push({
-        id: itemId,
-        name: ddItem.name || tNow("tb.emblemName", { trait: traits[matchedTraitId].name }),
-        traitId: matchedTraitId,
-        imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-item", imgFile) : "",
-        description: dd.itemDescs?.[itemId] || (ddItem.description ? stripTags(ddItem.description) : undefined),
-      });
+    // 3. Build emblems (see matchEmblemItems for how items find their trait).
+    const emblemTraitIds: Record<string, string> = {};
+    for (const [lower, id] of Object.entries(traitIdByLower)) {
+      if (!traits[id].isUnique) emblemTraitIds[lower] = id;
     }
+    const emblems: BuilderEmblem[] = matchEmblemItems(
+      lookupRes?.items ?? [],
+      Object.keys(dd.items),
+      emblemTraitIds
+    ).map(({ itemId, traitId, icon }) => {
+      const ddItem = dd.items[itemId];
+      const imgFile = ddItem?.image?.full ?? "";
+      return {
+        id: itemId,
+        name: ddItem?.name || tNow("tb.emblemName", { trait: traits[traitId].name }),
+        traitId,
+        imageUrl: imgFile
+          ? hexAssetUrl(dd.version, "tft-item", imgFile)
+          : metatftIconUrl("items", icon) ?? "",
+        description:
+          dd.itemDescs?.[itemId] || (ddItem?.description ? stripTags(ddItem.description) : undefined),
+      };
+    });
     emblems.sort((a, b) => a.name.localeCompare(b.name, locale));
 
     // 4. Build playable champions (cost 1..5, excluding 7-cost units Baron/Rakan/Smeech/Sona)
@@ -451,6 +451,10 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
       championById,
       traits,
       emblems,
+      // Filled from cache here, or later by loadTeamBuilderEmblemFit: 22 more requests would
+      // otherwise hold the tab on its loading screen for another round trip.
+      emblemFit: readCachedEmblemFit(),
+      traitPower,
       collabSets,
       defaultExcludedIds,
       codeToChampionId,
@@ -466,6 +470,30 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
   });
 
   return cachedDatasetPromise;
+}
+
+let cachedFitPromise: Promise<TeamBuilderDataset> | null = null;
+let cachedFitBase: TeamBuilderDataset | null = null;
+
+/**
+ * The dataset with emblem holder stats filled in. Resolves to `base` itself when it already has
+ * them (from cache), so callers can compare identities to skip a needless refresh.
+ */
+export function loadTeamBuilderEmblemFit(base: TeamBuilderDataset): Promise<TeamBuilderDataset> {
+  if (base.emblemFit) return Promise.resolve(base);
+  if (cachedFitPromise && cachedFitBase === base) return cachedFitPromise;
+  cachedFitBase = base;
+  cachedFitPromise = loadEmblemFit(base.emblems).then((emblemFit) => ({ ...base, emblemFit }));
+  return cachedFitPromise;
+}
+
+/** Warm both loads in the background so the Team Builder tab opens on cached data. */
+export function prefetchTeamBuilderDataset(): void {
+  loadTeamBuilderDataset()
+    .then((ds) => loadTeamBuilderEmblemFit(ds))
+    .catch(() => {
+      // The tab retries and shows the error itself.
+    });
 }
 
 export function encodeTeamPlannerCode(

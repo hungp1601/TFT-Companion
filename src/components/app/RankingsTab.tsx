@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n";
 import { handleTabKeyDown } from "./handleTabKeyDown";
-import { IconGrid, IconHexagon, IconSword, IconUsers } from "../icons";
+import { IconChampion, IconGrid, IconHexagon, IconSword, IconUsers } from "../icons";
 import { MetaAugmentsPanel } from "../MetaAugmentsPanel";
 import { MetaCompsPanel } from "../MetaCompsPanel";
 import { MetaItemsPanel } from "../MetaItemsPanel";
 import { MetaTraitsPanel } from "../MetaTraitsPanel";
+import { MetaUnitsPanel } from "../MetaUnitsPanel";
 
 const sections = [
   { id: "comps", Icon: IconUsers, Panel: MetaCompsPanel },
   { id: "items", Icon: IconSword, Panel: MetaItemsPanel },
   { id: "augments", Icon: IconHexagon, Panel: MetaAugmentsPanel },
+  { id: "units", Icon: IconChampion, Panel: MetaUnitsPanel },
   { id: "traits", Icon: IconGrid, Panel: MetaTraitsPanel },
 ] as const;
 

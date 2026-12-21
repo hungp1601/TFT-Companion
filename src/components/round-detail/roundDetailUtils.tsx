@@ -130,6 +130,11 @@ export function normalizedResult(r: MatchRoundRecord): string {
   return r.result;
 }
 
+/** A round fought against another player (not PvE / carousel). */
+export function isPvpResult(res: string): boolean {
+  return res !== "PVE" && res !== "CAROUSEL";
+}
+
 export function effectiveOpponent(r: MatchRoundRecord): string {
   const res = normalizedResult(r);
   if (res === "PVE" || res === "CAROUSEL") return "";

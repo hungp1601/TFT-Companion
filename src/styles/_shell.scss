@@ -482,55 +482,6 @@
   border-color: var(--status-danger-border);
   &:hover { background: var(--status-danger-soft); }
 }
-.hex-today-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  padding: 13px 16px;
-  margin-bottom: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface-subtle);
-  border: 1px solid var(--border-default);
-}
-.hex-today-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: var(--text-base);
-}
-.hex-today-title {
-  font-size: var(--text-base);
-  font-weight: 700;
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.hex-today-stat {
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  strong { color: var(--text-primary); font-size: var(--text-md); }
-}
-.hex-today-muted { color: var(--text-muted); }
-.hex-today-pills {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.hex-today-place-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
 
 .hex-profile-pane, .hex-settings-pane {
   h1 { margin: 0; font-size: 22px; letter-spacing: -0.025em; }

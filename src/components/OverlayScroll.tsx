@@ -11,7 +11,10 @@ import { isMacOverlayWindow } from "../utils/tauri";
  * drawn the same way. Everywhere else (dashboard, Windows) it is a plain div with the
  * given class, scrolled natively.
  */
-const GLIDE_MS = 130;
+// Each wheel batch retargets an ease-out glide: it starts at speed and settles, so batches
+// that arrive ~10 times a second chain into one continuous motion instead of steps.
+const GLIDE_MS = 240;
+const GLIDE_EASE = "cubic-bezier(0.22, 0.61, 0.36, 1)";
 const MIN_THUMB = 24;
 
 interface Controller {
@@ -65,11 +68,20 @@ function GlideScroll({ className, children }: { className: string; children: Rea
       thumb.style.height = `${thumbH}px`;
     };
 
+    let lastX = -1;
+    let lastY = -1;
     const apply = () => {
       x = Math.min(maxX, Math.max(0, x));
       y = Math.min(maxY, Math.max(0, y));
-      // Stays put while the box itself would scroll: a sticky table header counters the move.
-      outer.style.setProperty("--hex-oscroll-y", `${y}px`);
+      if (x === lastX && y === lastY) return;
+      lastX = x;
+      lastY = y;
+      // Sticky table headers cannot stick in a box that never scrolls: move them back by the
+      // same amount. Set on the cells themselves; an inherited custom property on the box
+      // would restyle the whole list on every wheel batch.
+      for (const th of inner.querySelectorAll<HTMLElement>("thead th")) {
+        th.style.transform = `translate3d(0, ${y}px, 0)`;
+      }
       inner.style.transform = `translate3d(${-x}px, ${-y}px, 0)`;
       const top = maxY > 0 ? (y / maxY) * (trackH - thumbH) : 0;
       // The thumb lives in the box, which does not move, so place it in box coordinates.
@@ -89,6 +101,17 @@ function GlideScroll({ className, children }: { className: string; children: Rea
       return false;
     };
 
+    // Wheel events are summed and applied once per frame: one transition retarget per drawn
+    // frame instead of one per event.
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        apply();
+      });
+    };
+
     const onWheel = (e: WheelEvent) => {
       if (e.defaultPrevented || e.ctrlKey) return;
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? outer.clientHeight : 1;
@@ -101,9 +124,10 @@ function GlideScroll({ className, children }: { className: string; children: Rea
       }
       if (!maxY && !maxX) return;
       e.preventDefault();
-      x += dx;
-      y += dy;
-      apply();
+      // Clamp now, so piling up past an edge does not stall the next wheel the other way.
+      x = Math.min(maxX, Math.max(0, x + dx));
+      y = Math.min(maxY, Math.max(0, y + dy));
+      schedule();
     };
 
     // Focus moves and scrollIntoView can still scroll the clipped box natively: fold that
@@ -130,7 +154,7 @@ function GlideScroll({ className, children }: { className: string; children: Rea
       if (!drag || e.pointerId !== drag.id) return;
       const free = trackH - thumbH;
       y = drag.startPos + (free > 0 ? ((e.clientY - drag.startY) * maxY) / free : 0);
-      apply();
+      schedule();
     };
     const onThumbUp = (e: PointerEvent) => {
       if (!drag || e.pointerId !== drag.id) return;
@@ -153,6 +177,7 @@ function GlideScroll({ className, children }: { className: string; children: Rea
 
     const ro = new ResizeObserver(() => {
       measure();
+      lastY = -1; // the thumb's size and track changed even if the offset did not
       apply();
     });
     ro.observe(outer);
@@ -167,6 +192,7 @@ function GlideScroll({ className, children }: { className: string; children: Rea
     thumb.addEventListener("pointerup", onThumbUp);
     thumb.addEventListener("pointercancel", onThumbUp);
     return () => {
+      cancelAnimationFrame(frame);
       ro.disconnect();
       controllers.delete(outer);
       outer.removeEventListener("wheel", onWheel);
@@ -179,7 +205,7 @@ function GlideScroll({ className, children }: { className: string; children: Rea
   }, []);
 
   return (
-    <div ref={outerRef} className={`${className} hex-oscroll`} style={{ ["--hex-oscroll-ms" as string]: `${GLIDE_MS}ms` }}>
+    <div ref={outerRef} className={`${className} hex-oscroll`} style={{ ["--hex-oscroll-ms" as string]: `${GLIDE_MS}ms`, ["--hex-oscroll-ease" as string]: GLIDE_EASE }}>
       <div ref={innerRef} className="hex-oscroll-inner">
         {children}
       </div>

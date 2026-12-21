@@ -5,6 +5,11 @@ import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { IconReset } from "./icons";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
+import { IconSelect } from "./IconSelect";
+import { IconActivity, IconGrid, IconLevelUp, IconRankings, IconRefresh, IconUsers } from "./icons";
+import { usePersistentState } from "../hooks/usePersistentState";
+import { MetaSampleFilter } from "./meta-comps/MetaSampleFilter";
+import { useMetaSample } from "./meta-comps/metaSample";
 import { compKey, setPinnedComp, usePinnedCompKey } from "./meta-comps/compPin";
 import { MetaCompRow } from "./meta-comps/MetaCompRow";
 import {
@@ -43,16 +48,23 @@ export function MetaCompsPanel({
 }) {
   const { t, tx } = useI18n();
   const { rows: comps, loadState, syncing, refresh, status } = useMetaRows("comps", compact ? 8 : 100);
+  const { syncing: sampleSyncing } = useMetaSample();
   const assets = useDDragonAssets();
   const gamePatch = useMetaGamePatch();
   const pinnedKey = usePinnedCompKey();
   const [filter, setFilter] = useState(() => (overlayMode ? savedOverlayCompsFilter : ""));
-  const [tierFilter, setTierFilter] = useState<"ALL" | "S" | "A" | "B" | "C">("ALL");
-  const [playstyleFilter, setPlaystyleFilter] = useState<
+  // Rankings-page filters are remembered across restarts; overlay/compact lists keep their defaults.
+  const saveKey = (name: string) => (overlayMode || compact ? null : `rankings.comps.${name}`);
+  const [tierFilter, setTierFilter] = usePersistentState<"ALL" | "S" | "A" | "B" | "C">(
+    saveKey("tier"), "ALL", (v) => (["ALL", "S", "A", "B", "C"] as unknown[]).includes(v)
+  );
+  const [playstyleFilter, setPlaystyleFilter] = usePersistentState<
     "ALL" | "FAST8" | "FAST9" | "REROLL" | "STANDARD"
-  >("ALL");
-  const [hideSituational, setHideSituational] = useState(true);
-  const [sortBy, setSortBy] = useState<"avg" | "games">("avg");
+  >(saveKey("playstyle"), "ALL", (v) => (["ALL", "FAST8", "FAST9", "REROLL", "STANDARD"] as unknown[]).includes(v));
+  const [hideSituational, setHideSituational] = usePersistentState(
+    saveKey("hideSituational"), true, (v) => typeof v === "boolean"
+  );
+  const [sortBy, setSortBy] = usePersistentState<"avg" | "games">(saveKey("sort"), "avg", (v) => (["avg", "games"] as unknown[]).includes(v));
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
@@ -158,7 +170,7 @@ export function MetaCompsPanel({
         search={filter}
         onSearch={updateSearch}
         onRefresh={refresh}
-        syncing={syncing}
+        syncing={syncing || sampleSyncing}
         status={status}
         preview={loadState === "preview" && !overlayMode}
         overlay={overlayMode ? { drag, onClose } : undefined}
@@ -181,18 +193,18 @@ export function MetaCompsPanel({
             ))}
           </div>
 
-          <select
-            className="hex-filter-select"
+          <IconSelect
             value={playstyleFilter}
-            onChange={(e) => setPlaystyleFilter(e.target.value as typeof playstyleFilter)}
-            aria-label={t("comps.playstyleLabel")}
-          >
-            <option value="ALL">{t("comps.playstyleAll")}</option>
-            <option value="FAST8">Fast 8</option>
-            <option value="FAST9">Fast 9</option>
-            <option value="REROLL">{t("comps.playstyleReroll")}</option>
-            <option value="STANDARD">{tx("Tiêu chuẩn", "Standard")}</option>
-          </select>
+            onChange={setPlaystyleFilter}
+            ariaLabel={t("comps.playstyleLabel")}
+            options={[
+              { value: "ALL", label: t("comps.playstyleAll"), icon: <IconGrid size={14} /> },
+              { value: "FAST8", label: "Fast 8", icon: <IconLevelUp size={14} /> },
+              { value: "FAST9", label: "Fast 9", icon: <IconLevelUp size={14} /> },
+              { value: "REROLL", label: t("comps.playstyleReroll"), icon: <IconRefresh size={14} /> },
+              { value: "STANDARD", label: tx("Tiêu chuẩn", "Standard"), icon: <IconActivity size={14} /> },
+            ]}
+          />
 
           <button
             type="button"
@@ -204,15 +216,17 @@ export function MetaCompsPanel({
             {t("comps.hideSituational")}
           </button>
 
-          <select
-            className="hex-filter-select"
+          <IconSelect
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            aria-label={t("comps.sortLabel")}
-          >
-            <option value="avg">{t("comps.sortAvg")}</option>
-            <option value="games">{t("comps.sortGames")}</option>
-          </select>
+            onChange={setSortBy}
+            ariaLabel={t("comps.sortLabel")}
+            options={[
+              { value: "avg", label: t("comps.sortAvg"), icon: <IconRankings size={14} /> },
+              { value: "games", label: t("comps.sortGames"), icon: <IconUsers size={14} /> },
+            ]}
+          />
+
+          {!overlayMode && <MetaSampleFilter />}
 
           {(visibleComps.length > 0 || overlayMode) && (filter ||
             tierFilter !== "ALL" ||

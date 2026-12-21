@@ -9,6 +9,7 @@ import type { MetaComp } from "../meta-comps/metaCompsUtils";
 
 export const STAGE_TIPS_KEY = "hexforge_stage_tips";
 export const STREAK_TIPS_KEY = "hexforge_streak_tips";
+export const SHOP_MARKERS_KEY = "hexforge_shop_markers";
 
 const PREVIEW_EVENT = "hexforge-tips-preview";
 const PREVIEW_MS = 6000;
@@ -34,7 +35,10 @@ export const INGAME_GUIDE_KEY = "hexforge_ingame_guide";
 /** Written by any window (Settings in the main window too); the overlay hears it as a storage event. */
 const PREVIEW_STORAGE_KEY = "hexforge_tips_preview";
 
-/** Show sample reminders for a few seconds, whatever the round, in every window. */
+/**
+ * Show sample reminders for a few seconds, whatever the round, in every window.
+ * The overlay is hidden while the dashboard is open, so Settings shows its own copy too.
+ */
 export function previewHudTips() {
   try { localStorage.setItem(PREVIEW_STORAGE_KEY, String(Date.now())); } catch { /* local only */ }
   window.dispatchEvent(new Event(PREVIEW_EVENT));
@@ -63,8 +67,35 @@ function usePreview() {
   return on;
 }
 
-function LevelLine({ comp, live, preview }: { comp: MetaComp; live: StageContext | null; preview: boolean }) {
+const SAMPLE_STREAK: Streak = { kind: "win", count: 4 };
+const SAMPLE_STREAK_STAGE = "2-6";
+
+function StreakLine({ streak, stage, hp }: { streak: Streak; stage: string; hp: number | null | undefined }) {
   const { t } = useI18n();
+  return <Tip kind={streak.kind} icon={<IconFlame size={18} />}
+    title={t(`streak.${streak.kind}`, { n: streak.count, gold: streakGold(streak.count) })}
+    hint={t(`streak.${streakHint(streak, stage, hp ?? null)}.hint`, { hp: hp ?? "" })} />;
+}
+
+function LevelTipCard({ tip }: { tip: LevelTip }) {
+  const { t } = useI18n();
+  const vars = { level: tip.level, stage: tip.stage };
+  return <Tip kind={tip.kind} icon={<IconLevelUp size={18} />} title={t(`levelTip.${tip.kind}`, vars)} hint={t(`levelTip.${tip.kind}.hint`, vars)} />;
+}
+
+/** Settings' copy of the preview: the same cards, inline, for the reminders that are switched on. */
+export function HudTipsSample({ level, streak }: { level: boolean; streak: boolean }) {
+  const preview = usePreview();
+  if (!preview || (!level && !streak)) return null;
+  return (
+    <div className="hex-hud-tips hex-hud-tips-sample">
+      {level && <LevelTipCard tip={{ kind: "now", level: 7, stage: "4-1" }} />}
+      {streak && <StreakLine streak={SAMPLE_STREAK} stage={SAMPLE_STREAK_STAGE} hp={null} />}
+    </div>
+  );
+}
+
+function LevelLine({ comp, live, preview }: { comp: MetaComp; live: StageContext | null; preview: boolean }) {
   const { details } = useCompDetails(comp.cluster_id);
   const levels = details?.levels ?? [];
   const sample = levels.length ? { kind: "now" as const, level: levels[0].level, stage: `${levels[0].stage}-${levels[0].round}` } : undefined;
@@ -73,8 +104,7 @@ function LevelLine({ comp, live, preview }: { comp: MetaComp; live: StageContext
   const fresh = useShowOnce(liveTip ? `level-${comp.cluster_id}-${liveTip.level}-${liveTip.kind}` : null);
   const tip: LevelTip | undefined = preview ? sample : fresh ? liveTip : undefined;
   if (!tip) return null;
-  const vars = { level: tip.level, stage: tip.stage };
-  return <Tip kind={tip.kind} icon={<IconLevelUp size={18} />} title={t(`levelTip.${tip.kind}`, vars)} hint={t(`levelTip.${tip.kind}.hint`, vars)} />;
+  return <LevelTipCard tip={tip} />;
 }
 
 function Tip({ kind, icon, title, hint }: { kind: string; icon: React.ReactNode; title: string; hint: string }) {
@@ -94,7 +124,6 @@ function Tip({ kind, icon, title, hint }: { kind: string; icon: React.ReactNode;
  * and on 2-6 / 3-6 a 3+ win or loss streak with the gold it pays and what to do about it.
  */
 export function HudTips({ comp }: { comp?: MetaComp }) {
-  const { t } = useI18n();
   const live = useStageContext();
   const preview = usePreview();
   const [guide] = usePreference(INGAME_GUIDE_KEY);
@@ -104,17 +133,13 @@ export function HudTips({ comp }: { comp?: MetaComp }) {
   const streakTips = guide && streakTipsPref;
   const liveStreak = streakTip(live);
   const freshStreak = useShowOnce(liveStreak && live ? `streak-${live.stage}-${liveStreak.kind}` : null);
-  const streak: Streak | undefined = preview ? { kind: "win", count: 4 } : freshStreak ? liveStreak : undefined;
-  const streakStage = preview ? "2-6" : live?.stage ?? "";
+  const streak: Streak | undefined = preview ? SAMPLE_STREAK : freshStreak ? liveStreak : undefined;
+  const streakStage = preview ? SAMPLE_STREAK_STAGE : live?.stage ?? "";
   const streakHp = preview ? null : live?.hp;
   return (
     <div className="hex-hud-tips">
       {comp && (stageTips || preview) && <LevelLine comp={comp} live={live} preview={preview} />}
-      {streak && (streakTips || preview) && (
-        <Tip kind={streak.kind} icon={<IconFlame size={18} />}
-          title={t(`streak.${streak.kind}`, { n: streak.count, gold: streakGold(streak.count) })}
-          hint={t(`streak.${streakHint(streak, streakStage, streakHp)}.hint`, { hp: streakHp ?? "" })} />
-      )}
+      {streak && (streakTips || preview) && <StreakLine streak={streak} stage={streakStage} hp={streakHp} />}
     </div>
   );
 }

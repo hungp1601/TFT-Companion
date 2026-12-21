@@ -9,6 +9,7 @@ import {
   SwapSuggestion,
 } from "../../utils/teamBuilderSolver";
 import { IconCheck, IconCopy, IconRoute, roleLabel } from "./teamBuilderControls";
+import { EmblemHolderBadge } from "./EmblemHolderBadge";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
 import { TraitChip, traitTooltipData, useTraitMeta } from "../TraitChip";
 import { useDDragonAssets } from "../meta-comps/metaCompsUtils";
@@ -346,6 +347,10 @@ export function TeamBuilderResults({
                                       🔒
                                     </span>
                                   )}
+                                  <EmblemHolderBadge
+                                    dataset={dataset}
+                                    holders={team.emblemHolders.filter((h) => h.unitId === u.id)}
+                                  />
                                 </div>
                                 <span className="tb-unit-name" title={u.name}>{u.name}</span>
                               </div>

@@ -17,7 +17,6 @@ import {
   matchSessionsToMatches,
   type MatchUnit,
   MatchUnitsRow,
-  placementColor,
   queueCategory,
   type QueueFilter,
   sortMatchUnits,
@@ -25,6 +24,8 @@ import {
   TraitStrip,
 } from "./match-history/matchHistoryUtils";
 import { MatchScoreboardPanel } from "./match-history/MatchScoreboardPanel";
+import { PlacementBadge } from "./PlacementBadge";
+import { isPvpResult, normalizedResult } from "./round-detail/roundDetailUtils";
 
 interface MatchHistoryProps {
   matches?: DetailedMatch[] | null;
@@ -236,40 +237,10 @@ export function MatchHistory({
 
   const handleCopy = (m: DetailedMatch) => handleCopyUnits(m.match_id, m.units);
 
-  const {
-    todayMatches,
-    todayCount,
-    todayAvg,
-    todayTop4,
-    todayLpDelta,
-    hasTodayLp,
-    rankedCount,
-    normalCount,
-    doubleUpCount,
-  } = useMemo(() => {
+  const { todayCount, rankedCount, normalCount, doubleUpCount } = useMemo(() => {
     const list = matches ?? [];
-    const today = list.filter((m) => isMatchToday(m.game_datetime));
-    const count = today.length;
-    const avg =
-      count > 0
-        ? (today.reduce((acc, m) => acc + m.placement, 0) / count).toFixed(2)
-        : "—";
-    const top4 =
-      count > 0
-        ? Math.round((today.filter((m) => m.placement <= 4).length / count) * 100)
-        : 0;
-    const lpDelta = today.reduce(
-      (acc, m) => acc + (typeof m.lp_delta === "number" ? m.lp_delta : 0),
-      0
-    );
-    const hasLp = today.some((m) => typeof m.lp_delta === "number" && m.lp_delta !== 0);
     return {
-      todayMatches: today,
-      todayCount: count,
-      todayAvg: avg,
-      todayTop4: top4,
-      todayLpDelta: lpDelta,
-      hasTodayLp: hasLp,
+      todayCount: list.filter((m) => isMatchToday(m.game_datetime)).length,
       rankedCount: list.filter((m) => m.queue_id === 1100).length,
       normalCount: list.filter((m) => m.queue_id === 1090).length,
       doubleUpCount: list.filter((m) => m.queue_id === 1160).length,
@@ -289,6 +260,25 @@ export function MatchHistory({
         sortedUnits: sortMatchUnits(m.units, assets),
       }));
   }, [matches, queueFilter, assets]);
+
+  // Summary of exactly the games the filter shows.
+  const filterStats = useMemo(() => {
+    const list = filteredMatches.map((f) => f.match);
+    const count = list.length;
+    if (count === 0) return null;
+    const top4 = list.filter((m) => m.placement <= 4).length;
+    const wins = list.filter((m) => m.placement === 1).length;
+    const lpGames = list.filter((m) => typeof m.lp_delta === "number");
+    return {
+      count,
+      avg: (list.reduce((acc, m) => acc + m.placement, 0) / count).toFixed(2),
+      top4,
+      top4Pct: Math.round((top4 / count) * 1000) / 10,
+      wins,
+      winPct: Math.round((wins / count) * 1000) / 10,
+      lp: lpGames.length > 0 ? lpGames.reduce((acc, m) => acc + (m.lp_delta as number), 0) : null,
+    };
+  }, [filteredMatches]);
 
   const refreshButton = onRefresh ? (
     <button
@@ -336,48 +326,6 @@ export function MatchHistory({
 
   return (
     <div className="hex-widget hex-hud-interactive">
-      {/* Today's Session Summary Strip */}
-      <div className="hex-today-strip">
-        <div className="hex-today-left">
-          <span className="hex-today-title">{t("profile.todayTitle")}</span>
-          {todayCount === 0 ? (
-            <span className="hex-today-muted">{t("profile.todayEmpty")}</span>
-          ) : (
-            <>
-              <span className="hex-today-stat">
-                {t("profile.todayAvg")}: <strong>{todayAvg}</strong>
-              </span>
-              <span className="hex-today-stat">
-                {t("profile.todayTop4")}: <strong>{todayTop4}%</strong>
-              </span>
-              {hasTodayLp && (
-                <span
-                  className={`hex-lp-delta ${
-                    todayLpDelta >= 0 ? "hex-lp-pos" : "hex-lp-neg"
-                  }`}
-                >
-                  {todayLpDelta > 0 ? `+${todayLpDelta}` : todayLpDelta} {t("profile.lpUnit")}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-        {todayCount > 0 && (
-          <div className="hex-today-pills">
-            {todayMatches.slice(0, 12).map((m) => (
-              <span
-                key={m.match_id}
-                className="hex-today-place-pill"
-                style={{ background: placementColor(m.placement), color: "var(--ink-on-badge)" }}
-                title={`#${m.placement}${m.lp_delta ? ` (${m.lp_delta > 0 ? "+" : ""}${m.lp_delta} LP)` : ""}`}
-              >
-                {m.placement}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-
       <div className="hex-match-header-row">
         <div className="hex-widget-header">{t("profile.matchHistory")}</div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -424,6 +372,35 @@ export function MatchHistory({
         </div>
       </div>
 
+      {filterStats && (
+        <div className="hex-widget-row hex-match-stats">
+          <StatCard label={t("stats.games")} value={filterStats.count} />
+          <StatCard label={t("stats.avg")} value={filterStats.avg} />
+          <StatCard label={t("stats.top4Rate")} value={`${filterStats.top4Pct}%`} detail={filterStats.top4} />
+          <StatCard label={t("stats.winRate")} value={`${filterStats.winPct}%`} detail={filterStats.wins} />
+          {filterStats.lp !== null && (
+            <StatCard
+              label={t("profile.lpUnit")}
+              value={filterStats.lp > 0 ? `+${filterStats.lp}` : filterStats.lp}
+              tone={filterStats.lp >= 0 ? "pos" : "neg"}
+            />
+          )}
+          <div className="hex-recent-games" aria-label={t("chart.lastGames", { count: Math.min(20, filterStats.count) })}>
+            {filteredMatches.slice(0, 20).map(({ match: m }) => (
+              <PlacementBadge
+                key={m.match_id}
+                placement={m.placement}
+                title={`#${m.placement} · ${new Date(
+                  m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime
+                ).toLocaleDateString()}${
+                  typeof m.lp_delta === "number" ? ` · ${m.lp_delta > 0 ? "+" : ""}${m.lp_delta} LP` : ""
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="hex-match-list">
         {filteredMatches.length === 0 && (
           <div className="hex-empty-state">{t("profile.noMatches")}</div>
@@ -451,12 +428,7 @@ export function MatchHistory({
               <div className={`hex-match-card ${isScoreboardOpen ? "hex-match-card-expanded" : ""}`}>
                 <div className="hex-match-meta-col">
                   <div className="hex-match-top-line">
-                    <span
-                      className="hex-placement-badge"
-                      style={{ background: placementColor(m.placement), color: "var(--ink-on-badge)" }}
-                    >
-                      #{m.placement}
-                    </span>
+                    <PlacementBadge placement={m.placement} variant="pill" />
                     {typeof m.lp_delta === "number" && m.lp_delta !== 0 && (
                       <span
                         className={`hex-lp-delta ${
@@ -554,7 +526,7 @@ export function MatchHistory({
                       title={t("match.roundsTabTitle")}
                     >
                       <IconActivity size={14} />
-                      <span>Round Tracker{matchedSession ? ` (${matchedSession.rounds.length}R)` : ""}</span>
+                      <span>Round Tracker{matchedSession ? ` (${matchedSession.rounds.filter((r) => isPvpResult(normalizedResult(r))).length}R)` : ""}</span>
                     </button>
                   </div>
 
@@ -590,6 +562,29 @@ export function MatchHistory({
             {loadingMore ? <div className="hex-loading-pulse" /> : null}
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: string | number;
+  /** Raw count behind a percentage, e.g. 105 for "Top 4 60.7%". */
+  detail?: number;
+  tone?: "pos" | "neg";
+}) {
+  return (
+    <div className="hex-stat-card">
+      <div className={`hex-stat-value ${tone ? `hex-stat-value-${tone}` : ""}`}>{value}</div>
+      <div className="hex-stat-label">
+        {label}
+        {detail != null && <span className="hex-stat-detail"> · {detail}</span>}
       </div>
     </div>
   );

@@ -83,3 +83,18 @@ fn latest_metatft_patch_picks_newest_b_patch() {
     assert_eq!(latest_metatft_patch(raw).as_deref(), Some("19.10"));
     assert_eq!(latest_metatft_patch(r#"{"results":[]}"#), None);
 }
+
+#[test]
+fn meta_sample_filter_round_trips_and_sanitizes() {
+    let f = MetaSampleFilter::parse("master|7");
+    assert_eq!(f, MetaSampleFilter { rank: "MASTER".into(), days: 7 });
+    assert_eq!(f.rank_param(), "MASTER,GRANDMASTER,CHALLENGER");
+    assert_eq!(MetaSampleFilter::parse(&f.encode()), f);
+    assert_eq!(MetaSampleFilter::parse("WOOD|30"), MetaSampleFilter::default());
+    assert_eq!(MetaSampleFilter::parse(""), MetaSampleFilter::default());
+    assert_eq!(
+        MetaSampleFilter::default().query(),
+        "&patch=current&days=3&rank=DIAMOND,MASTER,GRANDMASTER,CHALLENGER&permit_filter_adjustment=true"
+    );
+    assert_eq!(MetaSampleFilter::sanitized("iron", 1).rank_param().split(',').count(), 10);
+}

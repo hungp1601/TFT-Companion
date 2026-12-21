@@ -8,6 +8,7 @@ import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useTheme } from "./hooks/useTheme";
 import { tNow } from "./i18n";
 import { isTeamBuilderEnabled } from "./config/features";
+import { prefetchTeamBuilderDataset } from "./data/teamBuilderData";
 import {
   FOLLOWED_LS_KEY,
   isTauri,
@@ -47,6 +48,18 @@ function App() {
   const tftState = useTftWatcher(inTauri && labelReady && !isOverlay);
   const updateInfo = useAppUpdater(labelReady && !isOverlay);
   const wasInGameRef = useRef(false);
+
+  // Team Builder needs ~30 requests on first open; fetch them while the user is on another tab.
+  useEffect(() => {
+    if (!labelReady || !isTeamBuilderEnabled()) return;
+    const start = () => prefetchTeamBuilderDataset();
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(start, { timeout: 3000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(start, 1500);
+    return () => window.clearTimeout(id);
+  }, [labelReady]);
 
   useEffect(() => {
     wasInGameRef.current = false;

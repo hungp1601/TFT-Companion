@@ -1232,6 +1232,39 @@
   border: 1px solid var(--border-strong);
   color: var(--status-warn);
 }
+.tb-unit-emblem {
+  position: absolute;
+  bottom: -5px;
+  right: -5px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--text-xs);
+  color: var(--accent);
+  background: var(--bg-overlay-panel);
+  border: 1px solid var(--accent);
+  img {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+}
+.tb-unit-emblem-n {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+  color: var(--bg-canvas);
+  background: var(--accent);
+}
 .tb-unit-collab-ring { box-shadow: 0 0 0 2px var(--accent); }
 .tb-unit-name {
   font-size: var(--text-sm);

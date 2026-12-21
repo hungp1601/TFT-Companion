@@ -21,6 +21,36 @@ pub async fn sync_meta_data(
     Ok(crate::meta_data::sync_all_meta_data(&state.db).await)
 }
 
+/// Rank floor + day window the cached meta stats are drawn from.
+#[tauri::command]
+pub fn get_meta_sample_filter(
+    state: State<'_, AppState>,
+) -> Result<crate::meta_data::MetaSampleFilter, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(crate::meta_data::MetaSampleFilter::load(&conn))
+}
+
+/// Save a new rank/day sample and resync comps + items with it. Every window listening for
+/// `meta-data-synced` (Rankings tabs, overlay drawers) reloads from the fresh cache.
+#[tauri::command]
+pub async fn set_meta_sample_filter(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    rank: String,
+    days: u32,
+) -> Result<crate::meta_data::SyncMetaResult, String> {
+    use tauri::Emitter;
+    let filter = crate::meta_data::MetaSampleFilter::sanitized(&rank, days);
+    hlog!("Command: set_meta_sample_filter {}", filter.encode());
+    {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        filter.save(&conn).map_err(|e| e.to_string())?;
+    }
+    let res = crate::meta_data::sync_all_meta_data(&state.db).await;
+    let _ = app.emit("meta-data-synced", &res);
+    Ok(res)
+}
+
 /// In-game TFT patch of the cached meta stats (e.g. "19.1c"); `None` before the first sync.
 #[tauri::command]
 pub fn get_meta_game_patch(state: State<'_, AppState>) -> Result<Option<String>, String> {

@@ -5,6 +5,7 @@ import { hexAssetUrl } from "./MetaCompsPanel";
 import { IconClose, IconRecord, IconRefresh } from "./icons";
 import { rankTierColor } from "../styles/colorTokens";
 import { OverlayScroll } from "./OverlayScroll";
+import { copyTextToClipboard } from "./meta-comps/metaCompsUtils";
 
 export interface LobbyPlayerProfile {
   riot_id: string;
@@ -108,6 +109,18 @@ export function LobbyOverlayPanel({
   onClose: () => void;
 }) {
   const { t, tx } = useI18n();
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
+  // Copy "Name#TAG", the form the Riot client and the player search accept.
+  const copyName = async (p: LobbyPlayerProfile) => {
+    if (!(await copyTextToClipboard(riotIdOf(p)))) return;
+    setCopiedId(p.riot_id);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedId(null), 1500);
+  };
   const unranked = tx("Chưa xếp hạng", "Unranked");
   const drag = useDraggable(true, { x: 14, y: 52 });
   const [data, setData] = useState<LobbyScoutResult | null>(() => cachedLobbyResult);
@@ -308,15 +321,24 @@ export function LobbyOverlayPanel({
                             />
                           )}
                         </span>
-                        <div className="hex-lobby-name-wrap">
-                          <span className="hex-lobby-name" title={p.riot_id || p.game_name}>
+                        <button
+                          type="button"
+                          className="hex-lobby-name-wrap"
+                          title={t("lobby.copyName", { name: riotIdOf(p) })}
+                          onClick={() => void copyName(p)}
+                        >
+                          <span className="hex-lobby-name">
                             <span>{p.game_name}</span>
                             {p.is_self && <span className="hex-lobby-self-tag">{t("lobby.you")}</span>}
                           </span>
-                          {p.tag_line && (
-                            <span className="hex-lobby-tag" title={`#${p.tag_line}`}>#{p.tag_line}</span>
+                          {copiedId === p.riot_id ? (
+                            <span className="hex-lobby-tag hex-lobby-tag-copied" role="status">
+                              {t("action.copied")}
+                            </span>
+                          ) : (
+                            p.tag_line && <span className="hex-lobby-tag">#{p.tag_line}</span>
                           )}
-                        </div>
+                        </button>
                       </div>
                     </td>
                     <td>
@@ -435,4 +457,8 @@ export function LobbyOverlayPanel({
       )}
     </section>
   );
+}
+
+function riotIdOf(p: LobbyPlayerProfile): string {
+  return p.tag_line ? `${p.game_name}#${p.tag_line}` : p.riot_id || p.game_name;
 }

@@ -68,7 +68,7 @@ export function MatchRoundAugmentOverview({
   return (
     <div className="rh-aug-overview" role="group" aria-label={t("aug.augmentRounds")}>
       <span className="rh-aug-overview-label">
-        <IconAugment size={12} />
+        <IconAugment size={14} />
         <span>{t("aug.augmentsPicked")}</span>
       </span>
       {items.map(({ stage, idx, aug }) => {
@@ -93,7 +93,7 @@ export function MatchRoundAugmentOverview({
             <AugmentIconBadge
               iconUrl={aug.pickedIcon}
               rarity={aug.rarity}
-              size="sm"
+              size="md"
               alt={aug.pickedDisplayName ?? ""}
             />
             <span className={aug.pickedDisplayName ? "rh-aug-jump-name" : "rh-aug-jump-unpicked"}>

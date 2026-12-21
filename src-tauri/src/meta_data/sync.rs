@@ -10,7 +10,7 @@ use super::parsers::{
     parse_metatft_items_json, latest_metatft_patch,
 };
 use super::storage::{save_augment_tiers, save_augments_dict, save_meta_comps, save_meta_items};
-use super::{AugmentDictEntry, MetaComp, SyncMetaResult};
+use super::{AugmentDictEntry, MetaComp, MetaSampleFilter, SyncMetaResult};
 
 
 pub const METATFT_COMPS_URL: &str = "https://api-hc.metatft.com/tft-comps-api/comps_data?queue=1100";
@@ -37,10 +37,10 @@ fn meta_sync_client() -> reqwest::Client {
 }
 
 
-async fn fetch_item_popular_units(client: &reqwest::Client, item_name: &str) -> Vec<String> {
+async fn fetch_item_popular_units(client: &reqwest::Client, item_name: &str, sample: &str) -> Vec<String> {
     let url = format!(
-        "https://api-hc.metatft.com/tft-stat-api/item_detail?itemName={}&queue=1100",
-        item_name
+        "https://api-hc.metatft.com/tft-stat-api/item_detail?itemName={}&queue=1100{}",
+        item_name, sample
     );
     let Ok(resp) = client.get(&url).send().await else {
         return vec![];
@@ -87,6 +87,13 @@ async fn fetch_item_popular_units(client: &reqwest::Client, item_name: &str) -> 
 /// then persist to SQLite.
 pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMetaResult {
     let client = meta_sync_client();
+    // Rank floor + day window the user picked in Rankings (MetaTFT's Diamond+, 3 days by default).
+    let sample = conn
+        .lock()
+        .map(|c| MetaSampleFilter::load(&c))
+        .unwrap_or_default()
+        .query();
+    let items_url = format!("{}{}", METATFT_ITEMS_URL, sample);
 
     let mut errors = Vec::new();
     let mut comps_synced = 0usize;
@@ -99,20 +106,17 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
     // Step 1: Fetch MetaTFT comps_data + MetaTFT items + Data Dragon latest version in parallel
     let (comps_res, items_res, ver_res) = tokio::join!(
         client.get(METATFT_COMPS_URL).send(),
-        client.get(METATFT_ITEMS_URL).send(),
+        client.get(&items_url).send(),
         client.get(DDRAGON_VERSIONS_URL).send(),
     );
 
-    // Process MetaTFT comps_data + live comps_stats (patch=current&days=3)
+    // Process MetaTFT comps_data + live comps_stats for the chosen sample
     match comps_res {
         Ok(resp) if resp.status().is_success() => match resp.text().await {
             Ok(body) => match parse_metatft_comps_with_cluster_id(&body) {
                 Ok((set_name, root_cluster_id, mut comps)) => {
                     tft_set = set_name;
-                    let mut stats_url = format!(
-                        "{}?queue=1100&patch=current&days=3",
-                        METATFT_COMPS_STATS_URL
-                    );
+                    let mut stats_url = format!("{}?queue=1100{}", METATFT_COMPS_STATS_URL, sample);
                     if let Some(cid) = root_cluster_id {
                         stats_url.push_str(&format!("&cluster_id={}", cid));
                     }
@@ -232,8 +236,9 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
                             let c = client.clone();
                             let i = *idx;
                             let n = name.clone();
+                            let q = sample.clone();
                             join_set.spawn(async move {
-                                let units = fetch_item_popular_units(&c, &n).await;
+                                let units = fetch_item_popular_units(&c, &n, &q).await;
                                 (i, units)
                             });
                         }

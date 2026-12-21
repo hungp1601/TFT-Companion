@@ -2,13 +2,17 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { CHAMPION_COST_COLORS } from "../styles/colorTokens";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
+import { StatText } from "./StatText";
 import { GameTooltip } from "./GameTooltip";
-import { IconChevronDown } from "./icons";
+import { IconChevronDown, IconLevelUp, IconRankings, IconStar, IconUsers } from "./icons";
+import { IconSelect } from "./IconSelect";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { TraitChip, traitTooltipData } from "./TraitChip";
 import { hexAssetUrl, loadDDragonAssets, useMetaGamePatch, type DDragonAssets } from "./meta-comps/metaCompsUtils";
-
-const TRAIT_STATS_URL = "https://api-hc.metatft.com/tft-stat-api/traits?queue=1100";
+import { MetaSampleFilter } from "./meta-comps/MetaSampleFilter";
+import { useMetaSample, type MetaSample } from "./meta-comps/metaSample";
+import { statApiUrl } from "./meta-comps/unitStats";
+import { usePersistentState } from "../hooks/usePersistentState";
 
 interface TraitTierRow {
   key: string;
@@ -41,21 +45,24 @@ interface RawTraitStats {
   games?: Array<{ count?: number }>;
 }
 
-let cachedStats: Promise<RawTraitStats> | null = null;
+const statsCache = new Map<string, Promise<RawTraitStats>>();
 
-function loadTraitStats(force = false): Promise<RawTraitStats> {
-  if (!cachedStats || force) {
-    cachedStats = fetch(TRAIT_STATS_URL)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<RawTraitStats>;
-      })
-      .catch((e) => {
-        cachedStats = null;
-        throw e;
-      });
-  }
-  return cachedStats;
+/** Trait stats for the shared rank/day sample, cached per sample. */
+function loadTraitStats(sample: MetaSample, force = false): Promise<RawTraitStats> {
+  const url = statApiUrl("traits", sample);
+  const hit = statsCache.get(url);
+  if (hit && !force) return hit;
+  const req = fetch(url)
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json() as Promise<RawTraitStats>;
+    })
+    .catch((e) => {
+      statsCache.delete(url);
+      throw e;
+    });
+  statsCache.set(url, req);
+  return req;
 }
 
 export function MetaTraitsPanel() {
@@ -65,17 +72,20 @@ export function MetaTraitsPanel() {
   const [stats, setStats] = useState<RawTraitStats | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [sortBy, setSortBy] = useState<SortKey>("avg");
-  const [minPlay, setMinPlay] = useState(true);
+  const [typeFilter, setTypeFilter] = usePersistentState<TypeFilter>(
+    "rankings.traits.type", "all", (v) => (["all", "origin", "class", "unique"] as unknown[]).includes(v)
+  );
+  const [sortBy, setSortBy] = usePersistentState<SortKey>("rankings.traits.sort", "avg", (v) => (["avg", "top4", "win", "play"] as unknown[]).includes(v));
+  const [minPlay, setMinPlay] = usePersistentState("rankings.traits.hideRare", true, (v) => typeof v === "boolean");
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const [refresh, setRefresh] = useState(0);
+  const { sample } = useMetaSample();
 
   useEffect(() => {
     let alive = true;
     setLoadState("loading");
-    Promise.all([loadDDragonAssets(), loadTraitStats(refresh > 0)])
+    Promise.all([loadDDragonAssets(), loadTraitStats(sample, refresh > 0)])
       .then(([data, stats]) => {
         if (!alive) return;
         setAssets(data);
@@ -88,7 +98,7 @@ export function MetaTraitsPanel() {
     return () => {
       alive = false;
     };
-  }, [refresh, locale]);
+  }, [refresh, locale, sample]);
 
   const resetFilters = () => {
     setSearch("");
@@ -211,17 +221,18 @@ export function MetaTraitsPanel() {
             </button>
           ))}
         </div>
-        <select
-          className="hex-filter-select"
+        <IconSelect
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortKey)}
-          aria-label={tx("Sắp xếp tộc hệ", "Sort traits")}
-        >
-          <option value="avg">{t("traits.sortAvg")}</option>
-          <option value="top4">{t("traits.sortTop4")}</option>
-          <option value="win">{t("traits.sortWin")}</option>
-          <option value="play">{t("traits.sortPlay")}</option>
-        </select>
+          onChange={setSortBy}
+          ariaLabel={tx("Sắp xếp tộc hệ", "Sort traits")}
+          options={[
+            { value: "avg", label: t("traits.sortAvg"), icon: <IconRankings size={14} /> },
+            { value: "top4", label: t("traits.sortTop4"), icon: <IconLevelUp size={14} /> },
+            { value: "win", label: t("traits.sortWin"), icon: <IconStar size={14} /> },
+            { value: "play", label: t("traits.sortPlay"), icon: <IconUsers size={14} /> },
+          ]}
+        />
+        <MetaSampleFilter />
         <button
           type="button"
           className={`hex-filter-pill ${minPlay ? "active" : ""}`}
@@ -272,18 +283,20 @@ export function MetaTraitsPanel() {
                     >
                       <td>
                         <div className="hex-item-cell">
-                          <TraitChip
-                            iconUrl={info?.icon}
-                            count={r.minUnits}
-                            style={r.style}
-                            tooltip={traitTooltipData({
+                          {/* One hover card for the chip and the name, so the whole label shows it. */}
+                          <GameTooltip
+                            data={traitTooltipData({
                               name,
                               iconUrl: info?.icon,
                               count: r.minUnits,
                               meta,
                             })}
-                          />
-                          <span className="hex-item-name" title={name}>{name}</span>
+                          >
+                            <span className="hex-trait-label">
+                              <TraitChip iconUrl={info?.icon} count={r.minUnits} style={r.style} />
+                              <span className="hex-item-name">{name}</span>
+                            </span>
+                          </GameTooltip>
                           <button
                             type="button"
                             className="hex-trait-toggle"
@@ -341,7 +354,7 @@ export function MetaTraitsPanel() {
                     {open && meta && (
                       <tr className="hex-trait-detail-row">
                         <td colSpan={6}>
-                          {meta.desc && <p className="hex-trait-desc">{meta.desc}</p>}
+                          {meta.desc && <p className="hex-trait-desc"><StatText text={meta.desc} /></p>}
                           <ul className="hex-trait-tier-list">
                             {meta.effects.map((eff, i) => (
                               <li
@@ -359,7 +372,7 @@ export function MetaTraitsPanel() {
                                     meta,
                                   })}
                                 />
-                                <span>{eff.desc?.replace(/^\(\d+\)\s*/, "") || "—"}</span>
+                                <span><StatText text={eff.desc?.replace(/^\(\d+\)\s*/, "") || "—"} /></span>
                               </li>
                             ))}
                           </ul>

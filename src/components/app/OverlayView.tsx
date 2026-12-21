@@ -7,7 +7,7 @@ import { AugmentTierOverlay } from "../AugmentTierOverlay";
 import { LobbyOverlayPanel } from "../LobbyOverlayPanel";
 import { MetaCompsPanel } from "../MetaCompsPanel";
 import { MetaItemsPanel } from "../MetaItemsPanel";
-import { PinnedComp, SHOP_MARKERS_KEY } from "../meta-comps/PinnedComp";
+import { PinnedComp } from "../meta-comps/PinnedComp";
 import { ShopMarkers } from "../meta-comps/ShopMarkers";
 import { useDDragonAssets } from "../meta-comps/metaCompsUtils";
 import { usePreference } from "../../hooks/usePreference";
@@ -19,7 +19,7 @@ import { IconGrid, IconHexagon, IconHome, IconSword, IconUsers } from "../icons"
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
 import { OverlayHint } from "./OverlayHint";
 import { OverlayRecordButton } from "./OverlayRecordButton";
-import { HudTips, INGAME_GUIDE_KEY } from "./HudTips";
+import { HudTips, INGAME_GUIDE_KEY, SHOP_MARKERS_KEY } from "./HudTips";
 
 const drawers = [
   { id: "comps", label: "nav.comps", Icon: IconGrid },

@@ -1,5 +1,6 @@
 import type { BuilderChampion, TeamBuilderDataset } from "../data/teamBuilderData";
 import { rolldownProfile } from "../data/rolldown";
+import { roleBalancePenalty } from "./team-builder/roleBalance";
 import { getCompTier } from "../components/meta-comps/compTier";
 import type { MetaComp } from "../components/meta-comps/metaCompsUtils";
 
@@ -60,12 +61,20 @@ export interface FlexResult {
   tanks: number;
   /** Champions on the board that must be unlocked first. */
   unlocks: number;
+  /** Who holds each emblem: the free unit that wins most with it (see emblemFit). */
+  emblemHolders: Array<{ traitId: string; unitId: string; fit: number }>;
 }
 
 /** Minimal meta comp shape the solver needs (kept small so it is cheap to post to a worker). */
 export type FlexMetaComp = Pick<MetaComp, "cluster_id" | "name" | "units" | "avg_placement">;
 
-export const FLEX_WEIGHTS = { traits: 0.3, units: 0.22, carry: 0.16, meta: 0.16, emblems: 0.16 };
+/**
+ * Checked against MetaTFT's meta comps (Spearman with average placement, 56 comps): unit quality
+ * predicts placement best (-0.44), carry helps (-0.17), raw trait count does not (+0.05). Traits
+ * still keep the search on coherent boards, so they stay, at a lower weight than before (0.30),
+ * when cheap trait fillers around one B-tier carry outscored real comps.
+ */
+export const FLEX_WEIGHTS = { traits: 0.18, units: 0.32, carry: 0.2, meta: 0.15, emblems: 0.15 };
 
 interface LevelRules {
   /** Highest cost worth fielding at the level. */
@@ -75,18 +84,47 @@ interface LevelRules {
   max5: number;
   /** Most expensive carry the level's roll-down can 2-star. */
   carryMaxCost: number;
-  tanks: number;
 }
 
-const LEVEL_TANKS: Record<number, number> = { 4: 2, 5: 2, 6: 2, 7: 3, 8: 3, 9: 4, 10: 4 };
+/**
+ * Score points per placement an emblem holder gains over the usual holder (see emblemFit):
+ * Prodigy on Galio (+0.5) is worth about 2.5 points. Kept below a carry's weight so a good
+ * holder cannot stand in for damage.
+ */
+const HOLDER_FIT_PTS = 5;
+
+/**
+ * Score points per placement gained by the board's two strongest trait breakpoints in practice
+ * (see traitPower): 5 K/DA (+0.8) adds about 3, ending on 4 Bodyguard (-1.5) costs about 6.
+ * Only the top two count: splash traits are neutral, and summing all of them did not predict
+ * placement.
+ */
+const TRAIT_POWER_PTS = 4;
+
+/** A splash trait breakpoint whose boards place this much worse than average is a trap. */
+const TRAP_POWER = -0.8;
+const TRAP_SHARE = 0.5;
+
+/**
+ * Strength kept by a unit priced `n` below what the level's roll-down 2-stars (index n, capped):
+ * a 1-cost at level 8 is a trait filler, not a threat. Weights its tier and whether it counts as
+ * a real damage source.
+ */
+const COST_FACTOR = [1, 0.95, 0.85, 0.72];
+/** Units with a lower factor are fillers: half a damage source at most. */
+const FULL_DAMAGE_FACTOR = 0.95;
+/** Share of the carry score taken by the second-best damage dealer. */
+const SECOND_CARRY_SHARE = 0.35;
+
+/** Score points per unit of tank/damage imbalance (see roleBalance). */
+const ROLE_BALANCE_PTS = 6;
 
 /** Cost caps follow the shared roll-down profile, so Flex and the builder agree per level. */
 function levelRules(level: number): LevelRules | null {
-  const tanks = LEVEL_TANKS[level];
-  if (tanks === undefined) return null;
+  if (!(FLEX_LEVELS as readonly number[]).includes(level)) return null;
   const p = rolldownProfile(level);
   const maxCost = p.max5 > 0 ? 5 : p.max4 > 0 ? 4 : 3;
-  return { maxCost, max3: p.max3, max4: p.max4, max5: p.max5, carryMaxCost: p.carryMaxCost, tanks };
+  return { maxCost, max3: p.max3, max4: p.max4, max5: p.max5, carryMaxCost: p.carryMaxCost };
 }
 
 /**
@@ -101,6 +139,24 @@ const OVER_ROLLDOWN_UNIT_MULT = 0.8;
  * extra champion adds an instrument that empowers its neighbours), worth about a small breakpoint.
  */
 const SCALING_EXTRA_PTS = 3;
+
+/**
+ * Extra trait points per unit for each breakpoint tier above the first. At 0.5 (and with
+ * emblems credited by depth) every emblem was pushed to its trait's top breakpoint: 4 Manager
+ * at level 8 where players run 3 plus splash traits, and no meta comp runs 4. At 0.25 boards
+ * fell back to 2-piece emblem traits; with the first-breakpoint emblem rule below, 0.3 keeps
+ * emblems on a real breakpoint and lets unit quality decide between going deeper and a splash.
+ */
+const TRAIT_DEPTH_STEP = 0.3;
+/**
+ * Emblem credit when it only opens its trait's first breakpoint (any later breakpoint gets
+ * 1), for traits whose later breakpoints really win more: an emblem on 2 Manager wastes it
+ * when 3 Manager places 0.5 better. Where no later breakpoint beats the first by
+ * FIRST_TIER_EDGE (Arcanist, Hitmaker, Frontman: meta comps splash 2), the first one gets full
+ * credit. The credit no longer grows with depth, which made the top breakpoint win every time.
+ */
+const EMBLEM_FIRST_TIER = 0.6;
+const FIRST_TIER_EDGE = 0.3;
 
 /** traitPts per board slot that maps to a full trait score. */
 const TRAIT_PTS_PER_SLOT = 3.4;
@@ -128,6 +184,12 @@ interface Model {
   scaling: Uint8Array;
   comps: Array<{ src: FlexMetaComp; members: Uint8Array; size: number; weight: number; tier: string }>;
   seeds: number[][];
+  /** Trait index -> placement gain per breakpoint index (see traitPower). */
+  traitPower: Float32Array[];
+  /** Trait index -> 1 when a later breakpoint wins clearly more than the first (see EMBLEM_FIRST_TIER). */
+  deeperWins: Uint8Array;
+  /** Trait index -> holder fit per unit index for that trait's emblem (NaN: has the trait). */
+  holderFit: Map<number, Float32Array>;
 }
 
 function buildModel(
@@ -190,7 +252,28 @@ function buildModel(
     .slice(0, MAX_SEED_COMPS)
     .map((c) => c.units.map((id) => unitIndex.get(id)).filter((i): i is number => i !== undefined));
 
+  const holderFit = new Map<number, Float32Array>();
+  for (const id of emblemTraits) {
+    const t = traitIndex.get(id);
+    if (t === undefined) continue;
+    const row = new Float32Array(units.length);
+    units.forEach((u, i) => {
+      row[i] = unitTraits[i].includes(t) ? Number.NaN : dataset.emblemFit?.[id]?.[u.id] ?? 0;
+    });
+    holderFit.set(t, row);
+  }
+
   return {
+    holderFit,
+    traitPower: traitIds.map((id) => Float32Array.from(dataset.traitPower?.[id] ?? [])),
+    deeperWins: Uint8Array.from(
+      traitIds.map((id) => {
+        const p = dataset.traitPower?.[id];
+        // Without stats, assume the usual case: later breakpoints are what the trait is for.
+        if (!p || p.length < 2) return 1;
+        return Math.max(...p.slice(1)) >= p[0] + FIRST_TIER_EDGE ? 1 : 0;
+      })
+    ),
     units,
     unitTraits,
     traitIds,
@@ -235,6 +318,41 @@ interface Score {
   emblemsUsed: number;
   tanks: number;
   unlocks: number;
+  holderFit: number;
+  traitPower: number;
+}
+
+/**
+ * Gives each emblem to the free unit that holds it best, one per unit. Pushes the choices into
+ * `out` when given and returns the summed fit.
+ */
+function assignHolders(
+  board: number[],
+  c: LevelCtx,
+  out?: Array<{ t: number; pos: number; fit: number }>
+): number {
+  let used = 0;
+  let sum = 0;
+  for (const t of c.emblemTraitIdx) {
+    const row = c.m.holderFit.get(t);
+    for (let copy = 0; copy < c.emblemByTrait[t]; copy++) {
+      let best = -1;
+      let bestFit = -Infinity;
+      for (let i = 0; i < board.length; i++) {
+        if (used & (1 << i)) continue;
+        const f = row ? row[board[i]] : 0;
+        if (f > bestFit) {
+          bestFit = f;
+          best = i;
+        }
+      }
+      if (best < 0) break;
+      used |= 1 << best;
+      sum += bestFit;
+      out?.push({ t, pos: best, fit: bestFit });
+    }
+  }
+  return sum;
 }
 
 function tierIndexOf(bps: number[], count: number): number {
@@ -247,6 +365,16 @@ function carryMatches(u: BuilderChampion, type: CarryType): boolean {
   if (u.role === "tank") return false;
   if (type === "any") return true;
   return u.damageType === type || u.damageType === "hybrid";
+}
+
+/** How much damage a unit brings as a carry (0..~1.1). */
+function carryValue(u: BuilderChampion, carryMaxCost: number): number {
+  return (
+    (u.tierScore / 100) *
+    (COST_CARRY_WEIGHT[u.cost] ?? 1) *
+    (u.role === "dame" ? 1 : 0.75) *
+    (u.cost > carryMaxCost ? OVER_ROLLDOWN_CARRY_MULT : 1)
+  );
 }
 
 /** Scores a board of unit indices. Allocation-free apart from the result object. */
@@ -273,6 +401,10 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
   }
 
   let traitPts = 0;
+  let power1 = -Infinity;
+  let power2 = -Infinity;
+  let emblemPower = 0;
+  let trapPower = 0;
   let emblemPts = 0;
   let emblemsUsed = 0;
   for (const t of touched) {
@@ -287,8 +419,24 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
     const scales = m.scaling[t] === 1;
     if (tierIdx >= 0) {
       const reached = bps[tierIdx];
-      // Higher tiers are worth disproportionately more than several 2-piece splashes.
-      traitPts += reached * (1 + 0.5 * tierIdx);
+      const p = m.traitPower[t][tierIdx] ?? 0;
+      if (emblemByTrait[t] > 0) {
+        // The emblem's own trait is the comp's core: its breakpoint counts good or bad, so a
+        // trap like 4 Bodyguard (boards ending there average 5.7) is not chosen for free.
+        emblemPower += p;
+      } else {
+        // Splash traits: the two best count; a trap breakpoint costs half its loss. No meta
+        // comp sits on one, so good boards avoid them.
+        if (p < TRAP_POWER) trapPower += TRAP_SHARE * p;
+        if (p > power1) {
+          power2 = power1;
+          power1 = p;
+        } else if (p > power2) {
+          power2 = p;
+        }
+      }
+      // A later breakpoint is worth a little more per unit than a 2-piece splash.
+      traitPts += reached * (1 + TRAIT_DEPTH_STEP * tierIdx);
       if (tierIdx < lastTier) {
         // Units past the breakpoint that do not reach the next one are wasted...
         traitPts -= (count - reached) * 0.5;
@@ -300,14 +448,20 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
     if (wanted > 0) {
       emblemsUsed += emb;
       const unitTier = tierIndexOf(bps, fromUnits);
-      const depth = bps.length > 1 ? Math.max(0, tierIdx) / (bps.length - 1) : 1;
       // A scaling trait's emblem still pays off past the last breakpoint (one more carrier).
       const lifts = tierIdx > unitTier || (scales && tierIdx === lastTier && emb > 0);
-      if (lifts) emblemPts += emb * (0.6 + 0.4 * depth); // the emblem lifts a breakpoint
+      if (lifts) {
+        // Only opening the first breakpoint is a weak use of an emblem; any later one counts fully.
+        const credit = tierIdx === 0 && bps.length > 1 && m.deeperWins[t] ? EMBLEM_FIRST_TIER : 1;
+        emblemPts += emb * credit;
+      }
       else if (tierIdx >= 0) emblemPts += emb * 0.3; // active, but the emblem changes nothing
       emblemPts -= wanted - emb; // no holder
     }
   }
+
+  const traitPower =
+    emblemPower + trapPower + (power1 > -Infinity ? power1 : 0) + (power2 > -Infinity ? power2 : 0);
 
   // ~3.4 points per slot is a deep, fully used board; the old 2.4 let most decent boards hit
   // the cap, so trait quality stopped separating them.
@@ -315,41 +469,52 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
 
   let tierSum = 0;
   let tanks = 0;
+  let fighters = 0;
+  let damage = 0;
   let unlocks = 0;
   let carry = -1;
   let carryVal = 0;
+  let secondVal = 0;
   let sameType = 0;
   let dmgUnits = 0;
+  const maxCost = c.rules.carryMaxCost;
   for (const i of board) {
     const u = m.units[i];
-    tierSum += u.cost > c.rules.carryMaxCost ? u.tierScore * OVER_ROLLDOWN_UNIT_MULT : u.tierScore;
+    const factor = u.cost > maxCost ? OVER_ROLLDOWN_UNIT_MULT : COST_FACTOR[Math.min(3, maxCost - u.cost)];
+    tierSum += u.tierScore * factor;
     if (u.unlockable) unlocks++;
     if (u.role === "tank") {
       tanks++;
       continue;
     }
     dmgUnits++;
+    // A cheap filler is no real damage source at this level.
+    const weight = factor >= FULL_DAMAGE_FACTOR ? 1 : 0.5;
+    if (u.role === "fighter") fighters += weight;
+    else damage += weight;
     if (u.damageType === c.carryType || u.damageType === "hybrid") sameType++;
   }
   for (const i of board) {
     const u = m.units[i];
     // A carry the player picked wins over the automatic choice, whatever its role.
     if (c.hasCarryPref ? !c.carryPref[i] : !carryMatches(u, c.carryType)) continue;
-    const v = Math.max(
-      c.hasCarryPref ? 0.01 : 0,
-      (u.tierScore / 100) *
-        (COST_CARRY_WEIGHT[u.cost] ?? 1) *
-        (u.role === "dame" ? 1 : 0.75) *
-        (u.cost > c.rules.carryMaxCost ? OVER_ROLLDOWN_CARRY_MULT : 1)
-    );
+    const v = Math.max(c.hasCarryPref ? 0.01 : 0, carryValue(u, maxCost));
     if (v > carryVal) {
       carryVal = v;
       carry = i;
     }
   }
+  // Second damage dealer: any non-tank besides the carry, even when the player picked the carry.
+  for (const i of board) {
+    const u = m.units[i];
+    if (i === carry || u.role === "tank") continue;
+    const v = carryValue(u, maxCost);
+    if (v > secondVal) secondVal = v;
+  }
   const unitScore = L ? tierSum / L / 100 : 0;
 
-  let carryScore = Math.min(1, carryVal);
+  // One carry is not enough damage: the second-best dealer takes a share of the score.
+  let carryScore = Math.min(1, (1 - SECOND_CARRY_SHARE) * carryVal + SECOND_CARRY_SHARE * secondVal);
   if (carry >= 0) {
     const ts = m.unitTraits[carry];
     let active = false;
@@ -393,7 +558,12 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
       FLEX_WEIGHTS.carry * carryScore +
       FLEX_WEIGHTS.meta * metaScore +
       FLEX_WEIGHTS.emblems * emblemScore);
-  if (tanks < c.rules.tanks) score -= (c.rules.tanks - tanks) * 4;
+  // Both too little and too much frontline cost points; a fighter counts half each way.
+  score -= roleBalancePenalty({ tanks, fighters, damage }, L) * ROLE_BALANCE_PTS;
+  score += traitPower * TRAIT_POWER_PTS;
+  // Some champions win more with a given emblem (Prodigy on tanks): reward a board that has one.
+  const holderFit = c.emblemTraitIdx.length > 0 ? assignHolders(board, c) : 0;
+  score += holderFit * HOLDER_FIT_PTS;
   if (carry < 0) score -= 12;
   score -= unlocks * UNLOCK_PENALTY;
 
@@ -410,7 +580,20 @@ function scoreBoard(board: number[], c: LevelCtx): Score {
     emblemsUsed,
     tanks,
     unlocks,
+    holderFit,
+    traitPower,
   };
+}
+
+/** The emblem holders of a returned board, for display. */
+function holdersOf(board: number[], c: LevelCtx): FlexResult["emblemHolders"] {
+  const picks: Array<{ t: number; pos: number; fit: number }> = [];
+  assignHolders(board, c, picks);
+  return picks.map((p) => ({
+    traitId: c.m.traitIds[p.t],
+    unitId: c.m.units[board[p.pos]].id,
+    fit: p.fit,
+  }));
 }
 
 /** Trait lines for display; only built for the boards that are returned. */
@@ -463,9 +646,9 @@ function hashString(s: string): number {
 }
 
 function gradeOf(score: number): FlexResult["grade"] {
-  if (score >= 78) return "S";
-  if (score >= 66) return "A";
-  if (score >= 54) return "B";
+  if (score >= 80) return "S";
+  if (score >= 70) return "A";
+  if (score >= 58) return "B";
   return "C";
 }
 
@@ -644,6 +827,7 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
       emblemsHeld: c.emblemTotal,
       tanks: s.tanks,
       unlocks: s.unlocks,
+      emblemHolders: holdersOf(board, c),
     });
     if (out.length >= keep) break;
   }
@@ -735,4 +919,72 @@ export async function solveFlexEmblems(
     results.push(...solveLevel(ctx, keep, mulberry32(baseSeed + level * 7919), shouldAbort));
   }
   return results;
+}
+
+/**
+ * Scores one fixed board exactly as the search does, for tests and tooling. Returns null for a
+ * level Flex does not solve or a unit the dataset lacks.
+ */
+export function scoreFlexBoard(
+  dataset: TeamBuilderDataset,
+  unitIds: string[],
+  level: number,
+  opts: { emblemTraitIds?: string[]; carryType?: CarryType; metaComps?: FlexMetaComp[] } = {}
+): {
+  score: number;
+  grade: FlexResult["grade"];
+  tanks: number;
+  emblemHolders: FlexResult["emblemHolders"];
+  breakdown: FlexBreakdown & { traitPower: number; holderFit: number };
+} | null {
+  const rules = levelRules(level);
+  if (!rules) return null;
+  const emblemTraitIds = opts.emblemTraitIds ?? [];
+  const m = buildModel(dataset, opts.metaComps ?? [], new Set(emblemTraitIds), [], new Set(unitIds));
+  const indexOfUnit = new Map(m.units.map((u, i) => [u.id, i]));
+  const board = unitIds.map((id) => indexOfUnit.get(id));
+  if (board.some((i) => i === undefined)) return null;
+  const emblemByTrait = new Int32Array(m.traitIds.length);
+  let emblemTotal = 0;
+  for (const id of emblemTraitIds) {
+    const t = m.traitIds.indexOf(id);
+    if (t < 0) continue;
+    emblemByTrait[t]++;
+    emblemTotal++;
+  }
+  const emblemTraitIdx: number[] = [];
+  emblemByTrait.forEach((n, t) => {
+    if (n > 0) emblemTraitIdx.push(t);
+  });
+  const ctx: LevelCtx = {
+    m,
+    level,
+    rules,
+    carryType: opts.carryType ?? "any",
+    locked: [],
+    carryPref: new Uint8Array(m.units.length),
+    hasCarryPref: false,
+    emblemByTrait,
+    emblemTraitIdx,
+    emblemTotal,
+    counts: new Int32Array(m.traitIds.length),
+    seen: new Uint8Array(m.traitIds.length),
+    touched: [],
+  };
+  const s = scoreBoard(board as number[], ctx);
+  return {
+    score: s.score,
+    grade: gradeOf(s.score),
+    tanks: s.tanks,
+    emblemHolders: holdersOf(board as number[], ctx),
+    breakdown: {
+      traits: s.traitScore,
+      units: s.unitScore,
+      carry: s.carryScore,
+      meta: s.metaScore,
+      emblems: s.emblemScore,
+      traitPower: s.traitPower,
+      holderFit: s.holderFit,
+    },
+  };
 }

@@ -7,6 +7,7 @@ import { GameTooltip, type TooltipData } from "../GameTooltip";
 import { cleanToken, useDDragonAssets } from "../meta-comps/metaCompsUtils";
 import { TraitChip, traitTooltipData, useTraitMeta } from "../TraitChip";
 import { IconCheck, IconCopy, roleLabel } from "./teamBuilderControls";
+import { EmblemHolderBadge } from "./EmblemHolderBadge";
 
 type FlexSort = "score" | "tier" | "traits";
 
@@ -270,6 +271,10 @@ export function FlexEmblemResults({
                                   🔒
                                 </span>
                               )}
+                              <EmblemHolderBadge
+                                dataset={dataset}
+                                holders={r.emblemHolders.filter((h) => h.unitId === id)}
+                              />
                             </div>
                             <span className="tb-unit-name" title={u.name}>{u.name}</span>
                           </div>
