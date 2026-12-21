@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { resolveLocale, tNow, useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
-import { normalizeStatKey, statToken, traitToken } from "../../utils/statTokens";
+import { mergeCurveRows, renderTftText as renderTftTextBase, type RenderTftTextOptions } from "./tftText";
 
 export interface MetaCompBuild {
   unit: string;
@@ -199,109 +199,15 @@ export function stripTags(raw?: string): string {
     .trim();
 }
 
-type CurveRows = Record<string, Array<[number, number]>>;
-
-function formatTftNumber(v: number, percent: boolean): string {
-  const n = percent ? v * 100 : v;
-  const rounded = Math.abs(n) >= 10 ? Math.round(n) : Math.round(n * 10) / 10;
-  return `${rounded}${percent ? "%" : ""}`;
-}
-
-/** Value of a curve row at a star level (rows are [level, value] pairs, sparse). */
-function curveAt(rows: Array<[number, number]>, level: number): number | undefined {
-  let best: number | undefined;
-  for (const [lvl, val] of rows) {
-    if (lvl <= level) best = val;
-  }
-  return best ?? rows[0]?.[1];
-}
-
-/** Joins per-star values ("25/38/124"), collapsing them when they are all equal. */
-function joinStarValues(vals: Array<number | undefined>, percent: boolean): string {
-  const shown = vals.filter((v): v is number => typeof v === "number");
-  if (shown.length === 0) return "?";
-  const parts = shown.map((v) => formatTftNumber(v, percent));
-  return parts.every((p) => p === parts[0]) ? parts[0] : parts.join("/");
-}
-
 /**
  * Renders MetaTFT lookup rich text (<TFTCurveTable/>, <TFTAttribute/>, <keyword>…</>)
  * into plain text. `stars` picks levels: [1,2,3] for champions, [1] for items.
  */
 export function renderTftText(
   raw: string,
-  opts: {
-    curves?: CurveRows;
-    attributes?: Record<string, number[]>;
-    effects?: Record<string, unknown>;
-    stars?: number[];
-  } = {}
+  opts: Omit<RenderTftTextOptions, "traitImgIds" | "statLabel"> = {}
 ): string {
-  const stars = opts.stars ?? [1];
-  const curves = opts.curves ?? {};
-  const attrs = opts.attributes ?? {};
-  let out = raw.replace(/<TFTCurveTable\b([^>]*)\/>/gi, (_m, attrStr: string) => {
-    const row = /row="([^"]+)"/i.exec(attrStr)?.[1] ?? "";
-    const percent = /format="percent"/i.test(attrStr);
-    const rows = curves[row];
-    if (!rows || rows.length === 0) return "";
-    // Trait tiers pin one curve column (column="2" = second breakpoint) instead of star levels.
-    const column = /column="(\d+)"/i.exec(attrStr)?.[1];
-    const levels = column ? [Number(column)] : stars;
-    const text = joinStarValues(levels.map((s) => curveAt(rows, s)), percent);
-    const value = /parens="true"/i.test(attrStr) ? `(${text})` : text;
-    // Stat lines show the icon first ("⟦AP⟧ 15"), sentences after the value ("40% ⟦AP⟧").
-    return withStatIcons(value, attrStr, /type="stat"/i.test(attrStr));
-  });
-  out = out.replace(/<TFTAttribute\b([^>]*)\/>/gi, (_m, attrStr: string) => {
-    const id = /attributeID="([^"]+)"/i.exec(attrStr)?.[1] ?? "";
-    const vals = attrs[id];
-    if (!vals || vals.length === 0) return "";
-    // attributeValues are indexed by star level starting at 1★ (index 0).
-    return withStatIcons(joinStarValues(stars.map((s) => vals[s - 1]), false), attrStr, false);
-  });
-  // Inline icons: <img id="Icon.Health"/> (stat), <img id="Icon.KDA"/> (trait), <img id="icon.Star"/>.
-  out = out.replace(/<img\b[^>]*\bid="([^"]+)"[^>]*\/?>/gi, (_m, id: string) => {
-    const stat = normalizeStatKey(id);
-    if (stat) return statToken(stat);
-    const key = id.replace(/^icon\./i, "").toLowerCase();
-    if (/^\d*star$/.test(key)) return key === "star" ? "★" : `${key.replace("star", "")}★`;
-    const trait = traitImgIds[key];
-    return trait ? traitToken(trait) : "";
-  });
-  if (opts.effects) {
-    for (const [ek, ev] of Object.entries(opts.effects)) {
-      if (typeof ev === "number" || typeof ev === "string") {
-        const escaped = ek.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        out = out.replace(new RegExp(`@${escaped}[^@]*@`, "gi"), String(ev));
-      }
-    }
-  }
-  return out
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/\r\n|\r/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/ *\n */g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-/** Adds the `icon="icon.AD, icon.AP"` markers of a TFT tag around its rendered value. */
-function withStatIcons(value: string, attrStr: string, before: boolean): string {
-  const raw = /icon="([^"]+)"/i.exec(attrStr)?.[1];
-  if (!raw || !value) return value;
-  const icons = raw
-    .split(",")
-    .map((part) => {
-      if (!part.trim()) return "";
-      const key = normalizeStatKey(part);
-      return key ? statToken(key) : statLabel(part);
-    })
-    .filter(Boolean)
-    .join("");
-  if (!icons) return value;
-  return before ? `${icons}${value}` : `${value} ${icons}`;
+  return renderTftTextBase(raw, { ...opts, traitImgIds, statLabel });
 }
 
 /**
@@ -324,20 +230,6 @@ function buildTraitImgIds(traits: any[]): Record<string, string> {
       squash(tr.name),
     ];
     for (const k of keys) if (k && (!unique || !out[k])) out[k] = tr.apiName;
-  }
-  return out;
-}
-
-function toCurveRows(v: unknown): CurveRows {
-  const out: CurveRows = {};
-  if (!v || typeof v !== "object") return out;
-  for (const [k, rows] of Object.entries(v as Record<string, unknown>)) {
-    if (Array.isArray(rows)) {
-      out[k] = rows.filter(
-        (r): r is [number, number] =>
-          Array.isArray(r) && typeof r[0] === "number" && typeof r[1] === "number"
-      );
-    }
   }
   return out;
 }
@@ -368,8 +260,33 @@ const lookupInFlight = new Map<string, Promise<any>>();
  * Breakpoints for traits whose MetaTFT data has none (a single 0-unit effect). Beach Pop scales
  * with every carrier (one more instrument each); 3 / 5 / 7 are its in-game effect levels.
  */
-const TRAIT_BREAKPOINT_OVERRIDES: Record<string, { breakpoints: number[]; styles: number[]; scaling?: boolean }> = {
-  DA_OceanSong19: { breakpoints: [3, 5, 7], styles: [1, 3, 4], scaling: true },
+const TRAIT_BREAKPOINT_OVERRIDES: Record<
+  string,
+  {
+    breakpoints: number[];
+    styles: number[];
+    scaling?: boolean;
+    /** Per-tier templates (vi / en) referencing the trait's own `curveTable` rows. */
+    descs?: { vi: string[]; en: string[] };
+  }
+> = {
+  DA_OceanSong19: {
+    breakpoints: [3, 5, 7],
+    styles: [1, 3, 4],
+    scaling: true,
+    descs: {
+      vi: [
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="1" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="1" icon="icon.Mana"/>',
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="2" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="2" icon="icon.Mana"/>',
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="3" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="3" icon="icon.Mana"/>. Sau <TFTCurveTable row="OceanBreezeAfterXSeconds" column="3"/> giây: hồi <TFTCurveTable row="OceanBreezeHealing" format="percent" column="3" icon="icon.Health"/> và <TFTCurveTable row="OceanBreezeMana" column="3" icon="icon.Mana"/>.',
+      ],
+      en: [
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="1" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="1" icon="icon.Mana"/>',
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="2" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="2" icon="icon.Mana"/>',
+        '<TFTCurveTable row="AttackSpeed" format="percent" column="3" icon="icon.AS"/>, <TFTCurveTable row="ManaRegen" column="3" icon="icon.Mana"/>. After <TFTCurveTable row="OceanBreezeAfterXSeconds" column="3"/>s: restore <TFTCurveTable row="OceanBreezeHealing" format="percent" column="3" icon="icon.Health"/> and <TFTCurveTable row="OceanBreezeMana" column="3" icon="icon.Mana"/>.',
+      ],
+    },
+  },
 };
 
 /**
@@ -378,7 +295,8 @@ const TRAIT_BREAKPOINT_OVERRIDES: Record<string, { breakpoints: number[]; styles
  * Drops those, keeps one row per breakpoint, and applies TRAIT_BREAKPOINT_OVERRIDES.
  * Mutates and returns the lookup so every consumer sees the same clean data.
  */
-export function sanitizeLookupTraits(lookup: any): any {
+export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" = "vi_vn"): any {
+  const localeKey = lang === "en_us" ? "en" : "vi";
   for (const tr of lookup?.traits ?? []) {
     if (!tr || !Array.isArray(tr.effects)) continue;
     const override = TRAIT_BREAKPOINT_OVERRIDES[String(tr.apiName ?? "")];
@@ -389,9 +307,7 @@ export function sanitizeLookupTraits(lookup: any): any {
         minUnits,
         maxUnits: override.breakpoints[i + 1] ? override.breakpoints[i + 1] - 1 : 300,
         style: override.styles[i] ?? 1,
-        // The source row is a placeholder ("Placeholder so validation lets me…"); the trait's
-        // base description already explains the effect.
-        desc: undefined,
+        desc: override.descs?.[localeKey]?.[i],
         variables: undefined,
       }));
       if (override.scaling) tr.scaling = true;
@@ -419,7 +335,7 @@ export function fetchMetatftLookup(lang: "en_us" | "vi_vn"): Promise<any> {
       if (!r.ok) throw new Error(`Lookup HTTP ${r.status}`);
       return r.json();
     })
-    .then(sanitizeLookupTraits)
+    .then((data) => sanitizeLookupTraits(data, lang))
     .finally(() => lookupInFlight.delete(lang));
   lookupInFlight.set(lang, req);
   return req;
@@ -465,7 +381,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
         abilities[u.apiName] = {
           name: typeof ab.name === "string" ? ab.name : "",
           desc: renderTftText(String(ab.desc), {
-            curves: toCurveRows(u.curveTable ?? u.curveValues),
+            curves: mergeCurveRows(u.curveTable, u.curveValues),
             attributes: ab.attributeValues ?? {},
             stars: [1, 2, 3],
           }),
@@ -497,11 +413,17 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       if (Array.isArray(parts) && parts.length === 2 && parts.every((id) => typeof id === "string" && ddItems[id])) {
         recipes[it.apiName] = [parts[0], parts[1]];
       }
-      const curves = toCurveRows(it.curveTable ?? it.curveValues);
+      const curves = mergeCurveRows(it.curveTable, it.curveValues);
+      const attributes = it.attributeValues ?? {};
       const stats = it.statLine
-        ? renderTftText(String(it.statLine).replace(/(<TFTCurveTable\b[^>]*\/>)/gi, "$1  "), { curves })
+        ? renderTftText(String(it.statLine).replace(/(<TFTCurveTable\b[^>]*\/>)/gi, "$1  "), {
+            curves,
+            attributes,
+          })
         : "";
-      const desc = it.desc ? renderTftText(String(it.desc), { curves, effects: it.effects }) : "";
+      const desc = it.desc
+        ? renderTftText(String(it.desc), { curves, attributes, effects: it.effects })
+        : "";
       const text = [stats, desc].filter(Boolean).join("\n");
       if (text) itemDescs[it.apiName] = text;
     }
@@ -532,7 +454,8 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       }
       if (aug?.apiName && aug?.desc) {
         augmentDescs[aug.apiName] = renderTftText(String(aug.desc), {
-          curves: toCurveRows(aug.curveTable ?? aug.curveValues),
+          curves: mergeCurveRows(aug.curveTable, aug.curveValues),
+          attributes: aug.attributeValues ?? {},
           effects: aug.effects && typeof aug.effects === "object" ? aug.effects : undefined,
         });
       }
@@ -541,7 +464,8 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
     const traitMeta: Record<string, TraitLookupMeta> = {};
     for (const tr of lookupRes?.traits ?? []) {
       if (tr?.apiName) {
-        const curves = toCurveRows(tr.curveTable ?? tr.curveValues);
+        const curves = mergeCurveRows(tr.curveTable, tr.curveValues);
+        const attributes = tr.attributeValues ?? {};
         const effects: TraitEffectTier[] = Array.isArray(tr.effects)
           ? tr.effects.map((e: any) => ({
               minUnits: typeof e?.minUnits === "number" ? e.minUnits : 0,
@@ -550,6 +474,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
                 typeof e?.desc === "string"
                   ? renderTftText(e.desc, {
                       curves,
+                      attributes,
                       effects: e.variables && typeof e.variables === "object" ? e.variables : undefined,
                     })
                   : undefined,
@@ -558,7 +483,7 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
         traitMeta[tr.apiName] = {
           name: typeof tr.name === "string" ? tr.name : "",
           effects,
-          desc: typeof tr.desc === "string" ? renderTftText(tr.desc, { curves }) : undefined,
+          desc: typeof tr.desc === "string" ? renderTftText(tr.desc, { curves, attributes }) : undefined,
           type: typeof tr.type === "string" ? tr.type : "",
           scaling: tr.scaling === true,
           units: Array.isArray(tr.units)
