@@ -14,7 +14,43 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.2.5 (Latest)
+## What's New in v1.3.0 (Latest)
+
+- **Champion Rankings tab and a shared rank/day sample (`MetaUnitsPanel.tsx`, `unitStats.ts`, `MetaSampleFilter.tsx`, `meta_data/sample.rs`)**:
+  - New Champions tab ranks every unit by average placement, Top 4, win rate and play rate, with their best items, and filters by cost (including unlockable units), trait and search.
+  - Pick the rank floor (All ranks → Challenger) and the time window (1, 3 or 7 days) once: comps, items, traits and champions all use the same sample, and the background sync keeps it.
+- **Smarter Flex Emblem and Team Builder scoring (`flexEmblemSolver.ts`, `boardEval.ts`, `roleBalance.ts`, `emblemFit.ts`, `traitPower.ts`)**:
+  - Boards are scored on a tank/damage balance for their size: tank-stacked boards with too little damage, and boards with too little frontline, no longer outrank balanced ones. A second carry now counts, so comps with a single B-tier carry drop.
+  - Each emblem goes to the champion that wins most with it (from MetaTFT holder stats), shown as a badge on that unit, and boards with a good holder score higher.
+  - Traits are weighed by how well their breakpoints actually place: Flex prefers e.g. 3 Manager plus strong splash traits at level 8 over maxing the emblem trait, and avoids trap breakpoints like 4 Bodyguard.
+  - The Prodigy emblem is back in the emblem picker.
+- **Faster Team Builder tab (`teamBuilderData.ts`, `App.tsx`)**:
+  - The tab opens as soon as champion data is in; emblem holder stats load in the background, are cached for 6 hours, and the data is prefetched while you are on another tab.
+- **Overlay and tooltip polish (`tauri.conf.json`, `GameTooltip.tsx`, `StatText.tsx`, `LobbyOverlayPanel.tsx`, `MatchHistory.tsx`)**:
+  - Fixed the overlay "copy team code" button sometimes ignoring the first click on macOS.
+  - Ability and item text shows stat and trait icons inline; click a lobby player to copy their Name#TAG.
+  - Match history summarises exactly the filtered games (Top 4 / win rates with counts) and gets a cleaner placement chart.
+
+### Ghi chú phát hành v1.3.0 (VI)
+
+- **Tab Xếp hạng tướng và bộ lọc mẫu rank/ngày dùng chung (`MetaUnitsPanel.tsx`, `unitStats.ts`, `MetaSampleFilter.tsx`, `meta_data/sample.rs`)**:
+  - Tab Tướng mới xếp hạng mọi tướng theo hạng trung bình, tỉ lệ Top 4, tỉ lệ thắng, tỉ lệ chơi kèm trang bị tốt nhất, lọc theo giá (cả tướng mở khoá), tộc hệ và tìm kiếm.
+  - Chọn rank tối thiểu (Mọi rank → Thách Đấu) và khoảng thời gian (1, 3 hoặc 7 ngày) một lần: đội hình, trang bị, tộc hệ và tướng đều dùng cùng mẫu, đồng bộ nền cũng giữ theo.
+- **Chấm điểm Flex ấn và Ghép bài thông minh hơn (`flexEmblemSolver.ts`, `boardEval.ts`, `roleBalance.ts`, `emblemFit.ts`, `traitPower.ts`)**:
+  - Đội hình được chấm theo độ cân bằng tank/dame theo số ô: đội dồn tank thiếu dame hay đội thiếu tuyến đầu không còn vượt đội hài hoà. Có tính thêm chủ lực phụ, nên đội chỉ có một carry tier B bị hạ điểm.
+  - Mỗi ấn được gợi ý cho tướng cầm thắng nhiều nhất (theo thống kê MetaTFT), có huy hiệu trên tướng đó, và đội có tướng cầm ấn tốt được cộng điểm.
+  - Tộc hệ được đánh giá theo thứ hạng thực tế của từng mốc: VD lv8 ưu tiên 3 Quản Lý + tộc hệ phụ mạnh thay vì max tộc của ấn, và tránh mốc bẫy như 4 Vệ Sĩ.
+  - Ấn Phi Thường đã có lại trong danh sách chọn ấn.
+- **Tab Ghép bài mở nhanh hơn (`teamBuilderData.ts`, `App.tsx`)**:
+  - Tab mở ngay khi có dữ liệu tướng; thống kê cầm ấn tải ngầm, lưu cache 6 giờ, và dữ liệu được tải sẵn khi bạn đang ở tab khác.
+- **Tinh chỉnh overlay và tooltip (`tauri.conf.json`, `GameTooltip.tsx`, `StatText.tsx`, `LobbyOverlayPanel.tsx`, `MatchHistory.tsx`)**:
+  - Sửa lỗi nút "copy mã đội hình" trên overlay macOS đôi khi bỏ qua cú click đầu tiên.
+  - Mô tả kỹ năng/trang bị hiển thị icon chỉ số và tộc hệ ngay trong chữ; click người chơi trong sảnh để copy Name#TAG.
+  - Lịch sử trận tổng hợp đúng các trận đang lọc (Top 4 / tỉ lệ thắng kèm số trận) và biểu đồ thứ hạng gọn hơn.
+
+---
+
+## What's New in v1.2.5
 
 - **Steady shop marks during rolls and long shops (`BoardOcr.swift`, `ScannerShared.swift`, `round_tracker/mod.rs`, `round_tracker/ocr.rs`)**:
   - Kept the live shop stream running even after the 5-second window filter cache expires and stopped transient one-off screenshot errors from dropping the shared window filter, preventing shop marks from disappearing mid-round.
