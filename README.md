@@ -173,12 +173,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TEAM_BUILDER_AND_ROUND_T
 
 ## Riot Games compliance
 
-- No live opponent scouting (opponent boards/items are never fetched or displayed).
-- No real-time decision dictation (displays static/qualitative tier data only).
+- Opponent boards and items are never read. The optional lobby overlay shows the 8 players' public ranks and results.
+- Augments show qualitative tiers only, never win rates or average placement.
 - Read-only window inspection via standard macOS APIs (`NSWorkspace`, `CGWindowList`, `ScreenCaptureKit`); no memory reading or game file modification.
-- Local SQLite storage only; one-click GDPR wipe.
+- Data is stored locally in SQLite; delete it in **Settings → Your Data**. Player lookups go to Riot (through the HexForge proxy) and MetaTFT.
 
-Full audit: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
+Details, including features still to be cleared with Riot: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 
 ---
 

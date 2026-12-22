@@ -10,7 +10,12 @@ permissions:
   contents: write
 
 jobs:
+  # Nothing is published unless the full typecheck and test suite passes on this commit.
+  verify:
+    uses: ./.github/workflows/verify.yml
+
   build-macos:
+    needs: verify
     runs-on: macos-latest
     steps:
       - name: Checkout repository

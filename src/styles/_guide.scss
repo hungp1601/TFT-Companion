@@ -15,7 +15,7 @@
       font-weight: var(--weight-semibold);
       font-size: var(--text-sm);
       white-space: nowrap;
-      &[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent); }
+      &[aria-expanded="true"] { color: var(--accent-fill-ink); background: var(--accent-fill); }
     }
     button[aria-expanded="true"]:not(.hex-guide-trigger) svg { transform: rotate(180deg); }
   }
@@ -191,15 +191,15 @@
     &:disabled { opacity: .5; cursor: default; }
     &:hover:not(:disabled), &[aria-pressed="true"] {
       border-color: var(--accent);
-      background: var(--accent);
-      color: var(--accent-ink);
+      background: var(--accent-fill);
+      color: var(--accent-fill-ink);
     }
     b {
       position: absolute;
       bottom: 0;
       right: 0;
       padding: 0 3px;
-      background: var(--accent);
+      background: var(--accent-fill);
       font-size: var(--text-xs);
       border-radius: var(--radius-xs);
     }

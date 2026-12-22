@@ -1,7 +1,9 @@
 mod ladder;
 mod matches;
+mod metatft_profile;
 mod overlay_ctrl;
 mod profile;
+mod scoreboard;
 mod tools;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,7 @@ pub use ladder::*;
 pub use matches::*;
 pub use overlay_ctrl::*;
 pub use profile::*;
+pub use scoreboard::*;
 pub use tools::*;
 
 pub(super) fn shared_http_client() -> &'static reqwest::Client {

@@ -3,6 +3,7 @@ mod augment_icon;
 mod gold_roll;
 mod hidden_players;
 mod hp;
+mod match_replay;
 mod ocr;
 mod scenarios;
 mod session_resume;

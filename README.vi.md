@@ -173,12 +173,12 @@ Xem chi tiết tại [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TEAM_BU
 
 ## Tuân thủ chính sách Riot Games
 
-- Không soi bài đối thủ trực tiếp (không thu thập hay hiển thị bàn cờ/trang bị đối thủ).
-- Không chỉ đạo quyết định trong trận (chỉ hiển thị dữ liệu tier tham khảo).
+- Không đọc bàn cờ hay trang bị của đối thủ. Overlay lobby (tuỳ chọn) hiển thị rank và thành tích công khai của 8 người chơi.
+- Lõi chỉ có tier tham khảo, không có tỉ lệ thắng hay hạng trung bình.
 - Chỉ đọc trạng thái cửa sổ qua API chuẩn của macOS (`NSWorkspace`, `CGWindowList`, `ScreenCaptureKit`), không đọc bộ nhớ hay sửa file game.
-- Chỉ lưu cache SQLite cục bộ; hỗ trợ xoá dữ liệu GDPR 1 click.
+- Dữ liệu lưu cục bộ trong SQLite, xoá tại **Cài đặt → Dữ liệu của bạn**. Tra cứu người chơi gửi tới Riot (qua proxy HexForge) và MetaTFT.
 
-Báo cáo đầy đủ: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
+Chi tiết, gồm các tính năng còn cần làm rõ với Riot: [docs/COMPLIANCE.md](docs/COMPLIANCE.md).
 
 ---
 

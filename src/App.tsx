@@ -5,6 +5,7 @@ import { PinnedWidget } from "./components/PinnedWidget";
 import { RankingsTab } from "./components/app/RankingsTab";
 import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
+import { useGlass } from "./hooks/useGlass";
 import { useTheme } from "./hooks/useTheme";
 import { tNow } from "./i18n";
 import { isTeamBuilderEnabled } from "./config/features";
@@ -42,6 +43,7 @@ function App() {
   const [followBusy, setFollowBusy] = useState(false);
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  useGlass();
   const windowLabel = useWindowLabel();
   const isOverlay = windowLabel === "overlay";
   const labelReady = !inTauri || windowLabel !== "unknown";
@@ -335,6 +337,26 @@ function App() {
     };
   }, [inTauri]);
 
+  // The linked player's data was deleted from Settings: every window forgets them.
+  useEffect(() => {
+    if (!inTauri) return;
+    const listener = import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen("player-cleared", async () => {
+          setPlayer(null);
+          setPinned(false);
+          setPinnedRank("");
+          setPinnedInGame(false);
+          const followed = await tauriInvoke<FollowedProfile | null>("get_followed_profile").catch(() => null);
+          setFollowedProfile(followed);
+        })
+      )
+      .catch(() => undefined);
+    return () => {
+      void listener.then((stop) => stop?.());
+    };
+  }, [inTauri]);
+
   if (!labelReady) {
     return null;
   }
@@ -414,6 +436,7 @@ function App() {
             apiMode={apiMode}
             dbPath={dbPath}
             updateInfo={updateInfo}
+            player={player}
           />
         )}
         <LegalFooter />

@@ -180,3 +180,27 @@ fn carried_zero_hp_while_spectating_is_not_a_read() {
     assert!(read.iter().any(|n| n == "PlayerA"));
     assert!(!read.iter().any(|n| n == "bear1"), "your 0 HP was carried, not read");
 }
+
+#[test]
+fn loss_hidden_by_an_info_panel_at_round_start_belongs_to_the_previous_round() {
+    let a = shop(&["ahri", "garen", "kaisa", "leesin", "yasuo"]);
+    let unread = |st: &mut ActiveTrackerState, stage: &str, t: i64| {
+        let changed = st.last_stage.as_deref() != Some(stage);
+        let r = apply_self_hp_tick(st, stage, changed, t, None, false, false, &mut []);
+        st.last_stage = Some(stage.into());
+        r
+    };
+    // 5-2 lost 43 -> 29, but a unit's panel covers the sidebar until 12s into 5-3
+    let mut st = in_round("5-2", 0, 43, 5, &a);
+    assert!(unread(&mut st, "5-3", 40_000).retro.is_none());
+    assert!(tick(&mut st, "5-3", 52_000, 29, 5, &a).unwrap().retro.is_none(), "waits for a re-read");
+    let retro = tick(&mut st, "5-3", 54_000, 29, 5, &a).unwrap().retro.expect("loss belongs to 5-2");
+    assert_eq!((retro.stage.as_str(), retro.result, retro.hp_delta), ("5-2", "LOSS", -14));
+
+    // HP already read this round: a drop 12s in is not blamed on the previous one
+    let mut st = in_round("5-2", 0, 43, 5, &a);
+    tick(&mut st, "5-3", 40_000, 43, 5, &a);
+    st.last_stage = Some("5-3".into());
+    tick(&mut st, "5-3", 52_000, 29, 5, &a);
+    assert!(tick(&mut st, "5-3", 54_000, 29, 5, &a).unwrap().retro.is_none());
+}

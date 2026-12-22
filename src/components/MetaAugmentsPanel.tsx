@@ -115,7 +115,7 @@ export function MetaAugmentsPanel({
               <div key={group.tier} className="hex-augment-tier-row">
                 <div
                   className="hex-augment-tier-label"
-                  style={{ color: overlayMode ? undefined : color, background: overlayMode ? color : undefined }}
+                  style={{ color: overlayMode ? undefined : `color-mix(in srgb, ${color} var(--tier-ink-mix), var(--text-primary))`, background: overlayMode ? color : undefined }}
                 >
                   <span>{group.tier}</span>
                   <small>{group.items.length}</small>

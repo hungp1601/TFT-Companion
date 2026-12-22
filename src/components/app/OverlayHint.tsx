@@ -18,6 +18,8 @@ interface Hint {
  */
 export function OverlayHint({ root }: { root: string }) {
   const [hint, setHint] = useState<Hint | null>(null);
+  // Hiding only flips this: the text and position stay put while the hint fades out.
+  const [visible, setVisible] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
 
@@ -31,7 +33,7 @@ export function OverlayHint({ root }: { root: string }) {
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       current = null;
-      setHint(null);
+      setVisible(false);
     };
 
     const tipOf = (el: Element) => {
@@ -58,6 +60,7 @@ export function OverlayHint({ root }: { root: string }) {
         const above = window.innerHeight - r.bottom < 60 && r.top > 60;
         setShift(0);
         setHint({ text, x: r.left + r.width / 2, y: above ? r.top - GAP : r.bottom + GAP, above });
+        setVisible(true);
       }, SHOW_DELAY_MS);
     };
 
@@ -96,9 +99,9 @@ export function OverlayHint({ root }: { root: string }) {
   return (
     <div
       ref={boxRef}
-      className={`hex-overlay-hint${hint ? " is-visible" : ""}${hint?.above ? " is-above" : ""}`}
+      className={`hex-overlay-hint${visible ? " is-visible" : ""}${hint?.above ? " is-above" : ""}`}
       role="tooltip"
-      aria-hidden={!hint}
+      aria-hidden={!visible}
       style={hint ? { left: hint.x + shift, top: hint.y } : undefined}
     >
       {hint?.text}

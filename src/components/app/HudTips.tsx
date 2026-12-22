@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useStageContext } from "../../hooks/useStageContext";
+import { useLinger } from "../../hooks/useLinger";
 import { usePreference } from "../../hooks/usePreference";
 import { useI18n } from "../../i18n";
 import { IconFlame, IconLevelUp } from "../icons";
@@ -15,6 +16,8 @@ const PREVIEW_EVENT = "hexforge-tips-preview";
 const PREVIEW_MS = 6000;
 /** How long a reminder stays up. Each one shows once per match moment, never again after. */
 const TIP_MS = 8000;
+/** A little over --motion-exit. */
+const TIP_EXIT_MS = 140;
 const shown = new Set<string>();
 
 /** True for TIP_MS the first time `key` appears; false for a key already shown or null. */
@@ -70,17 +73,17 @@ function usePreview() {
 const SAMPLE_STREAK: Streak = { kind: "win", count: 4 };
 const SAMPLE_STREAK_STAGE = "2-6";
 
-function StreakLine({ streak, stage, hp }: { streak: Streak; stage: string; hp: number | null | undefined }) {
+function StreakLine({ streak, stage, hp, leaving }: { streak: Streak; stage: string; hp: number | null | undefined; leaving?: boolean }) {
   const { t } = useI18n();
-  return <Tip kind={streak.kind} icon={<IconFlame size={18} />}
+  return <Tip leaving={leaving} kind={streak.kind} icon={<IconFlame size={18} />}
     title={t(`streak.${streak.kind}`, { n: streak.count, gold: streakGold(streak.count) })}
     hint={t(`streak.${streakHint(streak, stage, hp ?? null)}.hint`, { hp: hp ?? "" })} />;
 }
 
-function LevelTipCard({ tip }: { tip: LevelTip }) {
+function LevelTipCard({ tip, leaving }: { tip: LevelTip; leaving?: boolean }) {
   const { t } = useI18n();
   const vars = { level: tip.level, stage: tip.stage };
-  return <Tip kind={tip.kind} icon={<IconLevelUp size={18} />} title={t(`levelTip.${tip.kind}`, vars)} hint={t(`levelTip.${tip.kind}.hint`, vars)} />;
+  return <Tip leaving={leaving} kind={tip.kind} icon={<IconLevelUp size={18} />} title={t(`levelTip.${tip.kind}`, vars)} hint={t(`levelTip.${tip.kind}.hint`, vars)} />;
 }
 
 /** Settings' copy of the preview: the same cards, inline, for the reminders that are switched on. */
@@ -103,13 +106,14 @@ function LevelLine({ comp, live, preview }: { comp: MetaComp; live: StageContext
   // One reminder per milestone and phase: "next round", "now" and "late" each show once.
   const fresh = useShowOnce(liveTip ? `level-${comp.cluster_id}-${liveTip.level}-${liveTip.kind}` : null);
   const tip: LevelTip | undefined = preview ? sample : fresh ? liveTip : undefined;
-  if (!tip) return null;
-  return <LevelTipCard tip={tip} />;
+  const card = useLinger(tip, TIP_EXIT_MS);
+  if (!card.value) return null;
+  return <LevelTipCard tip={card.value} leaving={card.leaving} />;
 }
 
-function Tip({ kind, icon, title, hint }: { kind: string; icon: React.ReactNode; title: string; hint: string }) {
+function Tip({ kind, icon, title, hint, leaving }: { kind: string; icon: React.ReactNode; title: string; hint: string; leaving?: boolean }) {
   return (
-    <div className="hex-hud-tip" data-kind={kind} role="status">
+    <div className="hex-hud-tip" data-kind={kind} data-leaving={leaving || undefined} role="status">
       <span className="hex-hud-tip-badge" aria-hidden="true">{icon}</span>
       <span className="hex-hud-tip-text">
         <strong>{title}</strong>
@@ -134,12 +138,13 @@ export function HudTips({ comp }: { comp?: MetaComp }) {
   const liveStreak = streakTip(live);
   const freshStreak = useShowOnce(liveStreak && live ? `streak-${live.stage}-${liveStreak.kind}` : null);
   const streak: Streak | undefined = preview ? SAMPLE_STREAK : freshStreak ? liveStreak : undefined;
+  const streakCard = useLinger(streak && (streakTips || preview) ? streak : undefined, TIP_EXIT_MS);
   const streakStage = preview ? SAMPLE_STREAK_STAGE : live?.stage ?? "";
   const streakHp = preview ? null : live?.hp;
   return (
     <div className="hex-hud-tips">
       {comp && (stageTips || preview) && <LevelLine comp={comp} live={live} preview={preview} />}
-      {streak && (streakTips || preview) && <StreakLine streak={streak} stage={streakStage} hp={streakHp} />}
+      {streakCard.value && <StreakLine streak={streakCard.value} stage={streakStage} hp={streakHp} leaving={streakCard.leaving} />}
     </div>
   );
 }

@@ -2,6 +2,13 @@ name = "hexforge-riot-proxy"
 main = "src/index.js"
 compatibility_date = "2024-12-01"
 
+# Requests that reach Riot (cache misses), per client IP and Cloudflare location.
+# The binding needs Wrangler 4.36 or newer.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
+
 [vars]
 # Optional: restrict allowed Riot hosts if needed (handled in code)
 ENVIRONMENT = "production"

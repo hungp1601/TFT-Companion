@@ -1,125 +1,94 @@
-# HexForge Companion v0.5.0 — Riot Games Compliance Audit
+# HexForge Companion — Riot Games Compliance Notes
 
-This document details how HexForge Companion complies with every Riot Games Third-Party Application Policy. It serves as the audit reference for Production API key applications.
+Describes what the app does as of v1.3.1 plus unreleased changes on `main` (December 2026), next to the Riot policy area each feature touches. Update it together with the feature.
 
----
-
-## 1. Augment and Legend Data Restriction
-
-**Policy**: Third-party applications are strictly banned from calculating or displaying win rates, pick rates, or average match placements for active Augments, Legends, or Arena Mode mechanics.
-
-### ✅ Compliance Measures
-
-| Requirement | Implementation |
-|------------|---------------|
-| No augment win rates | `get_player_stats` command calculates only aggregate placement stats (total_games, avg_placement, wins, top4). No per-augment breakdown |
-| No legend win rates | Legend data is never fetched or stored. The `matches` schema has no legend-specific column |
-| No augment pick rates | Augment data is stored as a raw JSON text blob (`augments TEXT`) but never aggregated or displayed as percentages |
-| Qualitative guides only | The frontend can display static tier lists compiled by professional players — these are hardcoded metadata, not calculated from match history |
-| Legal boilerplate | `LegalFooter.tsx` displays Riot's disclaimer on every UI pane |
-
-**Verification**: All stats queries in `commands.rs` aggregate only placement values. Augment rows are stored but never SELECT'd for computation. The `matches` schema stores `augments TEXT` as a raw JSON blob — it is never parsed, aggregated, or displayed in the UI.
+It is **not** a statement that Riot has approved the app. Section 1 lists the features that need a decision before this document goes into a Production API key application.
 
 ---
 
-## 2. Live Match Anti-Scouting Restraints
+## 1. Open points to settle before a key application
 
-**Policy**: The application must remain completely passive during live matchmaking. Scouting utilities are strictly banned.
+Check each against the current [Riot policies](https://developer.riotgames.com/policies.html) and, where unclear, ask Riot.
 
-### ✅ Compliance Measures
+| Feature | What it does | Why it needs a decision |
+|---|---|---|
+| Lobby overlay (`LobbyOverlayPanel.tsx`, `get_lobby_players`) | During a match, lists the 8 players with current rank, average placement, win and top 4 rates, and last season's rank | Shows information about live opponents (scouting) |
+| Shop highlights (`ShopMarkers.tsx`) | Outlines shop cards that hold a champion of the comp the user pinned | Reacts to the live shop, so it may count as directing a purchase |
+| Comp guide tips (`guideUtils.ts`) | With a pinned comp, reminds the user to level or roll, from the stage, level, HP and streak read on screen | Advice based on live match state |
+| Augment choice overlay (`AugmentTierOverlay.tsx`) | Shows a qualitative S to D tier and a playstyle label for each offered augment | Advice on a live choice, though without statistics |
+| Armory choice overlay (same component) | Shows the average placement of each offered item | Statistics on a live choice |
+| Round tracker (`round_tracker/`) | Records opponent name, lobby HP, gold, level and augment picks of each round, from the screen | Collects opponent data during the match, stored locally |
 
-| Requirement | Implementation |
-|------------|---------------|
-| No opponent board tracking | API client never polls opponent data. Match data is fetched post-game only |
-| No next-opponent prediction | `RiotApiClient` has no lobby/spectate endpoints configured |
-| No loading screen tracking | Overlay remains in passthrough mode until user interacts |
-| Static metadata only | Pre-game display shows only static unit/trait tables from Data Dragon |
-| Passive architecture | All data flows are **player-initiated** — the app does nothing without user interaction |
-| **Live Match Status indicator** | `InGameIndicator.tsx` shows only a green/red dot + game start time. NO opponent PUUIDs, NO board composition, NO champion levels, NO items, NO augments. The underlying `get_active_game_status` IPC command calls TFT-SPECTATOR-V5 but extracts only `in_game: bool` and `game_start_time` from the response. Opponent data is parsed but never exposed to the frontend. |
-
-**Architecture verification**: The IPC command list contains no "scout" or "lobby" commands. The overlay defaults to cursor passthrough (`set_ignore_cursor_events(true)`).
-
-**Leaderboard display compliance**: `LeaderboardDisplay.tsx` shows only **public** Challenger, Grandmaster, and Master standings fetched via `GET /tft/league/v1/{challenger|grandmaster|master}`. These are aggregate leaderboards that Riot publishes publicly — no individual player targeting, no scouting, no live opponent tracking. Displaying public leaderboard data is explicitly allowable under Riot's policy.
+Turning off: shop highlights and stage tips have switches in **Guide → Levels**, and the augment scanner has one in **Settings**. The lobby overlay appears only when the user opens it. The round tracker has no switch.
 
 ---
 
-## 3. Decision Dictation Protection
+## 2. Augment and legend statistics
 
-**Policy**: The system must never provide real-time suggestions that dictate player decisions based on live match states.
-
-### ✅ Compliance Measures
-
-| Requirement | Implementation |
-|------------|---------------|
-| No gold spending advice | Frontend has no shop overlay or gold-optimization UI |
-| No item craft guidance | No "craft X item" prompts — item data is displayed statically |
-| No unit purchase direction | No shop highlighting or "buy this unit" recommendations |
-| Post-game analysis only | Match history and stats are presented as **data**, not as tactical suggestions |
+- No augment win rate, pick rate or average placement is computed or displayed. Augments carry qualitative tiers only (curated starter list, user import, or MetaTFT's published tier list).
+- `get_player_stats` aggregates placements only.
+- Item, unit, trait and comp statistics are shown. They come from MetaTFT's public data.
 
 ---
 
-## 4. Data Privacy and GDPR
+## 3. Live match data
 
-| Requirement | Implementation |
-|------------|---------------|
-| User data deletion | `request_account_deletion` command cascade-wipes all player + match records |
-| Local storage only | All match data is cached locally in SQLite. No cloud sync. |
-| No telemetry | The app sends zero analytics/tracking data. Only Riot API calls are made (and those are player-initiated) |
-
----
-
-## 5. API Key Lifecycle Compliance
-
-| Key Phase | Requirement | Implementation |
-|-----------|-------------|---------------|
-| Development (24h) | Local execution only | `ApiMode::Mock` used for offline dev, no API calls made |
-| Personal (persistent) | Single developer or small group | `ApiMode::Direct` reads key from `.env`, never hardcoded |
-| Production (annual audit) | Public traffic + RSO | `ApiMode::Proxy` routes through backend, key never in binary |
+- Opponents' boards, benches and items are not read or displayed. Lobby HP and opponent names are (see section 1).
+- `get_active_game_status` calls TFT-SPECTATOR-V5 for the linked player and passes only `in_game`, `game_id` and `game_start_time` to the UI.
+- Leaderboards show the public Challenger, Grandmaster, Master and rated ladder standings.
+- The app never sends input to the game.
 
 ---
 
-## 6. Branding and Trademark Policy
+## 4. Access to the game and client
 
-| Requirement | Compliance |
-|------------|-----------|
-| No "Riot" or "TFT" as prefix | Name **"HexForge Companion"** contains neither term |
-| No implying official endorsement | Legal boilerplate on every UI pane |
-| Distinctive branding | "HexForge" references the hexagonal board grid and forging comps — no trademark conflict |
+- **Windows and processes**: standard OS calls only (`CGWindowList` and `NSWorkspace` on macOS, window enumeration on Windows). No memory reading, no injection, no change to game files.
+- **Screen**: ScreenCaptureKit captures of the game window, read on the device with Apple Vision. Needs the user's Screen Recording permission. Match recording is off by default.
+- **Local files and APIs, read only**: `TFT.log`, the League and Riot Client lockfiles, the local League Client API (LCU), and the Live Client Data API on port 2999. They provide the signed-in Riot ID, the match state and the lobby's player list.
 
 ---
 
-## 7. Application Review Readiness
+## 5. Data and privacy
 
-This compliance audit document is part of the Production API key submission package. When submitting to Riot Games, ensure:
+**Stored on the user's computer only**: SQLite database (players, matches, rating history, recorded rounds with lobby names), log files, cached game assets, and replay videos. There is no analytics and no HexForge account or cloud storage.
 
-1. ✅ This audit document is attached
-2. ✅ Mockups showing all UI screens (with legal footer visible)
-3. ✅ User flow diagrams (search → resolve → view stats)
-4. ✅ Privacy Policy (documenting no cloud data collection)
-5. ✅ Terms of Service (documenting compliance with Riot policies)
-6. ✅ `riot.txt` placed at domain root for website verification
+**Sent over the network**
 
----
+| To | What |
+|---|---|
+| HexForge Worker, which forwards to the Riot API | Riot IDs, PUUIDs and match IDs being looked up |
+| MetaTFT | Riot IDs of looked-up players, and of **all lobby players** when the lobby overlay is open. Statistics requests carry no player data |
+| Data Dragon, CommunityDragon | Asset requests |
+| GitHub | Update checks |
 
-## Policy References
+Some requests are automatic: statistics sync every 30 minutes, game status every 30 seconds while a player is linked, rank lookup at game start, and update checks.
 
-- [Riot Games Third-Party Applications Policy](https://developer.riotgames.com/policies.html)
-- [Riot Games Legal Jibber-Jabber](https://www.riotgames.com/en/legal)
-- [Augment and Legend Data Ban](https://developer.riotgames.com/docs/tft#augment-and-legend-data)
----
-
-## 10. Process Detection Compliance
-
-**Policy**: Application must not scan or modify League of Legends memory, processes, or files beyond standard window detection.
-
-**HexForge Implementation**: The process watcher (`process_watcher.rs`) uses only:
-- `FindWindowW("RiotWindowClass")` — Win32 standard API for window class matching
-- `GetWindowRect()` — standard Win32 window geometry query
-- No memory scanning, no DLL injection, no file system modification
-- Process watcher is **read-only** — it only inspects which windows exist
-
-**Status**: ✅ Compliant — uses standard OS window enumeration, no game process interference.
+**Deletion**: **Settings → Your Data → Delete Data** (`request_account_deletion`) removes the linked player's profile, matches, rating history, recorded rounds and followed profile, and empties the log files. Replay videos stay in the user's Movies folder and can be deleted from the replay list.
 
 ---
 
-*Compliance audit current as of June 2026. Policy changes may require re-audit. Review [Riot Policies](https://developer.riotgames.com/policies.html) periodically.*
+## 6. API key handling
+
+| Mode | Key |
+|---|---|
+| Mock | None |
+| Direct (development) | Read from `.env`, never compiled in. Redacted from logs |
+| Proxy (default in releases) | Held as a secret by the Cloudflare Worker, never in the app |
+
+The Worker accepts only the endpoints the app uses and limits requests per client IP. The app waits out Riot's `Retry-After` on HTTP 429.
+
+---
+
+## 7. Branding
+
+- The name contains neither "Riot" nor "TFT". `LegalFooter.tsx` shows Riot's disclaimer.
+
+---
+
+## 8. Application checklist
+
+- [ ] Every point in section 1 decided, with the app and this document matching
+- [ ] Screenshots of all screens, including the in-game overlays
+- [ ] Privacy policy matching section 5
+- [ ] Terms of service
+- [ ] `riot.txt` at the domain root

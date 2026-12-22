@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import "./helpers/resolveTs.ts";
+
+const {
   curveAt,
   formatTftNumber,
   mergeCurveRows,
   parseTftFormat,
   renderTftText,
-} from "../src/components/meta-comps/tftText.ts";
+} = await import("../src/components/meta-comps/tftText.ts");
 
 test("parseTftFormat handles percent, shorthand p, percentMinusOne, minus1 and invertedPercent", () => {
   assert.equal(parseTftFormat('row="CritChance" format="p"'), "percent");

@@ -43,7 +43,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  color: var(--accent-ink);
+  color: var(--ink-on-badge);
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
   small {
@@ -188,7 +188,7 @@
   align-items: center;
   gap: 6px;
   background: var(--status-warn);
-  color: var(--ink-on-badge);
+  color: var(--accent-ink);
   padding: 4px 8px 4px 10px;
   border-radius: 6px;
   font-size: var(--text-sm);

@@ -298,12 +298,42 @@ pub fn match_exists(conn: &Connection, match_id: &str, puuid: &str) -> Result<bo
     }
 }
 
-/// Delete a player and all associated records (GDPR cascade).
-pub fn purge_player(conn: &Connection, puuid: &str) -> Result<(), rusqlite::Error> {
+/// Delete a player and all associated records: matches and rounds go by cascade.
+///
+/// `riot_id` (name, tag) also finds what the PUUID cannot: recorded round sessions, and the rows
+/// of the same account under another PUUID (Riot and MetaTFT each have their own).
+pub fn purge_player(
+    conn: &Connection,
+    puuid: &str,
+    riot_id: Option<(&str, &str)>,
+) -> Result<(), rusqlite::Error> {
     conn.execute("PRAGMA foreign_keys = ON", [])?;
-    conn.execute("DELETE FROM players WHERE puuid = ?1", params![puuid])?;
-    conn.execute("DELETE FROM rank_snapshots WHERE puuid = ?1", params![puuid])?;
-    Ok(())
+    let tx = conn.unchecked_transaction()?;
+    let mut puuids = vec![puuid.to_string()];
+    if let Some((name, tag)) = riot_id {
+        // Compared in Rust: SQLite's lower() only folds ASCII, and names are often Vietnamese.
+        let wanted = format!("{}#{}", name, tag).to_lowercase();
+        let find = |sql: &str| -> Result<Vec<String>, rusqlite::Error> {
+            let mut stmt = tx.prepare(sql)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows
+                .into_iter()
+                .filter(|(_, id)| id.to_lowercase() == wanted)
+                .map(|(key, _)| key)
+                .collect())
+        };
+        puuids.extend(find("SELECT puuid, game_name || '#' || tag_line FROM players")?);
+        for sid in find("SELECT session_id, self_riot_id FROM match_round_sessions")? {
+            tx.execute("DELETE FROM match_round_sessions WHERE session_id = ?1", params![sid])?;
+        }
+    }
+    for id in &puuids {
+        tx.execute("DELETE FROM players WHERE puuid = ?1", params![id])?;
+        tx.execute("DELETE FROM rank_snapshots WHERE puuid = ?1", params![id])?;
+    }
+    tx.commit()
 }
 
 /// Read a string setting from `app_settings`.
@@ -331,3 +361,32 @@ pub fn delete_setting(conn: &Connection, key: &str) -> Result<(), rusqlite::Erro
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purge_removes_every_trace_of_one_player_only() {
+        let conn = init_database(":memory:").unwrap();
+        for (puuid, name) in [("riot-a", "Đạt"), ("meta-a", "đạt"), ("b", "Other")] {
+            upsert_player(&conn, puuid, name, "VN2", "", 1, 1).unwrap();
+            upsert_match_participant(&conn, "M1", puuid, 1, 0, 1, 1, 1, 1, 1.0, "", "", 1100).unwrap();
+            insert_rank_snapshot(&conn, puuid, 1, 100).unwrap();
+        }
+        upsert_round_session(&conn, "s-a", "ĐẠT#vn2", 1, &[]).unwrap();
+        upsert_match_round(&conn, "s-a", "2-1", "WIN", "", None, None, None, None, "", 0, false, &[], 1).unwrap();
+        upsert_round_session(&conn, "s-b", "Other#VN2", 1, &[]).unwrap();
+
+        purge_player(&conn, "riot-a", Some(("Đạt", "VN2"))).unwrap();
+
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(count("players"), 1);
+        assert_eq!(count("matches"), 1);
+        assert_eq!(count("rank_snapshots"), 1);
+        assert_eq!(count("match_round_sessions"), 1);
+        assert_eq!(count("match_rounds"), 0);
+    }
+}

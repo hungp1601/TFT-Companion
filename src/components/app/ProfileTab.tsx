@@ -249,13 +249,17 @@ function ProfileWidgets({
   const [extended, setExtended] = useState<DetailedMatch[] | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const limitRef = useRef(limit);
   limitRef.current = limit;
+  const puuidRef = useRef(playerPuuid);
+  puuidRef.current = playerPuuid;
 
   useEffect(() => {
     setLimit(FIRST_PAGE);
     setExtended(null);
     setHasMore(true);
+    setLoadMoreFailed(false);
   }, [playerPuuid]);
   // After a refresh (e.g. a game just ended) keep the pages already loaded, with the new game on top.
   useEffect(() => {
@@ -268,19 +272,27 @@ function ProfileWidgets({
   const handleLoadMore = useCallback(async () => {
     if (loadingMore) return;
     const next = limitRef.current + PAGE_SIZE;
+    // The answer is dropped when another player was opened meanwhile.
+    const isCurrent = () => puuidRef.current === playerPuuid;
     setLoadingMore(true);
+    setLoadMoreFailed(false);
     try {
       const available = await tauriInvoke<number>("load_more_matches", { total: next });
       const rows = await tauriInvoke<DetailedMatch[]>("get_detailed_matches", { limit: next });
+      if (!isCurrent()) return;
       setExtended(rows ?? null);
       setLimit(next);
       setHasMore(available >= next && next < MAX_GAMES);
     } catch {
-      setHasMore(false);
+      // Show the games that did arrive, and let the user ask for the rest again.
+      const rows = await tauriInvoke<DetailedMatch[]>("get_detailed_matches", { limit: next }).catch(() => null);
+      if (!isCurrent()) return;
+      if (rows) setExtended(rows);
+      setLoadMoreFailed(true);
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore]);
+  }, [loadingMore, playerPuuid]);
 
   const listedMatches = extended ?? matches;
 
@@ -295,6 +307,7 @@ function ProfileWidgets({
         onLoadMore={handleLoadMore}
         hasMore={hasMore && (matches?.length ?? 0) >= FIRST_PAGE / 2}
         loadingMore={loadingMore}
+        loadMoreFailed={loadMoreFailed}
         onRefresh={onRefreshMatches}
         refreshLoading={refreshLoading}
         onInspectPlayer={onInspectPlayer}

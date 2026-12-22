@@ -129,7 +129,8 @@
   background: var(--accent-soft);
   border-bottom-color: var(--accent);
 }
-:root[data-theme="light"] .hex-trait-chip { background: var(--bg-trait-chip); color: var(--text-trait-chip); }
+// Trait glyphs are white images: on the light tinted chips they are drawn dark instead.
+:root[data-theme="light"] :is(.hex-trait-icon, .tb-trait-icon) { filter: brightness(0); opacity: 0.75; }
 :root[data-theme="light"] .hex-small-btn { color: var(--accent-hover); }
 :root[data-theme="light"] .hex-rank-crest, :root[data-theme="light"] .hex-cutoff-icon { filter: var(--shadow-icon); }
 :root[data-theme="light"] .hex-rank-badge { background: var(--bg-surface-subtle); }

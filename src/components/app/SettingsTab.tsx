@@ -1,21 +1,131 @@
+import { useEffect, useState, type CSSProperties } from "react";
+import { useGlassLevel } from "../../hooks/useGlass";
 import type { UpdateInfo } from "../../hooks/useAppUpdater";
 import { useI18n } from "../../i18n";
-import { IconActivity, IconRefresh } from "../icons";
+import { IconActivity, IconRefresh, IconSun } from "../icons";
 import { MacOsSetupCard } from "../MacOsSetupCard";
+import { tauriInvoke, type PlayerInfo } from "./appUtils";
 
 interface SettingsTabProps {
   inTauri: boolean;
   apiMode: string;
   dbPath: string;
   updateInfo: UpdateInfo;
+  player: PlayerInfo | null;
 }
 
-export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo }: SettingsTabProps) {
+/** Deletes what the app stored locally about the linked player, after a second click to confirm. */
+function DeleteDataCard({ player }: { player: PlayerInfo | null }) {
   const { t } = useI18n();
+  const [step, setStep] = useState<"idle" | "confirm" | "busy" | "done">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  // A confirmation only counts for the player it was asked about.
+  useEffect(() => {
+    if (player) setStep("idle");
+    setError(null);
+  }, [player?.puuid]);
+
+  const remove = async () => {
+    setStep("busy");
+    setError(null);
+    try {
+      await tauriInvoke("request_account_deletion");
+      setStep("done");
+    } catch (err) {
+      setError(String(err));
+      setStep("idle");
+    }
+  };
+
+  return (
+    <section className="hex-meta-card">
+      <div className="hex-meta-header">
+        <h3>{t("settings.dataTitle")}</h3>
+        {player && <span className="hex-diag-pill">{player.game_name}#{player.tag_line}</span>}
+      </div>
+      <div className="hex-update-row">
+        <div className="hex-update-status" role="status">
+          {error ? (
+            <span className="hex-update-err">{t("settings.dataError")}: {error}</span>
+          ) : step === "done" ? (
+            <span className="hex-update-ok">{t("settings.dataDone")}</span>
+          ) : (
+            <span className="hex-diag-lbl">
+              {t(!player ? "settings.dataNoPlayer" : step === "confirm" ? "settings.dataConfirmHint" : "settings.dataHint")}
+            </span>
+          )}
+        </div>
+        {player && (
+          <div className="hex-update-actions">
+            {step === "confirm" ? (
+              <>
+                <button type="button" className="hex-small-btn" onClick={() => void remove()}>
+                  {t("settings.dataConfirm")}
+                </button>
+                <button type="button" className="hex-small-btn" onClick={() => setStep("idle")}>
+                  {t("settings.dataCancel")}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="hex-small-btn"
+                disabled={step === "busy"}
+                onClick={() => setStep("confirm")}
+              >
+                {t("settings.dataDelete")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player }: SettingsTabProps) {
+  const { t } = useI18n();
+  const [glass, setGlass] = useGlassLevel();
 
   return (
     <div className="hex-tab-pane hex-settings-pane">
       <h1>{t("nav.settings")}</h1>
+      <section className="hex-meta-card">
+        <div className="hex-meta-header">
+          <h3><IconSun size={16} />{t("settings.appearance")}</h3>
+        </div>
+        <div className="hex-setting">
+          <div className="hex-setting-head">
+            <label htmlFor="glass-level">{t("settings.glassLevel")}</label>
+            <output htmlFor="glass-level">{glass === 0 ? t("settings.glassNone") : `${glass}%`}</output>
+          </div>
+          <input
+            id="glass-level"
+            className="hex-range"
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            value={glass}
+            style={{ "--fill": `${glass}%` } as CSSProperties}
+            onChange={(event) => setGlass(Number(event.target.value))}
+            aria-valuetext={glass === 0 ? t("settings.glassNone") : `${glass}%`}
+            aria-describedby="glass-hint"
+          />
+          <div className="hex-range-ends" aria-hidden="true">
+            <span>{t("settings.glassNone")}</span>
+            <span>{t("settings.glassClear")}</span>
+          </div>
+          <div className="hex-glass-preview" aria-hidden="true">
+            <div>
+              <strong>{t("settings.glassPreview")}</strong>
+              <span>{t("settings.glassPreviewText")}</span>
+            </div>
+          </div>
+          <p id="glass-hint">{t("settings.glassHint")}</p>
+        </div>
+      </section>
       {inTauri && <MacOsSetupCard />}
       <section className="hex-meta-card">
         <div className="hex-meta-header">
@@ -102,6 +212,7 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo }: SettingsTa
           <code className="hex-diag-val" title={inTauri ? dbPath : undefined}>{inTauri ? dbPath : "—"}</code>
         </div>
       </section>
+      {inTauri && <DeleteDataCard player={player} />}
     </div>
   );
 }

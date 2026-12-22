@@ -86,9 +86,9 @@
 $cost-levels: (1, 2, 3, 4, 5, 6);
 
 $meta-tiers: (
-  S: (bg: var(--meta-s), fg: var(--ink-on-dark)),
+  S: (bg: var(--meta-s), fg: var(--ink-on-badge)),
   A: (bg: var(--meta-a), fg: var(--ink-on-badge)),
-  B: (bg: var(--meta-b), fg: var(--ink-on-dark)),
+  B: (bg: var(--meta-b), fg: var(--ink-on-badge)),
   C: (bg: var(--meta-c), fg: var(--ink-on-badge)),
   D: (bg: var(--meta-unknown), fg: var(--ink-on-dark)),
 );

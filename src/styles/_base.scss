@@ -168,7 +168,7 @@ body {
   position: fixed;
   z-index: 99999;
   width: 240px;
-  background: var(--bg-overlay-panel);
+  background: var(--glass-solid);
   border: 1px solid var(--border-accent);
   border-radius: 7px;
   padding: 8px 10px;
@@ -187,6 +187,7 @@ body {
   gap: 7px;
 }
 .hex-tooltip-icon {
+  background: var(--bg-trait-chip); // trait glyphs are white
   width: 26px;
   height: 26px;
   border-radius: 4px;

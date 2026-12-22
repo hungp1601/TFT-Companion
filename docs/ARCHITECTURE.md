@@ -75,7 +75,7 @@ flowchart TB
 | Module | Responsibility |
 |--------|----------------|
 | `main.rs` | Binary entrypoint, invokes `lib::run()` |
-| `lib.rs` | `AppState`, `hexasset://` async asset cache protocol, menu bar tray, single-instance lock, auto-updater, 30-min meta lazy-sync loop, global shortcut (`Option+A`), registers 32 IPC commands |
+| `lib.rs` | `AppState`, `hexasset://` async asset cache protocol, menu bar tray, single-instance lock, auto-updater, 30-min meta lazy-sync loop, registers 32 IPC commands |
 | `commands.rs` | 32 `#[tauri::command]` handlers covering Riot Account/Match/League APIs, overlay control, meta data queries, OCR trigger/calibration, and GDPR deletion |
 | `overlay.rs` | Converts macOS `NSWindow` to non-activating `NSPanel` (`level=1000`, `FullScreenAuxiliary`, `CanJoinAllSpaces`), manages `ActivationPolicy::Accessory`, hit-test click-through loop, and dynamic keyboard focus for overlay search inputs |
 | `process_watcher.rs` | Detects TFT process & window geometry via `NSWorkspace` + `CGWindowList`; emits `tft-attached` / `tft-detached` |

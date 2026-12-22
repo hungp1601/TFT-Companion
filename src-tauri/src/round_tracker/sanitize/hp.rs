@@ -20,6 +20,9 @@ pub(in crate::round_tracker) const HP_RESTORE_CONFIRM_MS: i64 = 3_000;
 
 /// Damage from the previous round can still land this long after the stage badge flips.
 pub(in crate::round_tracker) const LATE_DAMAGE_WINDOW_MS: i64 = 8_000;
+/// If your HP has not been read yet this round (an info panel covered it), a loss first seen
+/// within this long is still the previous round's: planning lasts ~30s and deals no damage.
+pub(in crate::round_tracker) const UNSEEN_HP_WINDOW_MS: i64 = 25_000;
 
 /// Accepted 0 HP: what you had before, and when.
 #[derive(Debug, Clone)]

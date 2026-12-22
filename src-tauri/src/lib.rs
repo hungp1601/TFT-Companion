@@ -4,21 +4,23 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 mod api;
+mod api_mock;
 mod augment_scanner;
 mod commands;
 mod db;
 mod lobby;
 mod logger;
 mod drag_ghost;
+mod hotkey;
 mod match_recorder;
 mod meta_data;
 mod overlay;
 mod process_watcher;
+mod rate_limit;
 mod round_tracker;
 
 pub struct AppState {
     pub db: Mutex<Connection>,
-    pub api_key: String,
     pub api_mode: api::ApiMode,
     pub active_puuid: Mutex<Option<String>>,
     pub active_platform: Mutex<String>,
@@ -27,6 +29,25 @@ pub struct AppState {
     pub cached_matches: Mutex<Vec<commands::DetailedMatch>>,
     /// Shared flag that keeps the process-watcher thread alive.
     pub watcher_running: Arc<AtomicBool>,
+}
+
+impl AppState {
+    /// Run `write` only while `puuid` is still the linked player, and keep it linked until `write`
+    /// returns. Anything fetched over the network must be cached through this: the user may have
+    /// switched player meanwhile. Switching sets `active_puuid` first and clears the caches after,
+    /// so a write that got in just before the switch is wiped with them.
+    ///
+    /// `write` may lock the caches, never `active_puuid` or `db`.
+    pub fn if_active(&self, puuid: &str, write: impl FnOnce()) -> bool {
+        let Ok(active) = self.active_puuid.lock() else {
+            return false;
+        };
+        if active.as_deref() != Some(puuid) {
+            return false;
+        }
+        write();
+        true
+    }
 }
 
 /// Return the database path as a display string.
@@ -142,12 +163,6 @@ pub fn run() {
     ).ok();
 
     let api_mode = api::ApiMode::from_env();
-    let api_key = match &api_mode {
-        api::ApiMode::Direct { api_key, .. } => api_key.clone(),
-        api::ApiMode::Mock => String::from("MOCK_MODE"),
-        api::ApiMode::Proxy { proxy_base } => format!("proxy:{}", proxy_base),
-    };
-
     let db_path = dirs_data_local()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
         .join("HexForge")
@@ -283,6 +298,9 @@ pub fn run() {
             let handle = app.handle().clone();
             process_watcher::spawn_watcher(handle.clone(), watcher_flag_setup.clone());
 
+            #[cfg(target_os = "macos")]
+            augment_scanner::warm_up_ocr();
+
             // Start optional background augment auto-scanner
             augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag_setup.clone());
 
@@ -334,42 +352,6 @@ pub fn run() {
                 });
             }
 
-            // Register global shortcut Option+A (Alt+A) for instant augment tier scan
-            {
-                use tauri::Emitter;
-                use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-                let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::KeyA);
-                let app_for_hotkey = handle.clone();
-                if let Err(e) = app.global_shortcut().on_shortcut(shortcut, move |_app, _sc, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        let h = app_for_hotkey.clone();
-                        std::thread::spawn(move || {
-                            let state = h.state::<AppState>();
-                            let payload = augment_scanner::run_augment_scan(&state.db, None, None);
-                            let matched_count = payload
-                                .slots
-                                .iter()
-                                .filter(|s| s.matched_api_name.is_some())
-                                .count();
-                            if payload.ok && matched_count >= 1 {
-                                augment_scanner::mark_overlay_cards_shown(true);
-                                if payload.kind == "augment" {
-                                    round_tracker::record_augment_offer(&h, &payload);
-                                }
-                                let _ = h.emit("augments-detected", &payload);
-                            } else {
-                                augment_scanner::mark_overlay_cards_shown(false);
-                                let _ = h.emit("augments-cleared", ());
-                            }
-                        });
-                    }
-                }) {
-                    hlog!("Global shortcut Alt+A registration failed: {}", e);
-                } else {
-                    hlog!("Global shortcut Option+A / Alt+A registered for instant augment scan");
-                }
-            }
-
             // Register system tray
             #[cfg(desktop)]
             if let Err(e) = setup_tray(app) {
@@ -380,7 +362,6 @@ pub fn run() {
         })
         .manage(AppState {
             db: Mutex::new(conn),
-            api_key,
             api_mode,
             active_puuid: Mutex::new(None),
             active_platform: Mutex::new(
