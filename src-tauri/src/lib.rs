@@ -1,3 +1,7 @@
+// Screen reading and recording exist only on macOS, so elsewhere their helpers look unused.
+// macOS builds still report code that really is.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
+
 use rusqlite::Connection;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
