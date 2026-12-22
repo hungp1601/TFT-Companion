@@ -12,9 +12,11 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::heuristics::infer_qualitative_tier_and_category;
 use super::{
-    get_scan_y_offset, is_auto_scan_enabled, scan_in_process, set_auto_scan_enabled,
-    AugmentScanPayload, DetectedAugmentSlot, OVERLAY_CARDS_SHOWN,
+    get_scan_y_offset, is_auto_scan_enabled, set_auto_scan_enabled, AugmentScanPayload,
+    DetectedAugmentSlot, OVERLAY_CARDS_SHOWN,
 };
+#[cfg(target_os = "macos")]
+use super::scan_in_process;
 
 /// Last enriched scan, keyed by the meta snapshot it was matched against and the exact Swift slot
 /// output. While cards stay on screen the auto-scanner polls every 180ms and Swift returns identical
