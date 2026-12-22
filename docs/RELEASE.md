@@ -14,7 +14,53 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.3.1 (Latest)
+## What's New in v1.4.0 (Latest)
+
+- **See-through glass overlay, with an amount you choose**:
+  - In-game panels are now tinted glass, so the board stays visible behind them. **Settings → Appearance → Glass amount** goes from solid (0%) to clearest (100%), with a live preview.
+  - Panels stay solid when the system asks for more contrast or less transparency.
+- **Refreshed look, especially the light theme**:
+  - New light palette: cleaner gold, cool blue-white surfaces, darker text and soft card shadows. Trait chips are tinted by breakpoint, and emblems no longer sit in dark frames.
+  - Smoother motion: overlay panels fade in and out, comp and match details open gently, and switching theme cross-fades the whole window.
+- **More reliable in-match reading (macOS)**:
+  - Augment picks are read from your actual click and checked against the icon on the board.
+  - Unit info panels covering the sidebar are no longer read as your HP, and win/loss streaks survive frames where HP cannot be read.
+  - The text model loads at startup, so the overlay is not blind at the start of the first match after an update.
+- **Smarter Flex Emblem scoring**: unit quality and carry now weigh more than raw trait count, checked against MetaTFT's meta comps.
+- **Safer data handling**:
+  - **Settings → Your Data** deletes a player's profile, matches, rating history, recorded rounds and logs in one step.
+  - API keys are removed from log files, and requests wait out Riot's rate limit instead of failing.
+- **Fixes**:
+  - Comp rankings showed silver traits as gold and gold traits as purple.
+  - Tall tooltips were cut off at the top of the window.
+  - Loading more matches keeps the games that arrived when some fail, and switching player no longer mixes in the previous player's data.
+  - `Option+A` is only taken while a TFT game is open.
+
+### Ghi chú phát hành v1.4.0 (VI)
+
+- **Overlay kính trong suốt, tự chỉnh độ trong**:
+  - Các bảng trong trận giờ là kính màu, vẫn nhìn thấy bàn đấu phía sau. **Cài đặt → Giao diện → Độ trong của kính** chỉnh từ đặc hẳn (0%) tới trong nhất (100%), có khung xem trước.
+  - Bảng tự chuyển sang đặc khi hệ thống yêu cầu tăng tương phản hoặc giảm độ trong suốt.
+- **Giao diện mới, nhất là nền sáng**:
+  - Bảng màu nền sáng mới: vàng sạch hơn, nền trắng xanh, chữ đậm hơn và thẻ có bóng nhẹ. Chip tộc hệ tô theo mốc, ấn không còn khung tối.
+  - Chuyển động mượt hơn: bảng overlay hiện và ẩn dần, chi tiết đội hình và trận đấu mở nhẹ nhàng, đổi sáng/tối chuyển mờ cả cửa sổ.
+- **Đọc trận đấu ổn định hơn (macOS)**:
+  - Lõi đã chọn được đọc từ cú bấm chuột thật và đối chiếu với biểu tượng trên bàn đấu.
+  - Bảng thông tin tướng che thanh bên không còn bị đọc nhầm thành máu, chuỗi thắng/thua không bị mất khi có lúc không đọc được máu.
+  - Mô hình đọc chữ được nạp ngay khi mở app, nên overlay không bị "mù" ở đầu trận đầu tiên sau khi cập nhật.
+- **Chấm điểm Flex ấn hợp lý hơn**: chất lượng tướng và tướng gánh được tính nặng hơn số lượng tộc hệ, đã đối chiếu với đội hình meta của MetaTFT.
+- **Dữ liệu an toàn hơn**:
+  - **Cài đặt → Dữ liệu của bạn** xoá hồ sơ, trận đấu, lịch sử điểm, các vòng đã ghi và log của người chơi trong một lần.
+  - API key được xoá khỏi file log, và app chờ hết giới hạn truy cập của Riot thay vì báo lỗi.
+- **Sửa lỗi**:
+  - Xếp hạng đội hình hiện mốc bạc thành vàng và mốc vàng thành tím.
+  - Bảng chú thích dài bị cụt ở mép trên cửa sổ.
+  - Tải thêm trận giữ lại những trận đã tải được khi có trận lỗi, và đổi người chơi không còn lẫn dữ liệu của người trước.
+  - `Option+A` chỉ bị chiếm khi đang mở trận TFT.
+
+---
+
+## What's New in v1.3.1
 
 - **Accurate TFT stat & tooltip formatting (`tftText.ts`, `metaCompsUtils.ts`, `tftText.test.ts`)**:
   - Fixed percentage formatting for shorthand and multiplier tags (`format="p"`, `format="percentMinusOne"`, `format="minus1"`, `format="invertedPercent"`) across both `<TFTCurveTable/>` and `<TFTAttribute/>` — stats like Renegade Crit Chance / Crit Damage / Durability and item/unit multipliers now display `20%` / `10%` instead of raw decimals (`0.2` / `0.1`).
