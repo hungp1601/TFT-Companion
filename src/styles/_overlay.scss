@@ -255,7 +255,7 @@
     padding: 0 8px 0 7px;
     color: var(--status-danger);
     background: var(--status-danger-soft);
-    svg circle:last-child { animation: hex-rec-pulse 1.6s ease-in-out infinite; }
+    svg { animation: hex-rec-pulse 1.6s ease-in-out infinite; }
   }
   &.is-pending, &.has-error { padding: 0 8px 0 7px; }
   // The button is disabled while pending, but it is feedback, not a dead control.
@@ -279,7 +279,7 @@
   transform: translate(-50%, 0);
   visibility: hidden;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity 120ms ease, visibility 120ms;
   &.is-above { transform: translate(-50%, -100%); }
   &.is-visible { visibility: visible; opacity: 1; }
 }
@@ -291,15 +291,16 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-@keyframes hex-rec-pulse { 50% { opacity: 0.25; } }
+// On the whole icon: a shape inside an SVG has no layer of its own and would repaint all match long.
+@keyframes hex-rec-pulse { 50% { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) {
-  .hex-overlay-recbtn.is-live svg circle:last-child { animation: none; }
+  .hex-overlay-recbtn.is-live svg { animation: none; }
 }
 .hex-overlay-pillbtn[aria-expanded="true"] {
-  background: var(--accent);
-  color: var(--accent-ink);
-  &:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-ink); }
-  &:focus-visible { outline-color: var(--accent-ink); }
+  background: var(--accent-fill);
+  color: var(--accent-fill-ink);
+  &:hover:not(:disabled) { background: var(--accent-fill-hover); color: var(--accent-fill-ink); }
+  &:focus-visible { outline-color: var(--accent-fill-ink); }
 }
 .overlay-view {
   :is(.hex-comps-overlay-drawer, .hex-items-overlay-drawer, .hex-lobby-drawer) {
@@ -548,8 +549,8 @@
   font-weight: 700;
   padding: 1px 4px;
   border-radius: 3px;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--accent-fill);
+  color: var(--accent-fill-ink);
 }
 .hex-lobby-tag, .hex-lobby-sub {
   font-size: var(--text-xs);

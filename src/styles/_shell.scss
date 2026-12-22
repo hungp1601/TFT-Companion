@@ -206,13 +206,13 @@
   padding: 0 14px;
   border: none;
   border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--accent-fill);
+  color: var(--accent-fill-ink);
   font-size: var(--text-base);
   font-weight: var(--weight-bold);
   cursor: pointer;
   transition: background-color var(--ease-fast);
-  &:hover { background: var(--accent-hover); }
+  &:hover { background: var(--accent-fill-hover); }
 }
 .hex-shell-main {
   display: flex;

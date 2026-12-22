@@ -39,12 +39,25 @@ function getCacheTtl(pathname) {
   return 0;
 }
 
+// Exactly the endpoints the app calls (src-tauri/src/api.rs). Add new ones here too.
+const ALLOWED_PATHS = [
+  /^\/riot\/account\/v1\/accounts\/by-riot-id\/[^/]+\/[^/]+$/,
+  /^\/riot\/account\/v1\/accounts\/by-puuid\/[^/]+$/,
+  /^\/riot\/account\/v1\/active-shards\/by-game\/tft\/by-puuid\/[^/]+$/,
+  /^\/riot\/account\/v1\/region\/by-game\/tft\/by-puuid\/[^/]+$/,
+  /^\/tft\/summoner\/v1\/summoners\/by-puuid\/[^/]+$/,
+  /^\/tft\/match\/v1\/matches\/by-puuid\/[^/]+\/ids$/,
+  /^\/tft\/match\/v1\/matches\/[^/]+$/,
+  /^\/tft\/league\/v1\/by-puuid\/[^/]+$/,
+  /^\/tft\/league\/v1\/(challenger|grandmaster|master)$/,
+  /^\/tft\/league\/v1\/entries\/[A-Z]+\/(I|II|III|IV)$/,
+  /^\/tft\/league\/v1\/rated-ladders\/[A-Z_]+\/top$/,
+  /^\/tft\/status\/v1\/platform-data$/,
+  /^\/lol\/spectator\/tft\/v5\/active-games\/by-puuid\/[^/]+$/,
+];
+
 function isAllowedRiotPath(pathname) {
-  return (
-    pathname.startsWith("/riot/") ||
-    pathname.startsWith("/tft/") ||
-    pathname.startsWith("/lol/spectator/tft/")
-  );
+  return ALLOWED_PATHS.some((re) => re.test(pathname));
 }
 
 function timingSafeEqual(a, b) {
@@ -150,6 +163,18 @@ export default {
       const cached = await cache.match(cacheKey);
       if (cached) {
         return cached;
+      }
+    }
+
+    // Counted only here, so cached answers stay free. Without the binding there is no limit.
+    if (env.RATE_LIMITER) {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const { success } = await env.RATE_LIMITER.limit({ key: ip });
+      if (!success) {
+        return Response.json(
+          { error: "Too many requests" },
+          { status: 429, headers: { "Retry-After": "10", "Cache-Control": "no-store" } }
+        );
       }
     }
 

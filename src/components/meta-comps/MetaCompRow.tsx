@@ -29,11 +29,12 @@ interface MetaCompRowProps {
   overlay?: boolean;
 }
 
+/** MetaTFT effect styles (see TraitChip), not the Riot match scale used by the match history. */
 function traitStyleClass(style: number): string {
-  if (style === 6) return "hex-trait-unique";
-  if (style >= 4) return "hex-trait-prismatic";
-  if (style === 3) return "hex-trait-gold";
-  if (style === 2) return "hex-trait-silver";
+  if (style >= 6) return "hex-trait-unique";
+  if (style >= 5) return "hex-trait-prismatic";
+  if (style === 4) return "hex-trait-gold";
+  if (style >= 2) return "hex-trait-silver";
   return "hex-trait-bronze";
 }
 

@@ -37,6 +37,8 @@ interface MatchHistoryProps {
   onLoadMore?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
+  /** The last page failed: wait for the user to retry instead of asking again on scroll. */
+  loadMoreFailed?: boolean;
 }
 
 export function MatchHistory({
@@ -48,6 +50,7 @@ export function MatchHistory({
   onLoadMore,
   hasMore = false,
   loadingMore = false,
+  loadMoreFailed = false,
 }: MatchHistoryProps = {}) {
   const { t } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
@@ -55,7 +58,7 @@ export function MatchHistory({
   const [queueFilter, setQueueFilter] = useState<QueueFilter>("ALL");
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   // "Today" never grows with older games, so scrolling it must not page through history.
-  const canLoadMore = Boolean(onLoadMore) && hasMore && !loadingMore && queueFilter !== "TODAY";
+  const canLoadMore = Boolean(onLoadMore) && hasMore && !loadingMore && !loadMoreFailed && queueFilter !== "TODAY";
 
   // Infinite scroll: ask for older games once the end of the list is near the viewport.
   useEffect(() => {
@@ -560,6 +563,12 @@ export function MatchHistory({
         {((hasMore && queueFilter !== "TODAY") || loadingMore) && (
           <div ref={loadMoreRef} className="hex-match-load-more">
             {loadingMore ? <div className="hex-loading-pulse" /> : null}
+            {loadMoreFailed && !loadingMore ? (
+              <div className="hex-update-row" role="status">
+                <span className="hex-update-err">{t("match.loadMoreFailed")}</span>
+                <button type="button" className="hex-small-btn" onClick={onLoadMore}>{t("match.loadMoreRetry")}</button>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { applyTheme } from "../utils/applyTheme";
 
 export type ThemeMode = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -27,7 +28,7 @@ export function useTheme() {
   const resolved: ResolvedTheme = mode === "system" ? systemTheme : mode;
 
   useEffect(() => {
-    document.documentElement.dataset.theme = resolved;
+    applyTheme(resolved);
   }, [resolved]);
 
   useEffect(() => {

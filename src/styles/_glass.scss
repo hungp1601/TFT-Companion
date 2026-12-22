@@ -1,0 +1,70 @@
+// Liquid glass for the in-game overlay window. Dashboard styles are untouched.
+// Values live in tokens.css (--glass-*). No backdrop-filter: the overlay is a transparent
+// window, so a CSS blur has no game pixels to work on and would only cost frames.
+
+@mixin glass($tint: var(--glass-tint)) {
+  background: var(--glass-sheen), $tint;
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  text-shadow: var(--glass-text-shadow);
+}
+
+// A system that asks for more contrast (macOS) or less transparency (Windows) always gets solid
+// panels; !important beats the inline value useGlass sets.
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  :root { --glass-level: 0% !important; }
+}
+
+.overlay-view {
+  // Dense content sits in wells: see-through too, but a step more solid than the panel around it.
+  --bg-surface: var(--glass-well);
+  --bg-surface-hover: var(--glass-well-hover);
+  --bg-input: var(--glass-well);
+  // Inks tuned to hold 4.5:1 through the tint over a bright board.
+  --text-secondary: var(--glass-text-secondary);
+  --text-muted: var(--glass-text-muted);
+  --text-faint: var(--glass-text-muted);
+  --accent: var(--glass-accent);
+  --status-ok: var(--glass-ok);
+  --status-danger: var(--glass-danger);
+  --radius-lg: 14px;
+
+  :is(.hex-comps-overlay-drawer, .hex-items-overlay-drawer, .hex-augments-overlay-drawer, .hex-lobby-drawer),
+  > .tb-state-box,
+  .hex-pinned-comp {
+    @include glass;
+  }
+  .hex-overlay-pillbar, .hex-pinned-widget, .hex-augment-mini-card {
+    @include glass(var(--glass-tint-clear));
+  }
+  .hex-overlay-hint { @include glass(var(--glass-solid)); }
+  .hex-hud-tip {
+    @include glass(color-mix(in srgb, var(--tip) 16%, var(--glass-tint)));
+    border-color: var(--tip);
+  }
+  .hex-augment-mini-card:has(.hex-choice-match) { border-color: var(--accent); }
+
+  .hex-overlay-pillbar {
+    border-radius: var(--radius-pill);
+    .hex-overlay-pillbtn { border-radius: var(--radius-pill); color: var(--text-primary); }
+    .hex-overlay-pillbtn[aria-expanded="true"] { color: var(--accent-fill-ink); }
+  }
+
+  .hex-lobby-table-wrap, .hex-items-table-wrap, .hex-pin-guide,
+  .tb-workbench, .tb-capture-bar, .tb-card, .tb-swap-panel, .tb-fix-panel, .tb-roadmap-row,
+  .tb-mode-tabs, .tb-root-overlay .tb-state-box {
+    background: var(--glass-well);
+  }
+  .tb-overlay-header { background: transparent; }
+  .hex-pin-guide { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .hex-error { background: var(--status-danger-soft); color: var(--status-danger); }
+
+  :is(.tb-mini-unit-drop, .tb-mini-unit-add, .tb-roadmap-unit-add)::after { color: var(--accent-ink); }
+
+  // Rows scroll under these headers, so they stay solid.
+  .hex-lobby-table th, .hex-items-table th { background: var(--glass-solid); }
+  // Dark ink on a filled badge or button needs no shadow.
+  :is(.hex-comp-tier, .hex-augment-mini-tier, .hex-lobby-self-tag, .hex-hud-tip-badge, [aria-expanded="true"], [aria-pressed="true"]) {
+    text-shadow: none;
+  }
+}

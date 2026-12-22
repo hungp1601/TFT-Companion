@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::OnceLock;
+
+use crate::api_mock::read_mock_json;
+use crate::rate_limit::{
+    note_rate_limit, parse_retry_after, rate_limit_remaining, url_host, MAX_RATE_LIMIT_RETRIES,
+    MAX_RETRY_WAIT,
+};
 
 /// Operational mode for the Riot API client.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum ApiMode {
     /// Read mock JSON files from `src-tauri/mock/` — no network calls.
     Mock,
@@ -11,6 +15,24 @@ pub enum ApiMode {
     Direct { api_key: String, region: String, platform: String },
     /// Route all calls through a proxy backend that holds the Production key.
     Proxy { proxy_base: String },
+}
+
+/// Hand-written so logging a mode can never print the key.
+impl std::fmt::Debug for ApiMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Mock => f.write_str("Mock"),
+            Self::Direct { region, platform, .. } => f
+                .debug_struct("Direct")
+                .field("api_key", &"<redacted>")
+                .field("region", region)
+                .field("platform", platform)
+                .finish(),
+            Self::Proxy { proxy_base } => {
+                f.debug_struct("Proxy").field("proxy_base", proxy_base).finish()
+            }
+        }
+    }
 }
 
 pub const DEFAULT_RIOT_PROXY_URL: &str = "https://hexforge-riot-proxy.hungkb16.workers.dev";
@@ -211,63 +233,6 @@ pub struct PlatformStatusDto {
     pub incidents: Option<Vec<serde_json::Value>>,
 }
 
-// ── Mock helpers ──────────────────────────────────────────
-
-static MOCK_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-fn mock_path() -> &'static PathBuf {
-    MOCK_DIR.get_or_init(|| {
-        // Only check paths relative to project structure (dev builds).
-        // For distributed .exe, embedded fallback via include_str!() is used.
-        let candidates = [
-            PathBuf::from("src-tauri/mock"),
-            PathBuf::from("../src-tauri/mock"),
-        ];
-        // Also try relative to the Cargo workspace (debug builds)
-        if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
-            let cargo_mock = PathBuf::from(&manifest_dir).join("mock");
-            if cargo_mock.exists() {
-                return cargo_mock;
-            }
-        }
-        candidates.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| candidates[0].clone())
-    })
-}
-
-fn read_mock_json<T: serde::de::DeserializeOwned>(filename: &str) -> Result<T, Box<dyn std::error::Error>> {
-    let path = mock_path().join(filename);
-
-    // Try file system first (for dev / local builds)
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        return Ok(serde_json::from_str(&content)?);
-    }
-
-    // Fallback: all mock files embedded at compile time via include_str!
-    let embedded = match filename {
-        "account.json" => Some(include_str!("../mock/account.json")),
-        "summoner.json" => Some(include_str!("../mock/summoner.json")),
-        "active_shard.json" => Some(include_str!("../mock/active_shard.json")),
-        "region.json" => Some(include_str!("../mock/region.json")),
-        "match_ids.json" => Some(include_str!("../mock/match_ids.json")),
-        "match_detail_1.json" => Some(include_str!("../mock/match_detail_1.json")),
-        "match_detail_2.json" => Some(include_str!("../mock/match_detail_2.json")),
-        "league_entries.json" => Some(include_str!("../mock/league_entries.json")),
-        "challenger_league.json" => Some(include_str!("../mock/challenger_league.json")),
-        "grandmaster_league.json" => Some(include_str!("../mock/grandmaster_league.json")),
-        "master_league.json" => Some(include_str!("../mock/master_league.json")),
-        "league_entries_tier.json" => Some(include_str!("../mock/league_entries_tier.json")),
-        "rated_ladder_top.json" => Some(include_str!("../mock/rated_ladder_top.json")),
-        "active_game.json" => Some(include_str!("../mock/active_game.json")),
-        "platform_status.json" => Some(include_str!("../mock/platform_status.json")),
-        _ => None,
-    };
-
-    match embedded {
-        Some(json) => Ok(serde_json::from_str(json)?),
-        None => Err(format!("Mock file '{}' not found on disk and no embedded fallback", filename).into()),
-    }
-}
-
 /// Helper: build platform-specific base URL for Direct mode (tft prefix).
 fn direct_url(platform: &str, path: &str) -> String {
     format!("https://{platform}.api.riotgames.com/tft{path}", platform = platform)
@@ -345,7 +310,37 @@ impl RiotApiClient {
         Ok(resp.json::<T>().await?)
     }
 
+    /// GET that respects Riot's rate limit: a 429 is retried after `Retry-After` when that is
+    /// short, and every request to the same host holds off until then.
     async fn send_get(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+        proxy_target: Option<&str>,
+    ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
+        let host = url_host(proxy_target.unwrap_or(url));
+        let mut attempt = 0;
+        loop {
+            while let Some(wait) = rate_limit_remaining(host) {
+                if wait > MAX_RETRY_WAIT {
+                    return Err(format!("HTTP 429: rate limited, retry in {}s", wait.as_secs() + 1).into());
+                }
+                tokio::time::sleep(wait).await;
+            }
+            let resp = self.send_get_once(url, api_key, proxy_target).await?;
+            if resp.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+                return Ok(resp);
+            }
+            let wait = parse_retry_after(resp.headers().get("Retry-After").and_then(|v| v.to_str().ok()));
+            note_rate_limit(host, wait);
+            attempt += 1;
+            if attempt > MAX_RATE_LIMIT_RETRIES {
+                return Ok(resp);
+            }
+        }
+    }
+
+    async fn send_get_once(
         &self,
         url: &str,
         api_key: Option<&str>,

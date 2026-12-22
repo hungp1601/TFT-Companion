@@ -604,6 +604,7 @@ pub fn spawn_watcher(app_handle: AppHandle, running: Arc<AtomicBool>) {
             let rect = tracker.attached;
             if changed || first_poll {
                 ATTACHED.store(rect.is_some(), Ordering::Release);
+                crate::hotkey::set_game_attached(&app_handle, rect.is_some());
                 if let Some(TftWindowRect { x, y, width, height, .. }) = rect {
                     detach_since = None;
                     let payload = TftStatePayload {

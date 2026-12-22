@@ -23,6 +23,14 @@ pub struct Streak {
     pub count: u8,
 }
 
+/// Keep a round's latest result. A frame where your HP could not be read gives `UNKNOWN`: it must
+/// not erase a win or loss already seen, or the streak would stop at that round.
+pub(super) fn record_result(results: &mut HashMap<String, String>, stage: &str, result: &str) {
+    if result != "UNKNOWN" || !results.contains_key(stage) {
+        results.insert(stage.to_string(), result.to_string());
+    }
+}
+
 /// Walk the rounds newest first. PvE, carousel and eliminated rounds neither add to nor break a
 /// streak. The newest round may still be undecided (planning phase): skip it. An undecided
 /// round further back stops the count, since its outcome is unknown.
@@ -72,6 +80,17 @@ pub(super) fn current_streak(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unread_frame_does_not_erase_a_known_result() {
+        let mut results = HashMap::new();
+        for (stage, result) in [("2-2", "WIN"), ("2-3", "UNKNOWN"), ("2-3", "WIN"), ("2-3", "UNKNOWN"), ("2-5", "UNKNOWN")] {
+            record_result(&mut results, stage, result);
+        }
+        assert_eq!(streak_from_results(&results), Some(Streak { kind: StreakKind::Win, count: 2 }));
+        record_result(&mut results, "2-3", "LOSS");
+        assert_eq!(streak_from_results(&results), Some(Streak { kind: StreakKind::Loss, count: 1 }));
+    }
 
     fn results(rows: &[(&str, &str)]) -> HashMap<String, String> {
         rows.iter().map(|(s, r)| (s.to_string(), r.to_string())).collect()

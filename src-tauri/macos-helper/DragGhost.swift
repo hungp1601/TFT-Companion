@@ -81,7 +81,8 @@ private final class DragGhost: NSObject {
         view.image = image
         view.imageScaling = .scaleAxesIndependently
         view.wantsLayer = true
-        view.layer?.cornerRadius = CGFloat(radius)
+        // CSS caps a radius at half the box (a 999px pill); CALayer does not and masks everything away.
+        view.layer?.cornerRadius = min(CGFloat(radius), rect.width / 2, rect.height / 2)
         view.layer?.masksToBounds = true
         p.contentView = view
         p.orderFrontRegardless()

@@ -1,3 +1,9 @@
+mod cursor;
+mod icon_check;
+
+pub(in crate::round_tracker) use cursor::*;
+pub(in crate::round_tracker) use icon_check::*;
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -13,23 +19,23 @@ use super::ocr::stage_to_seq;
 use super::{now_ms, ActiveTrackerState, ACTIVE_STATE};
 
 #[derive(Debug, Clone)]
-pub(super) struct AugmentSlotAnchor {
-    pub(super) slot_index: usize,
-    pub(super) anchor_x: f64,
-    pub(super) anchor_y: f64,
-    pub(super) api_name: String,
-    pub(super) name_vi: String,
-    pub(super) name_en: String,
+pub(in crate::round_tracker) struct AugmentSlotAnchor {
+    pub(in crate::round_tracker) slot_index: usize,
+    pub(in crate::round_tracker) anchor_x: f64,
+    pub(in crate::round_tracker) anchor_y: f64,
+    pub(in crate::round_tracker) api_name: String,
+    pub(in crate::round_tracker) name_vi: String,
+    pub(in crate::round_tracker) name_en: String,
 }
 
 #[derive(Debug, Default, Clone)]
-pub(super) struct PendingAugmentRound {
-    pub(super) stage: String,
-    pub(super) stage_provisional: bool,
-    pub(super) opened_at_ms: i64,
-    pub(super) suspended_by_focus_loss: bool,
-    pub(super) choice: RoundAugmentChoice,
-    pub(super) last_anchors: Vec<AugmentSlotAnchor>,
+pub(in crate::round_tracker) struct PendingAugmentRound {
+    pub(in crate::round_tracker) stage: String,
+    pub(in crate::round_tracker) stage_provisional: bool,
+    pub(in crate::round_tracker) opened_at_ms: i64,
+    pub(in crate::round_tracker) suspended_by_focus_loss: bool,
+    pub(in crate::round_tracker) choice: RoundAugmentChoice,
+    pub(in crate::round_tracker) last_anchors: Vec<AugmentSlotAnchor>,
 }
 
 fn default_slot_anchor_x(slot_index: usize) -> f64 {
@@ -58,7 +64,7 @@ fn canonical_augment_slot_index(slot: &DetectedAugmentSlot) -> usize {
 
 /// Merge a newly scanned augment offering into `choice`, tracking initial offers vs per-slot rerolls.
 /// Returns `true` if `choice` changed.
-pub(super) fn merge_augment_offer_slots(
+pub(in crate::round_tracker) fn merge_augment_offer_slots(
     choice: &mut RoundAugmentChoice,
     slots: &[DetectedAugmentSlot],
 ) -> bool {
@@ -182,7 +188,7 @@ fn renumber_augment_rolls(choice: &mut RoundAugmentChoice) {
 /// (the one on screen when the modal closed) and the picked card. Anything else in a column
 /// with more than two entries came from a misread that never got corrected on screen.
 /// Returns `true` if `choice` changed.
-pub(super) fn prune_unconfirmed_augment_offers(choice: &mut RoundAugmentChoice) -> bool {
+pub(in crate::round_tracker) fn prune_unconfirmed_augment_offers(choice: &mut RoundAugmentChoice) -> bool {
     let picked = choice.picked_api_name.clone().unwrap_or_default();
     let before = choice.offered.len();
     let mut keep = vec![true; choice.offered.len()];
@@ -222,168 +228,10 @@ pub(super) fn prune_unconfirmed_augment_offers(choice: &mut RoundAugmentChoice) 
     }
 }
 
-/// Infer which augment card the player clicked based on cursor position right as the selection closes.
-pub(super) fn infer_picked_augment_from_cursor<'a>(
-    anchors: &'a [AugmentSlotAnchor],
-    cursor_xy: (i32, i32),
-    win_rect: (i32, i32, i32, i32),
-) -> Option<&'a AugmentSlotAnchor> {
-    let (wx, wy, ww, wh) = win_rect;
-    if ww <= 100 || wh <= 100 || anchors.is_empty() {
-        return None;
-    }
-    let nx = (cursor_xy.0 - wx) as f64 / ww as f64;
-    let ny = (cursor_xy.1 - wy) as f64 / wh as f64;
-    // Only infer a pick if the cursor is inside the augment cards band on screen
-    // (cap bottom at 0.75 to exclude Reroll buttons ~0.76-0.80 and "View Board" button ~0.79-0.85).
-    if !(0.08..=0.92).contains(&nx) || !(0.18..=0.75).contains(&ny) {
-        return None;
-    }
-    anchors
-        .iter()
-        .filter(|a| {
-            // anchor_y from Swift is the bottom badge (~0.68..0.75); allow clicking anywhere
-            // on the card above it (icon/title around ny ~ 0.25..0.55) up to the card bottom edge.
-            let max_ny = if a.anchor_y >= 0.60 {
-                (a.anchor_y + 0.03).min(0.75)
-            } else {
-                (a.anchor_y + 0.22).min(0.75)
-            };
-            (nx - a.anchor_x).abs() <= 0.16
-                && ny >= (a.anchor_y - 0.50).max(0.18)
-                && ny <= max_ny
-        })
-        .min_by(|a, b| {
-            let da = (nx - a.anchor_x).abs();
-            let db = (nx - b.anchor_x).abs();
-            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-        })
-}
-
-/// The card the player clicked: the last click (oldest first in `clicks`) that landed on a card.
-/// Clicks only on buttons (Reroll, View Board) or none at all (the timer ran out and the game
-/// picked at random) give `None`: the pick is then read from the board icon, or from Riot match
-/// history after the game. Where the cursor merely rests says nothing about the pick.
-pub(super) fn infer_pick_from_clicks<'a>(
-    anchors: &'a [AugmentSlotAnchor],
-    clicks: &[(i32, i32)],
-    win_rect: (i32, i32, i32, i32),
-) -> Option<&'a AugmentSlotAnchor> {
-    clicks
-        .iter()
-        .rev()
-        .find_map(|&c| infer_picked_augment_from_cursor(anchors, c, win_rect))
-}
-
-/// Mouse activity recorded while an augment offer is open.
-#[derive(Debug, Default)]
-struct CursorTrack {
-    opened_at_ms: i64,
-    /// Recent (at_ms, x, y) cursor samples, only while TFT is focused: where a press between
-    /// two samples happened.
-    samples: VecDeque<(i64, i32, i32)>,
-    clicks: Vec<(i32, i32)>,
-    was_pressed: bool,
-    last_down_ms: i64,
-}
-
-static CURSOR_TRACK: Mutex<Option<CursorTrack>> = Mutex::new(None);
-static CURSOR_SAMPLER_RUNNING: AtomicBool = AtomicBool::new(false);
-const CURSOR_SAMPLE_MS: u64 = 30;
-const SAMPLES_KEEP: usize = 16;
-
-fn reset_cursor_track(now: i64) {
-    let mut g = CURSOR_TRACK.lock().unwrap_or_else(|e| e.into_inner());
-    *g = Some(CursorTrack {
-        opened_at_ms: now,
-        // A press already held when the offer opened is not a click on it.
-        was_pressed: true,
-        last_down_ms: now,
-        ..Default::default()
-    });
-}
-
-fn sample_cursor_once(now: i64) {
-    let Some((x, y)) = overlay::get_cursor_screen_pos() else {
-        return;
-    };
-    let (pressed, secs_since_down) = overlay::left_mouse_state();
-    let mut g = CURSOR_TRACK.lock().unwrap_or_else(|e| e.into_inner());
-    let t = g.get_or_insert_with(|| CursorTrack {
-        opened_at_ms: now,
-        was_pressed: true,
-        last_down_ms: now,
-        ..Default::default()
-    });
-    t.samples.push_back((now, x, y));
-    while t.samples.len() > SAMPLES_KEEP {
-        t.samples.pop_front();
-    }
-    let mut click_at: Option<i64> = None;
-    if pressed && !t.was_pressed {
-        click_at = Some(now);
-    } else if let Some(secs) = secs_since_down {
-        // A click that went down and up between two samples.
-        let down_ms = now - (secs * 1000.0) as i64;
-        if down_ms > t.last_down_ms + 5
-            && down_ms >= t.opened_at_ms
-            && now - down_ms <= 4 * CURSOR_SAMPLE_MS as i64
-        {
-            click_at = Some(down_ms);
-        }
-    }
-    t.was_pressed = pressed;
-    if let Some(at) = click_at {
-        t.last_down_ms = t.last_down_ms.max(at);
-        // Position of the sample closest to the press.
-        let pos = t
-            .samples
-            .iter()
-            .min_by_key(|(ts, _, _)| (ts - at).abs())
-            .map(|&(_, sx, sy)| (sx, sy))
-            .unwrap_or((x, y));
-        t.clicks.push(pos);
-    }
-}
-
-/// Sample the cursor and left button every 30ms while an augment offer is pending, so the pick
-/// is read from the click itself: by the time the scanner sees the modal close (~0.5s later) the
-/// cursor has usually moved on.
-fn ensure_cursor_sampler() {
-    if CURSOR_SAMPLER_RUNNING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    std::thread::spawn(|| loop {
-        let mut tick: u32 = 0;
-        let mut focused = false;
-        while has_pending_augment_selection() {
-            if tick % 6 == 0 {
-                focused = overlay::is_tft_game_focused();
-            }
-            tick = tick.wrapping_add(1);
-            if focused {
-                sample_cursor_once(now_ms());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(CURSOR_SAMPLE_MS));
-        }
-        CURSOR_SAMPLER_RUNNING.store(false, Ordering::SeqCst);
-        // An offer may have opened between the last check and the store above.
-        if !has_pending_augment_selection() || CURSOR_SAMPLER_RUNNING.swap(true, Ordering::SeqCst) {
-            return;
-        }
-    });
-}
-
-/// Take the clicks recorded for the offer that is closing.
-fn take_clicks() -> Vec<(i32, i32)> {
-    let mut g = CURSOR_TRACK.lock().unwrap_or_else(|e| e.into_inner());
-    g.take().map(|t| t.clicks).unwrap_or_default()
-}
-
 /// Migrate a just-opened (<= 5s) augment offer recorded on `prev_stage` onto the immediately
 /// following `new_stage`, or a provisional offer recorded before the first confirmed stage (<= 15s)
 /// onto the first confirmed stage, without moving old Alt-Tabbed modals.
-pub(super) fn try_migrate_pending_augment(
+pub(in crate::round_tracker) fn try_migrate_pending_augment(
     st: &mut ActiveTrackerState,
     prev_stage: Option<&str>,
     new_stage: &str,
@@ -419,7 +267,7 @@ pub(super) fn try_migrate_pending_augment(
 
 /// Update per-slot anchors using only matched augments and canonical 0/1/2 column indices,
 /// preserving anchors for other slots if a single OCR frame drops one card.
-pub(super) fn update_augment_slot_anchors(
+pub(in crate::round_tracker) fn update_augment_slot_anchors(
     anchors: &mut Vec<AugmentSlotAnchor>,
     slots: &[DetectedAugmentSlot],
 ) {
@@ -462,7 +310,7 @@ pub(super) fn update_augment_slot_anchors(
 /// If the player toggled "View Board" and reopened the augment modal on the same stage,
 /// restores the previously finalized `RoundAugmentChoice` so reroll history and the pick are
 /// preserved.
-pub(super) fn restore_or_init_pending_augment<'a>(
+pub(in crate::round_tracker) fn restore_or_init_pending_augment<'a>(
     st: &'a mut ActiveTrackerState,
     stage: &str,
     stage_provisional: bool,
@@ -501,7 +349,7 @@ pub(super) fn restore_or_init_pending_augment<'a>(
 /// The round an augment offer seen on `last_stage` belongs to. The choice opens as 2-1, 3-2 and
 /// 4-2 begin, often before the new stage badge is read: the offer then lands on 1-4, 3-1 or 4-1,
 /// which never offer augments, and stays there with no pick (seen live on 3-1 and 4-1).
-pub(super) fn offer_stage_for(last_stage: &str) -> &str {
+pub(in crate::round_tracker) fn offer_stage_for(last_stage: &str) -> &str {
     match last_stage {
         "1-3" | "1-4" => "2-1",
         "3-1" => "3-2",
@@ -691,258 +539,4 @@ pub fn finalize_augment_selection(app: &AppHandle) {
         }
         let _ = app.emit("round-tracker-updated", &session_id);
     }
-}
-
-/// The cards of an offer that just closed, waiting for the picked one's icon to show up in the
-/// strip at the top-left corner of the board.
-#[derive(Debug, Clone)]
-pub(super) struct AugmentIconCheck {
-    stage: String,
-    /// (api_name, icon url)
-    candidates: Vec<(String, String)>,
-    /// Our picks before this round, in order: (api_name, icon url) when known.
-    earlier: Vec<Option<(String, String)>>,
-    /// Pick read on the previous strip: a pick is only taken when two reads in a row agree.
-    last_read: Option<String>,
-    deadline_ms: i64,
-}
-
-/// One of our augment rounds this match and the pick, when known.
-#[derive(Debug, Clone)]
-pub(super) struct OwnAugment {
-    stage: String,
-    pick: Option<(String, String)>,
-}
-
-/// The pick and its icon, only when it is known for sure (read from the board icon or seen
-/// clicked): a guess from the cursor position must not decide whose board a strip is.
-fn picked_with_icon(choice: &RoundAugmentChoice) -> Option<(String, String)> {
-    if !matches!(choice.picked_source.as_deref(), Some("icon") | Some("click")) {
-        return None;
-    }
-    let api = choice.picked_api_name.as_deref()?;
-    let opt = choice
-        .offered
-        .iter()
-        .find(|o| o.api_name.eq_ignore_ascii_case(api))?;
-    (!opt.icon.trim().is_empty()).then(|| (opt.api_name.clone(), opt.icon.clone()))
-}
-
-pub(super) fn record_own_augment(history: &mut Vec<OwnAugment>, stage: &str, choice: &RoundAugmentChoice) {
-    let pick = picked_with_icon(choice);
-    match history.iter_mut().find(|h| h.stage == stage) {
-        Some(h) => h.pick = pick,
-        None => history.push(OwnAugment {
-            stage: stage.to_string(),
-            pick,
-        }),
-    }
-}
-
-/// How long after the offer closes the strip is checked: the pick shows up within seconds, and
-/// stopping before combat keeps an opponent's strip (when you play on their board) out of it.
-const ICON_CHECK_WINDOW_MS: i64 = 25_000;
-
-impl AugmentIconCheck {
-    fn for_choice(
-        stage: &str,
-        choice: &RoundAugmentChoice,
-        history: &[OwnAugment],
-        now: i64,
-    ) -> Option<Self> {
-        let earlier: Vec<Option<(String, String)>> = history
-            .iter()
-            .take_while(|h| h.stage != stage)
-            .map(|h| h.pick.clone())
-            .collect();
-        let candidates: Vec<(String, String)> = choice
-            .offered
-            .iter()
-            .filter(|o| !o.icon.trim().is_empty())
-            .map(|o| (o.api_name.clone(), o.icon.clone()))
-            .collect();
-        (!candidates.is_empty()).then(|| Self {
-            stage: stage.to_string(),
-            candidates,
-            earlier,
-            last_read: None,
-            deadline_ms: now + ICON_CHECK_WINDOW_MS,
-        })
-    }
-}
-
-static ICON_IMAGES: Mutex<Option<std::collections::HashMap<String, image::RgbImage>>> =
-    Mutex::new(None);
-
-/// Load an augment icon from the local asset cache (the same files the `hexasset` protocol
-/// serves), downloading it into the cache when missing.
-async fn load_augment_icon(url: &str) -> Option<image::RgbImage> {
-    if let Some(img) = ICON_IMAGES
-        .lock()
-        .ok()
-        .and_then(|g| g.as_ref().and_then(|m| m.get(url).cloned()))
-    {
-        return Some(img);
-    }
-    let rel = url.split("/cdn/").nth(1)?.trim_start_matches('/');
-    if rel.is_empty() || rel.contains("..") {
-        return None;
-    }
-    let local = crate::app_data_dir().join("assets").join(rel);
-    let bytes = match tokio::fs::read(&local).await {
-        Ok(b) => b,
-        Err(_) => {
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(5))
-                .build()
-                .ok()?;
-            let resp = client
-                .get(format!("https://ddragon.leagueoflegends.com/cdn/{}", rel))
-                .send()
-                .await
-                .ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            let b = resp.bytes().await.ok()?.to_vec();
-            if let Some(parent) = local.parent() {
-                let _ = tokio::fs::create_dir_all(parent).await;
-            }
-            let _ = tokio::fs::write(&local, &b).await;
-            b
-        }
-    };
-    let img = image::load_from_memory(&bytes).ok()?.to_rgb8();
-    if let Ok(mut g) = ICON_IMAGES.lock() {
-        let m = g.get_or_insert_with(Default::default);
-        if m.len() > 64 {
-            m.clear();
-        }
-        m.insert(url.to_string(), img.clone());
-    }
-    Some(img)
-}
-
-/// Read the picked augment from the icon strip on the board (newest icon, rightmost) and record
-/// it with source "icon". This also catches picks the game made itself when the timer ran out,
-/// and corrects a wrong click/cursor guess.
-pub(super) async fn verify_pick_from_icon_strip(app: &AppHandle, strip_b64: &str, now: i64) {
-    let check = {
-        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(st) = guard.as_mut() else { return };
-        // While the offer is open the newest icon is still last round's.
-        if st.active_augment_round.is_some() {
-            return;
-        }
-        match st.augment_icon_check.as_ref() {
-            Some(c) if now <= c.deadline_ms => c.clone(),
-            Some(_) => {
-                st.augment_icon_check = None;
-                return;
-            }
-            None => return,
-        }
-    };
-    let Some(strip) = augment_icon::decode_strip(strip_b64) else {
-        return;
-    };
-    let icons = augment_icon::locate_augment_icons(&strip);
-    let Some(newest) = icons.last() else {
-        return;
-    };
-    // While scouting, the strip is the scouted player's: it must hold our earlier picks in order
-    // (or, with none known, one icon per augment round we have had).
-    let mut earlier = Vec::with_capacity(check.earlier.len());
-    for e in &check.earlier {
-        earlier.push(match e {
-            Some((api, url)) => load_augment_icon(url).await.map(|img| (api.clone(), img)),
-            None => None,
-        });
-    }
-    let Some(confirmed_earlier) = augment_icon::earlier_icons_match(&strip, &icons, &earlier) else {
-        return;
-    };
-    let mut candidates = Vec::with_capacity(check.candidates.len());
-    for (api, url) in &check.candidates {
-        if let Some(img) = load_augment_icon(url).await {
-            candidates.push((api.clone(), img));
-        }
-    }
-    let Some((api, score)) = augment_icon::match_augment_icon(&strip, newest, &candidates) else {
-        return;
-    };
-
-    let updated = {
-        let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(st) = guard.as_mut() else { return };
-        // Same pick on two reads in a row (~1s apart), so one frame of a board switch is not enough.
-        match st.augment_icon_check.as_mut() {
-            Some(c) if c.stage == check.stage => {
-                if c.last_read.as_deref() != Some(api.as_str()) {
-                    c.last_read = Some(api.clone());
-                    return;
-                }
-            }
-            _ => return,
-        }
-        st.augment_icon_check = None;
-        let Some(sid) = st.session_id.clone() else { return };
-        let Some((stage, choice)) = st.last_finalized_augment.as_mut() else {
-            return;
-        };
-        if *stage != check.stage {
-            return;
-        }
-        // With no earlier pick to prove this is our board (first augment, or earlier picks
-        // unknown), a scouted board could show a card we were offered too: keep a pick we saw
-        // the player click, and let match history settle it after the game.
-        if confirmed_earlier == 0
-            && choice.picked_source.as_deref() == Some("click")
-            && !choice
-                .picked_api_name
-                .as_deref()
-                .is_some_and(|p| p.eq_ignore_ascii_case(&api))
-        {
-            hlog!(
-                "RoundTracker: board icon on {} reads {} but the click picked {:?}; keeping the click (board not proven ours)",
-                stage,
-                api,
-                choice.picked_api_name
-            );
-            return;
-        }
-        let Some(opt) = choice
-            .offered
-            .iter()
-            .find(|o| o.api_name.eq_ignore_ascii_case(&api))
-            .cloned()
-        else {
-            return;
-        };
-        let previous = (choice.picked_api_name.clone(), choice.picked_source.clone());
-        choice.picked_api_name = Some(opt.api_name.clone());
-        choice.picked_name_vi = Some(opt.name_vi.clone());
-        choice.picked_name_en = Some(opt.name_en.clone());
-        choice.picked_source = Some("icon".to_string());
-        let stage_now = stage.clone();
-        let choice_now = choice.clone();
-        record_own_augment(&mut st.augment_history, &stage_now, &choice_now);
-        (sid, stage_now, choice_now, previous)
-    };
-    let (session_id, stage, choice, (prev_pick, prev_source)) = updated;
-    hlog!(
-        "RoundTracker: augment pick on {} read from board icon: {} (score {:.2}, {} icons, {} earlier confirmed; was {:?} via {:?})",
-        stage,
-        api,
-        score,
-        icons.len(),
-        confirmed_earlier,
-        prev_pick,
-        prev_source
-    );
-    let state = app.state::<AppState>();
-    if let Ok(conn) = state.db.lock() {
-        let _ = db::upsert_round_augment_choice(&conn, &session_id, &stage, &choice, now);
-    }
-    let _ = app.emit("round-tracker-updated", &session_id);
 }

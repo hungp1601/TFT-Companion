@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { StatText } from "./StatText";
 import { hexAssetUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
@@ -72,6 +72,23 @@ export function GameTooltip({
 }) {
   const [pos, setPos] = useState<{ x: number; y: number; above: boolean } | null>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  // Its height is only known once drawn: before paint, move a card that would leave the window
+  // to the other side, or slide it back in when neither side has room.
+  useLayoutEffect(() => {
+    if (!pos || !boxRef.current || !triggerRef.current) return;
+    const height = boxRef.current.offsetHeight;
+    const trigger = triggerRef.current.getBoundingClientRect();
+    const roomAbove = trigger.top - 16;
+    const roomBelow = window.innerHeight - trigger.bottom - 16;
+    if (height <= (pos.above ? roomAbove : roomBelow)) return;
+    const above = height <= roomAbove || (height > roomBelow && roomAbove > roomBelow);
+    const y = above
+      ? Math.max(trigger.top - 8, height + 8)
+      : Math.max(8, Math.min(trigger.bottom + 8, window.innerHeight - height - 8));
+    if (above !== pos.above || y !== pos.y) setPos({ ...pos, above, y });
+  }, [pos]);
 
   useEffect(() => {
     if (!pos) return;
@@ -140,6 +157,7 @@ export function GameTooltip({
       {children}
       {pos && createPortal(
         <div
+          ref={boxRef}
           className={`hex-tooltip-box ${pos.above ? "hex-tooltip-above" : "hex-tooltip-below"} ${
             data.ability ? "hex-tooltip-wide" : ""
           }`}
@@ -161,7 +179,7 @@ export function GameTooltip({
                 className="hex-tooltip-badge"
                 style={
                   data.badgeColor
-                    ? { borderColor: data.badgeColor, color: data.badgeColor }
+                    ? { borderColor: data.badgeColor, color: `color-mix(in srgb, ${data.badgeColor} var(--tier-ink-mix), var(--text-primary))` }
                     : undefined
                 }
               >

@@ -11,11 +11,15 @@ type SyncState =
   | { kind: "success" | "auto"; result: SyncMetaResult }
   | { kind: "error"; message: string };
 
+// Last rows per query, so a panel opens at full height instead of growing once the cache is read.
+const lastRows = new Map<string, unknown[]>();
+
 // These rankings read the same local cache and share one sync command. Traits
 // have their own remote stats endpoint and do not depend on the desktop app.
 export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number, enabled = true) {
   const { t, tx } = useI18n();
-  const [rows, setRows] = useState<MetaRows[K][]>([]);
+  const rowsKey = `${section}:${limit ?? ""}`;
+  const [rows, setRows] = useState<MetaRows[K][]>(() => (lastRows.get(rowsKey) as MetaRows[K][] | undefined) ?? []);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "preview">("loading");
   const [sync, setSync] = useState<SyncState>({ kind: "idle" });
   const request = useRef(0);
@@ -25,12 +29,13 @@ export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number
     try {
       const data = await invokeCmd<MetaRows[K][]>(`get_meta_${section}`, limit ? { limit } : undefined);
       if (id !== request.current) return;
+      lastRows.set(rowsKey, data ?? []);
       setRows(data ?? []);
       setLoadState("ready");
     } catch {
       if (id === request.current) setLoadState(isTauri() ? "error" : "preview");
     }
-  }, [section, limit]);
+  }, [section, limit, rowsKey]);
 
   useEffect(() => {
     if (!enabled) return;

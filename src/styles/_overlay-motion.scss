@@ -1,0 +1,59 @@
+// Motion for the in-game overlay window.
+// Over fullscreen TFT macOS draws the page ~10 times a second, so animated colours or sizes
+// step visibly. Only opacity and transform are animated here: the compositor plays those at
+// display rate. Reduced motion is handled globally in _base.scss.
+
+@keyframes hex-panel-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes hex-panel-swap { from { opacity: 0.5; } }
+@keyframes hex-fade-in { from { opacity: 0; } }
+@keyframes hex-panel-out { to { opacity: 0; transform: translateY(-6px); } }
+@keyframes hex-card-in { from { opacity: 0; transform: translateY(6px); } }
+
+$drawers: ":is(.hex-comps-overlay-drawer, .hex-items-overlay-drawer, .hex-lobby-drawer)";
+
+.overlay-view {
+  #{$drawers}, > .tb-state-box { animation: hex-panel-in var(--motion-enter) var(--ease-glide); }
+  &[data-drawer-motion="swap"] {
+    #{$drawers}, > .tb-state-box { animation-name: hex-panel-swap; }
+  }
+  &[data-drawer-motion="leaving"] {
+    #{$drawers}, > .tb-state-box {
+      animation: hex-panel-out var(--motion-exit) ease-in both;
+      &, * { pointer-events: none; }
+    }
+  }
+  // Its position uses an inline transform, so this one only fades.
+  .hex-pinned-comp, .hex-pin-guide, .hex-pinned-widget { animation: hex-fade-in var(--motion-enter) var(--ease-glide); }
+  .hex-comp-wrap-open > :not(.hex-comp-row) { animation: hex-fade-in var(--motion-enter) var(--ease-glide); }
+  .hex-augment-mini-card { animation: hex-card-in var(--motion-enter) var(--ease-glide); }
+  .hex-hud-tip {
+    animation: hex-panel-in 260ms var(--ease-glide);
+    &[data-leaving] { animation: hex-panel-out var(--motion-exit) ease-in both; }
+  }
+
+  .hex-pinned-comp header button svg { transition: transform var(--motion-enter) var(--ease-glide); }
+
+  // The highlight is its own layer that fades, instead of an animated background colour.
+  .hex-overlay-pillbtn {
+    position: relative;
+    isolation: isolate;
+    transition: transform 120ms var(--ease-glide);
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      z-index: -1;
+      border-radius: inherit;
+      background: var(--bg-surface-hover);
+      opacity: 0;
+      transform: scale(0.8);
+      transition: opacity 160ms var(--ease-glide), transform 160ms var(--ease-glide);
+    }
+    &:not(.is-live) { background: none; }
+    &:hover:not(:disabled) { border-color: transparent; }
+    &:hover:not(:disabled)::before, &[aria-expanded="true"]::before { opacity: 1; transform: none; }
+    &[aria-expanded="true"]::before { background: var(--accent-fill); }
+    &[aria-expanded="true"]:hover::before { background: var(--accent-fill-hover); }
+    &:active:not(:disabled) { transform: scale(0.92); }
+  }
+}

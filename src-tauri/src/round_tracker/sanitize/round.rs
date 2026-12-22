@@ -4,7 +4,7 @@ use crate::db::LobbyHpSnapshot;
 
 use crate::round_tracker::ocr::{is_carousel_stage, is_pve_stage, parse_stage_parts, stage_to_seq};
 use crate::round_tracker::ActiveTrackerState;
-use super::hp::{sanitize_self_hp, LATE_DAMAGE_WINDOW_MS};
+use super::hp::{sanitize_self_hp, LATE_DAMAGE_WINDOW_MS, UNSEEN_HP_WINDOW_MS};
 
 pub(in crate::round_tracker) struct RetroactiveRoundPatch {
     pub(in crate::round_tracker) stage: String,
@@ -58,6 +58,10 @@ pub(in crate::round_tracker) fn apply_self_hp_tick(
     }
     let (hp_delta, result, retro) =
         resolve_round_hp_and_result(st, stage, stage_changed, now_ms_val, self_hp, lobby_hp);
+    // A reading still waiting for confirmation (raw != accepted) does not count as seen.
+    if hp_read_this_frame && raw_hp.is_some() && raw_hp == self_hp {
+        st.stage_hp_seen = true;
+    }
     if let Some(hp) = self_hp {
         st.last_self_hp = Some(hp);
     }
@@ -97,6 +101,7 @@ pub(in crate::round_tracker) fn resolve_round_hp_and_result(
         st.prev_stage_start_lobby_hp = st.stage_start_lobby_hp.clone();
         st.stage_entered_at_ms = now_ms_val;
         st.stage_jumped_from_gap = jumped_from_gap;
+        st.stage_hp_seen = false;
         st.stage_start_hp = if jumped_from_gap {
             self_hp.or(st.last_self_hp)
         } else {
@@ -126,7 +131,8 @@ pub(in crate::round_tracker) fn resolve_round_hp_and_result(
     // Damage from the previous round (combat projectiles, a lost PvE round, or the 1.2s HP OCR
     // cache plus the 1.3s sanitize confirmation) can land a few seconds AFTER the stage badge
     // flips to the next round. Settle it on the round it belongs to.
-    if elapsed_in_stage_ms <= LATE_DAMAGE_WINDOW_MS {
+    let late_window_ms = if st.stage_hp_seen { LATE_DAMAGE_WINDOW_MS } else { UNSEEN_HP_WINDOW_MS };
+    if elapsed_in_stage_ms <= late_window_ms {
         // After an Alt-Tab / non-adjacent stage jump (e.g. 2-2 -> 2-5), or a garbled mid-game
         // first-frame HP read (e.g. 10 -> 85), rebase this stage's starting HP on the first confirmed reading.
         if st.stage_jumped_from_gap {

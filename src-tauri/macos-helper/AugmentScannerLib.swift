@@ -54,8 +54,7 @@ private func recognizeHeaderWithMidY(in image: CGImage, languages: [String], fas
     request.usesLanguageCorrection = !fast
     request.recognitionLanguages = languages
 
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    try? handler.perform([request])
+    try? Ocr.read(request, in: image)
 
     let text = recognizedLines.joined(separator: " ")
     let avgConf = count > 0 ? (totalConf / Float(count)) : 0.0
@@ -177,8 +176,7 @@ private func recognizeCardSlotsSinglePass(
         ocrInputImg = bandImg
     }
 
-    let handler = VNImageRequestHandler(cgImage: ocrInputImg, options: [:])
-    try? handler.perform([request])
+    try? Ocr.read(request, in: ocrInputImg)
 
     if allObs.isEmpty {
         return []
@@ -556,16 +554,17 @@ public func hexforge_scan_augments(
                 // scanner tick (400 ms in game, 180 ms while choosing).
                 let frameAge: TimeInterval = prevHash == nil ? 0.06 : 0.12
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate, maxFrameAge: frameAge, allowDisplayFallback: !fastGate)
-                res = autoreleasepool {
+                guard let scanned = await Ocr.run(on: Ocr.augmentQueue, since: startTime, {
                     scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
-                }
+                }) else { return }
+                res = scanned
             } catch {
                 res = ScanOutput(ok: false, error: error.localizedDescription, is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0)
             }
             box.lock.withLock { box.output = res }
             sem.signal()
         }
-        if sem.wait(timeout: .now() + 8.0) == .timedOut {
+        if sem.wait(timeout: .now() + Ocr.scanTimeout) == .timedOut {
             return encodeOutput(ScanOutput(ok: false, error: "Augment scan timed out", is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: Int(Date().timeIntervalSince(startTime) * 1000)))
         }
         box.lock.lock()

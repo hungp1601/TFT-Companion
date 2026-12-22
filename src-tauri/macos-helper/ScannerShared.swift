@@ -1,7 +1,72 @@
 import Foundation
 import CoreGraphics
+import CoreText
 import ImageIO
+import Vision
 @preconcurrency import ScreenCaptureKit
+
+/// How every text read runs. Vision hands part of its work to the system's shared threads and waits
+/// for it. Scans that ran on those threads themselves, several at once, could take them all: Vision
+/// then waited for good, and nothing on screen was read again until the app restarted. So reads
+/// happen one at a time, scans run on threads of their own, and a read that never ends is cancelled.
+enum Ocr {
+    static let boardQueue = DispatchQueue(label: "hexforge.board-ocr", qos: .userInitiated)
+    static let augmentQueue = DispatchQueue(label: "hexforge.augment-ocr", qos: .userInitiated)
+    /// How long a scan's caller waits. A scan still queued by then is skipped: nobody wants it.
+    static let scanTimeout: TimeInterval = 8.0
+    /// Far above a normal read (well under a second).
+    private static let readTimeout: TimeInterval = 30.0
+    /// macOS compiles the text model on the first read of every new app build: measured at ~29s,
+    /// and over a minute on a busy Neural Engine. Cutting that short only makes it start again.
+    private static let firstReadTimeout: TimeInterval = 180.0
+    /// Guarded by `turn`.
+    private static var modelReady = false
+
+    private static let turn = NSLock()
+    private static let watchdog = DispatchQueue(label: "hexforge.ocr-watchdog", qos: .userInitiated)
+
+    static func read(_ request: VNRecognizeTextRequest, in image: CGImage) throws {
+        turn.lock()
+        defer { turn.unlock() }
+        let giveUp = DispatchWorkItem { request.cancel() }
+        watchdog.asyncAfter(deadline: .now() + (modelReady ? readTimeout : firstReadTimeout), execute: giveUp)
+        defer { giveUp.cancel() }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        modelReady = true
+    }
+
+    /// Read a small drawn text at launch, so the model is compiled before a match needs it.
+    static func warmUp() throws {
+        let (w, h) = (320, 80)
+        guard let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return }
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let text = NSAttributedString(string: "Vòng 4-5", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 40, nil),
+        ])
+        ctx.textPosition = CGPoint(x: 20, y: 25)
+        CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+        guard let image = ctx.makeImage() else { return }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        request.recognitionLanguages = ["vi-VN", "en-US"]
+        try read(request, in: image)
+    }
+
+    /// Runs `scan` on `queue`, or returns nil when its caller stopped waiting before its turn came.
+    static func run<T>(on queue: DispatchQueue, since start: Date, _ scan: @escaping () -> T) async -> T? {
+        await withCheckedContinuation { done in
+            queue.async {
+                let wanted = Date().timeIntervalSince(start) < scanTimeout
+                done.resume(returning: wanted ? autoreleasepool { scan() } : nil)
+            }
+        }
+    }
+}
 
 struct CropBox {
     let x: Double
@@ -185,8 +250,64 @@ final class CaptureCache: @unchecked Sendable {
     }
 }
 
+/// Passes on the first result it gets and drops any later one.
+private final class Reply<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<T, Error>?
+    init(_ waiting: CheckedContinuation<T, Error>) { self.waiting = waiting }
+    func send(_ result: Result<T, Error>) {
+        let first = lock.withLock { () -> CheckedContinuation<T, Error>? in
+            defer { waiting = nil }
+            return waiting
+        }
+        first?.resume(with: result)
+    }
+}
+
+/// Waits for a ScreenCaptureKit call, but not for good: now and then macOS never answers one
+/// (mostly the first ones after launch), and the scan would sit out its whole timeout.
+private func answered<T>(within seconds: TimeInterval = 2.0, _ call: @escaping () async throws -> T) async throws -> T {
+    return try await withCheckedThrowingContinuation { waiting in
+        let reply = Reply(waiting)
+        Task.detached(priority: .userInitiated) {
+            do { reply.send(.success(try await call())) } catch { reply.send(.failure(error)) }
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds) {
+            reply.send(.failure(NSError(domain: "AugmentScanner", code: 2, userInfo: [NSLocalizedDescriptionKey: "macOS did not answer the screen capture"])))
+        }
+    }
+}
+
+/// One screenshot at a time. The board and augment scans start together, and two captures at once
+/// are what macOS tends to drop; the second scan then usually reuses the first one's frame.
+private final class CaptureTurn: @unchecked Sendable {
+    static let shared = CaptureTurn()
+    private let lock = NSLock()
+    private var last: Task<Void, Never>?
+
+    func take(_ capture: @escaping () async throws -> CGImage) async throws -> CGImage {
+        let mine: Task<CGImage, Error> = lock.withLock {
+            let before = last
+            let task = Task.detached(priority: .userInitiated) {
+                await before?.value
+                return try await capture()
+            }
+            last = Task.detached(priority: .userInitiated) { _ = try? await task.value }
+            return task
+        }
+        return try await mine.value
+    }
+}
+
 @available(macOS 14.0, *)
 func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxFrameAge: TimeInterval = 0.85, allowDisplayFallback: Bool = true) async throws -> CGImage {
+    try await CaptureTurn.shared.take {
+        try await captureNow(windowID: windowID, allowFrameReuse: allowFrameReuse, maxFrameAge: maxFrameAge, allowDisplayFallback: allowDisplayFallback)
+    }
+}
+
+@available(macOS 14.0, *)
+private func captureNow(windowID: UInt32, allowFrameReuse: Bool, maxFrameAge: TimeInterval, allowDisplayFallback: Bool) async throws -> CGImage {
     if allowFrameReuse, let reused = CaptureCache.shared.getFreshFrame(windowID: windowID, maxAge: maxFrameAge, allowDisplayFallback: allowDisplayFallback) {
         return reused
     }
@@ -209,12 +330,12 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
         targetFrame = cached.targetFrame
         usedDisplayFallback = cached.isDisplayFallback
     } else {
-        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var content = try await answered { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
         var matchedWin = findBestTftWindow(in: content, preferredWindowID: windowID, allowLobby: false)
         if matchedWin == nil {
             // Retry including off-screen/fullscreen Space windows (important on MacBook Pro fullscreen),
             // but only allow falling back to the League lobby window for manual captures.
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            content = try await answered { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
             matchedWin = findBestTftWindow(in: content, preferredWindowID: windowID, allowLobby: allowDisplayFallback)
         }
         fetchedContent = content
@@ -244,7 +365,7 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
     config.showsCursor = false
 
     do {
-        let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let img = try await answered { try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) }
         CaptureCache.shared.storeFrame(windowID: windowID, image: img, isDisplayFallback: usedDisplayFallback)
         return img
     } catch {
@@ -263,7 +384,7 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
         if let existing = fetchedContent {
             content = existing
         } else {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            content = try await answered { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
         }
         let fallbackDisplay = targetFrame.flatMap { tf in
             content.displays.first(where: { $0.frame.intersects(tf) })
@@ -274,7 +395,7 @@ func captureWindowOrDisplay(windowID: UInt32, allowFrameReuse: Bool = true, maxF
             config.width = max(2, (Int(Double(display.width) * dScale) / 2) * 2)
             config.height = max(2, (Int(Double(display.height) * dScale) / 2) * 2)
             config.scalesToFit = true
-            let img = try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config)
+            let img = try await answered { try await SCScreenshotManager.captureImage(contentFilter: dispFilter, configuration: config) }
             CaptureCache.shared.storeFrame(windowID: windowID, image: img, isDisplayFallback: true)
             return img
         }
@@ -293,4 +414,10 @@ public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
     if let p = ptr {
         free(p)
     }
+}
+
+/// Blocks until the text model is ready; returns false when Vision failed.
+@_cdecl("hexforge_warm_up_ocr")
+public func hexforge_warm_up_ocr() -> Bool {
+    autoreleasepool { (try? Ocr.warmUp()) != nil }
 }

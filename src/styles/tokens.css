@@ -35,6 +35,10 @@
   --accent-soft: rgba(229, 190, 114, 0.16);
   --accent-soft-hover: rgba(229, 190, 114, 0.26);
   --accent-ink: #0b101b;
+  /* Gold as a filled surface; --accent is gold as text, lines and icons. */
+  --accent-fill: var(--accent);
+  --accent-fill-hover: var(--accent-hover);
+  --accent-fill-ink: #0b101b;
 
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
@@ -56,7 +60,7 @@
 
   /* ── TFT Rank Tier Colors ────────────────────────────── */
   --tier-challenger: #c8a84e;
-  --tier-grandmaster: #ef4444;
+  --tier-grandmaster: #f56a6a;
   --tier-master: #c084fc;
   --tier-diamond: #60a5fa;
   --tier-emerald: #34d399;
@@ -82,6 +86,8 @@
   --meta-c: #4ade80;
   --meta-d: #94a3b8;
   --meta-unknown: #475569;
+  /* Tier colours are fills. As text they keep this share of themselves, the rest is --text-primary. */
+  --tier-ink-mix: 100%;
 
   /* ── Unit Role & Trait Style Colors ──────────────────── */
   --role-carry: var(--accent);
@@ -120,9 +126,6 @@
   --place-6: #5e4b5c;
   --place-7: #7c3f4d;
   --place-8: #a8384a;
-  --bg-emblem-chip: var(--bg-surface);
-  --bg-emblem-chip-hover: var(--bg-surface-hover);
-  --bg-emblem-chip-active: var(--accent-soft);
   --bg-trait-chip: var(--bg-surface);
   --text-trait-chip: var(--text-secondary);
 
@@ -161,8 +164,46 @@
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.65);
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.78);
 
+  /* ── Glass amount ──────────────────────────────────────
+     0% = solid, 100% = clearest. Set from Settings by useGlass; 100% keeps text at 4.5:1. */
+  --glass-level: 100%;
+
+  /* ── Overlay glass (in-game window only) ───────────────
+     The overlay is a transparent window: CSS cannot blur the game behind it, so legibility
+     comes from the tint, the darker wells under dense text and the lighter muted ink. */
+  --glass-tint: color-mix(in srgb, rgba(12, 17, 28, 0.62) var(--glass-level), var(--glass-solid));
+  --glass-tint-clear: color-mix(in srgb, rgba(12, 17, 28, 0.6) var(--glass-level), var(--glass-solid));
+  --glass-well: color-mix(in srgb, rgba(8, 12, 21, 0.42) var(--glass-level), var(--bg-elevated));
+  --glass-well-hover: color-mix(in srgb, rgba(148, 176, 220, 0.2) var(--glass-level), color-mix(in srgb, var(--text-primary) 12%, var(--bg-elevated)));
+  --glass-solid: #131b2a;
+  --glass-sheen: linear-gradient(165deg, color-mix(in srgb, rgba(255, 255, 255, 0.13) var(--glass-level), transparent), color-mix(in srgb, rgba(255, 255, 255, 0.03) var(--glass-level), transparent) 26%, transparent 55%);
+  --glass-border: color-mix(in srgb, rgba(255, 255, 255, 0.24) var(--glass-level), var(--border-strong));
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(255, 255, 255, 0.08), inset 0 0 16px rgba(190, 215, 255, 0.05);
+  --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  --glass-text-shadow: 0 1px 2px color-mix(in srgb, rgba(0, 0, 0, 0.6) var(--glass-level), transparent);
+  --glass-text-secondary: #d5deea;
+  --glass-text-muted: #c3cedd;
+  --glass-accent: #ebca84;
+  --glass-ok: #4ade80;
+  --glass-danger: #fca5a5;
+
+  /* ── Dashboard glass ───────────────────────────────────
+     Here CSS blur is real: the content scrolling underneath is in the same page. */
+  --dash-blur: blur(18px) saturate(1.5);
+  --dash-ambient:
+    radial-gradient(900px 480px at 12% -8%, color-mix(in srgb, rgba(79, 140, 214, 0.17) var(--glass-level), transparent), transparent 70%),
+    radial-gradient(760px 420px at 92% 0%, color-mix(in srgb, rgba(229, 190, 114, 0.09) var(--glass-level), transparent), transparent 70%);
+  --dash-chrome: color-mix(in srgb, rgba(17, 25, 40, 0.6) var(--glass-level), var(--bg-elevated));
+  --dash-card: color-mix(in srgb, rgba(26, 37, 57, 0.62) var(--glass-level), var(--bg-elevated));
+  --dash-card-hover: color-mix(in srgb, rgba(37, 52, 78, 0.72) var(--glass-level), var(--bg-surface));
+  --dash-rim: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --dash-float: 0 8px 24px rgba(0, 0, 0, 0.35);
+
   /* ── Motion ──────────────────────────────────────────── */
   --ease-fast: 140ms ease;
+  --ease-glide: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --motion-enter: 200ms;
+  --motion-exit: 120ms;
 
   /* ── Backward-compatible aliases ─────────────────────── */
   --hex-bg: var(--bg-canvas);
@@ -187,38 +228,41 @@
   color-scheme: light;
 
   /* ── Surface & Background Roles (Muted Soft Light) ───── */
-  --bg-canvas: #eff2f7;
+  --bg-canvas: #f1f5fb;
   --bg-elevated: #ffffff;
-  --bg-surface: #f7f9fc;
-  --bg-surface-hover: #e9eef6;
-  --bg-surface-subtle: rgba(46, 52, 64, 0.06);
+  --bg-surface: #f6f9fd;
+  --bg-surface-hover: #e8eff9;
+  --bg-surface-subtle: rgba(52, 94, 160, 0.065);
   --bg-input: #ffffff;
   --bg-overlay-panel: rgba(228, 232, 240, 0.96);
   --bg-overlay-card: rgba(236, 239, 245, 0.96);
 
   /* ── Border Roles (Crisp & Defined) ──────────────────── */
-  --border-subtle: rgba(46, 52, 64, 0.12);
-  --border-default: rgba(46, 52, 64, 0.18);
-  --border-control: rgba(46, 52, 64, 0.23);
-  --border-strong: rgba(46, 52, 64, 0.44);
-  --border-accent: rgba(125, 86, 10, 0.58);
+  --border-subtle: rgba(38, 66, 112, 0.11);
+  --border-default: rgba(38, 66, 112, 0.17);
+  --border-control: rgba(38, 66, 112, 0.22);
+  --border-strong: rgba(38, 66, 112, 0.42);
+  --border-accent: #d3a441;
 
   /* ── Brand & Semantic Roles (Accessible Light) ───────── */
-  --accent: #7d560a;
-  --accent-hover: #684506;
-  --accent-soft: rgba(125, 86, 10, 0.14);
-  --accent-soft-hover: rgba(125, 86, 10, 0.22);
+  --accent: #835400;
+  --accent-hover: #6b4400;
+  --accent-soft: #fdf0cf; /* opaque: a see-through gold turns khaki on the blue canvas */
+  --accent-soft-hover: #fae3ab;
   --accent-ink: #f8fafc;
+  --accent-fill: #f0bf55;
+  --accent-fill-hover: #e6b03f;
+  --accent-fill-ink: #2a1c02;
 
-  --text-primary: #2e3440;
-  --text-secondary: #434c5e;
-  --text-muted: #4f5b6e;
-  --text-faint: #5c677d;
+  --text-primary: #1c2536;
+  --text-secondary: #3b475c;
+  --text-muted: #53607a;
+  --text-faint: #5d6a83;
 
-  --status-ok: #15803d;
+  --status-ok: #116932;
   --status-ok-soft: rgba(21, 128, 61, 0.13);
   --status-ok-border: rgba(21, 128, 61, 0.38);
-  --status-warn: #b45309;
+  --status-warn: #9a4207;
   --status-warn-soft: rgba(180, 83, 9, 0.13);
   --status-warn-border: rgba(180, 83, 9, 0.38);
   --status-danger: #b91c1c;
@@ -233,9 +277,9 @@
   --tier-grandmaster: #b91c1c;
   --tier-master: #7e22ce;
   --tier-diamond: #1d4ed8;
-  --tier-emerald: #15803d;
+  --tier-emerald: #116932;
   --tier-platinum: #0f766e;
-  --tier-gold: #a16207;
+  --tier-gold: #875006;
   --tier-silver: #475569;
   --tier-bronze: #9a3412;
   --tier-iron: #4b5563;
@@ -250,36 +294,37 @@
   --cost-6: #c2410c;
 
   /* ── Meta / Augment / Item Tier Colors (Light) ───────── */
-  --meta-s: #dc2626;
-  --meta-a: #d97706;
-  --meta-b: #2563eb;
-  --meta-c: #16a34a;
-  --meta-d: #64748b;
+  --meta-s: #ef6b6b;
+  --meta-a: #f0a04b;
+  --meta-b: #6aa5f5;
+  --meta-c: #55c983;
+  --meta-d: #9aa8bb;
   --meta-unknown: #475569;
+  --tier-ink-mix: 55%;
 
   /* ── Unit Role & Trait Style Colors (Light) ──────────── */
-  --role-carry: var(--accent);
-  --role-tank: #0284c7;
-  --role-dame: #dc2626;
-  --role-fighter: #ea580c;
-  --trait-bronze-bg: rgba(92, 54, 28, 0.9);
-  --trait-bronze-border: rgba(154, 52, 18, 0.55);
-  --trait-bronze-text: #f3c8a4;
-  --trait-silver-bg: rgba(51, 65, 85, 0.9);
-  --trait-silver-border: rgba(71, 85, 105, 0.55);
-  --trait-silver-text: #e2e8f0;
-  --trait-gold-bg: rgba(92, 70, 20, 0.92);
-  --trait-gold-border: rgba(161, 98, 7, 0.65);
-  --trait-gold-text: #fde68a;
-  --trait-prismatic-bg: rgba(14, 74, 110, 0.92);
-  --trait-prismatic-border: rgba(3, 105, 161, 0.65);
-  --trait-prismatic-text: #bae6fd;
-  --trait-chromatic-bg: rgba(88, 28, 135, 0.9);
-  --trait-chromatic-border: rgba(107, 33, 168, 0.85);
-  --trait-chromatic-text: #f3e8ff;
-  --trait-unique-bg: rgba(124, 45, 18, 0.92);
-  --trait-unique-border: rgba(154, 52, 18, 0.9);
-  --trait-unique-text: #ffedd5;
+  --role-carry: var(--accent-fill);
+  --role-tank: #45b5ea;
+  --role-dame: #ef6b6b;
+  --role-fighter: #f5944a;
+  --trait-bronze-bg: #f8e6d8;
+  --trait-bronze-border: #d9a27c;
+  --trait-bronze-text: #7a3d17;
+  --trait-silver-bg: #e6ecf4;
+  --trait-silver-border: #a9b7ca;
+  --trait-silver-text: #3f4f68;
+  --trait-gold-bg: #fdecc0;
+  --trait-gold-border: #dcae45;
+  --trait-gold-text: #704a00;
+  --trait-prismatic-bg: #dcf1fc;
+  --trait-prismatic-border: #7cc3e6;
+  --trait-prismatic-text: #0a5a84;
+  --trait-chromatic-bg: #f0e4fc;
+  --trait-chromatic-border: #c39be6;
+  --trait-chromatic-text: #652a99;
+  --trait-unique-bg: #fdddca;
+  --trait-unique-border: #eb9461;
+  --trait-unique-text: #93340c;
   --bg-scrim: rgba(15, 23, 42, 0.45);
   --bg-qr-plate: #ffffff;
   --shadow-icon: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.3));
@@ -293,14 +338,37 @@
   --place-6: #765a70;
   --place-7: #8f4352;
   --place-8: #b23246;
-  --bg-emblem-chip: #334155;
-  --bg-emblem-chip-hover: #1e293b;
-  --bg-emblem-chip-active: #475569;
-  --bg-trait-chip: rgba(46, 52, 64, 0.86);
+  --bg-trait-chip: #2f3d59;
   --text-trait-chip: #f1f5f9;
 
   /* ── Elevation (Soft Light) ──────────────────────────── */
   --shadow-sm: 0 2px 6px rgba(30, 41, 59, 0.08);
   --shadow-md: 0 6px 18px rgba(30, 41, 59, 0.12);
   --shadow-lg: 0 12px 28px rgba(30, 41, 59, 0.16);
+
+  /* ── Overlay glass (in-game window only) ─────────────── */
+  --glass-tint: color-mix(in srgb, rgba(244, 247, 252, 0.78) var(--glass-level), var(--glass-solid));
+  --glass-tint-clear: color-mix(in srgb, rgba(244, 247, 252, 0.74) var(--glass-level), var(--glass-solid));
+  --glass-well: color-mix(in srgb, rgba(255, 255, 255, 0.5) var(--glass-level), var(--bg-elevated));
+  --glass-well-hover: color-mix(in srgb, rgba(255, 255, 255, 0.8) var(--glass-level), color-mix(in srgb, var(--text-primary) 12%, var(--bg-elevated)));
+  --glass-solid: #f1f4f9;
+  --glass-sheen: linear-gradient(165deg, color-mix(in srgb, rgba(255, 255, 255, 0.5) var(--glass-level), transparent), color-mix(in srgb, rgba(255, 255, 255, 0.12) var(--glass-level), transparent) 26%, transparent 55%);
+  --glass-border: color-mix(in srgb, rgba(255, 255, 255, 0.7) var(--glass-level), var(--border-strong));
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+  --glass-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  --glass-text-shadow: none;
+  --glass-text-secondary: #343c4b;
+  --glass-text-muted: #343c4b;
+  --glass-accent: #5f4006;
+  --glass-ok: #0b5a2b;
+  --glass-danger: #991b1b;
+
+  /* ── Dashboard glass ─────────────────────────────────── */
+  --dash-ambient:
+    linear-gradient(180deg, color-mix(in srgb, rgba(120, 170, 240, 0.2) var(--glass-level), transparent), transparent 420px);
+  --dash-chrome: color-mix(in srgb, rgba(255, 255, 255, 0.82) var(--glass-level), var(--bg-elevated));
+  --dash-card: color-mix(in srgb, rgba(255, 255, 255, 0.88) var(--glass-level), var(--bg-elevated));
+  --dash-card-hover: color-mix(in srgb, #ffffff var(--glass-level), var(--bg-surface));
+  --dash-rim: 0 1px 2px rgba(38, 66, 112, 0.06), 0 6px 16px rgba(38, 66, 112, 0.06);
+  --dash-float: 0 8px 20px rgba(38, 66, 112, 0.1);
 }

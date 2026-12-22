@@ -10,6 +10,7 @@ import { MetaItemsPanel } from "../MetaItemsPanel";
 import { PinnedComp } from "../meta-comps/PinnedComp";
 import { ShopMarkers } from "../meta-comps/ShopMarkers";
 import { useDDragonAssets } from "../meta-comps/metaCompsUtils";
+import { useLinger } from "../../hooks/useLinger";
 import { usePreference } from "../../hooks/usePreference";
 import { useMetaRows } from "../meta-comps/useMetaRows";
 import { compKey, usePinnedCompKey } from "../meta-comps/compPin";
@@ -27,6 +28,9 @@ const drawers = [
   { id: "items", label: "nav.items", Icon: IconSword },
   { id: "lobby", label: "lobby.title", Icon: IconUsers },
 ] as const;
+
+/** A little over --motion-exit, so the fade finishes before the panel unmounts. */
+const DRAWER_EXIT_MS = 140;
 
 type Drawer = (typeof drawers)[number]["id"] | "guide";
 
@@ -62,6 +66,9 @@ export function OverlayView({
   const shopMarkers = ingameGuide && shopMarkersPref;
   const assets = useDDragonAssets();
   const [drawer, setDrawer] = useState<Drawer | null>(null);
+  // Going from one drawer straight to another: the new one starts half visible, so the game does not flash through.
+  const [swapping, setSwapping] = useState(false);
+  const { value: shownDrawer, leaving } = useLinger(drawer === "guide" ? null : drawer, DRAWER_EXIT_MS);
   const activeTrigger = useRef<HTMLButtonElement>(null);
   const builderEnabled = isTeamBuilderEnabled();
 
@@ -180,6 +187,8 @@ export function OverlayView({
 
     const onResize = () => scheduleSync(false);
     window.addEventListener("resize", onResize);
+    // A panel slides in: measure it again where it comes to rest.
+    container?.addEventListener("animationend", onResize);
     const onDragEvent = (e: Event) => {
       dragging = Boolean((e as CustomEvent<{ dragging?: boolean }>).detail?.dragging);
       // Released panels changed position: measure them again right away.
@@ -193,6 +202,7 @@ export function OverlayView({
       resizeObs?.disconnect();
       mutObs?.disconnect();
       window.removeEventListener("resize", onResize);
+      container?.removeEventListener("animationend", onResize);
     };
   }, [
     inTauri,
@@ -233,7 +243,7 @@ export function OverlayView({
   }, []);
 
   return (
-    <div className="app-container overlay-view">
+    <div className="app-container overlay-view" data-drawer-motion={leaving ? "leaving" : swapping ? "swap" : undefined}>
       <div
         className="hex-overlay-pillbar hex-hud-interactive hex-drag-handle"
         style={{
@@ -263,7 +273,10 @@ export function OverlayView({
               aria-label={t(label)}
               aria-expanded={open}
               aria-keyshortcuts={open ? "Escape" : undefined}
-              onClick={() => setDrawer(open ? null : id)}
+              onClick={() => {
+                setSwapping(!open && shownDrawer !== undefined);
+                setDrawer(open ? null : id);
+              }}
             >
               <Icon size={17} />
             </button>
@@ -296,12 +309,12 @@ export function OverlayView({
           trigger={activeTrigger}
         />
       )}
-      {drawer === "comps" && <MetaCompsPanel overlayMode onClose={closeDrawer} />}
-      {builderEnabled && drawer === "builder" && (
+      {shownDrawer === "comps" && <MetaCompsPanel overlayMode onClose={closeDrawer} />}
+      {builderEnabled && shownDrawer === "builder" && (
         <TeamBuilderPanel overlayMode onClose={closeDrawer} />
       )}
-      {drawer === "items" && <MetaItemsPanel overlayMode onClose={closeDrawer} />}
-      {drawer === "lobby" && (
+      {shownDrawer === "items" && <MetaItemsPanel overlayMode onClose={closeDrawer} />}
+      {shownDrawer === "lobby" && (
         <LobbyOverlayPanel platform={followedProfile?.platform} onClose={closeDrawer} />
       )}
 

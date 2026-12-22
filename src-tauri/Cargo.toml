@@ -33,6 +33,9 @@ tauri-plugin-single-instance = "2.4.2"
 sysinfo = "0.39.3"
 strsim = "0.11"
 
+[dev-dependencies]
+flate2 = "1"
+
 # Platform-specific — macOS overlay & window detection
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"

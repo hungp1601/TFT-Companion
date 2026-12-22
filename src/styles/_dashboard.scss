@@ -1,0 +1,150 @@
+@use "mixins" as m;
+
+// Dashboard window: the same glass language as the in-game overlay (_glass.scss), on a calm
+// ambient background. Values live in tokens.css (--dash-*).
+
+@keyframes dash-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes dash-fade { from { opacity: 0; } }
+@keyframes dash-open { from { opacity: 0; transform: translateY(-6px); } }
+
+// Theme switch (utils/applyTheme.ts): one cross-fade, no per-control colour fades.
+:root[data-theme-switching] *, :root[data-theme-switching] *::before, :root[data-theme-switching] *::after { transition: none !important; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 200ms; }
+
+.dashboard-view {
+  background: var(--dash-ambient), var(--bg-canvas) !important;
+  // Widgets (rank, chart, history) use this alias: it pointed at the overlay's near-black panel.
+  --hex-surface: var(--dash-card);
+  --radius-lg: 14px;
+
+  // ── Header: capsule navigation, like the overlay toolbar ──
+  .hex-shell-header { background: var(--dash-chrome); }
+  .hex-shell-tabs { align-items: center; }
+  .hex-shell-tab {
+    height: 36px;
+    border-radius: var(--radius-pill);
+    transition: background-color var(--ease-fast), color var(--ease-fast), transform var(--ease-fast);
+    &:active { transform: scale(0.97); }
+    &[aria-selected="true"] {
+      color: var(--accent-fill-ink);
+      background: var(--accent-fill);
+      box-shadow: none;
+    }
+  }
+
+  // ── Cards ──
+  .hex-widget,
+  .hex-profile-start,
+  .hex-settings-pane > section,
+  .hex-rankings :is(.hex-comp-row, .hex-augment-tier-row, .hex-items-table-wrap, .hex-meta-empty),
+  .tb-workbench {
+    background: var(--dash-card);
+    box-shadow: var(--dash-rim);
+    border-radius: var(--radius-lg);
+  }
+  .hex-profile-start { background: radial-gradient(ellipse at top, var(--accent-soft), transparent 54%), var(--dash-card); }
+  .hex-rankings .hex-comp-row:hover { background: var(--dash-card-hover); }
+  .hex-rankings .hex-comp-wrap-open > .hex-comp-row { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .hex-comp-wrap[data-pinned="true"] > .hex-comp-row { box-shadow: inset 3px 0 var(--accent), var(--dash-rim); }
+
+  // ── Rankings: the search stays reachable while the list scrolls ──
+  .hex-rankings .hex-meta-header {
+    position: sticky;
+    top: -10px; // the scroller adds 16px of its own: rest 6px under the app header
+    z-index: 20;
+    margin-inline: -8px;
+    padding: 8px;
+    border-radius: var(--radius-lg);
+    background: var(--dash-chrome);
+    box-shadow: var(--dash-rim), var(--dash-float);
+    -webkit-backdrop-filter: var(--dash-blur);
+    backdrop-filter: var(--dash-blur);
+    .hex-meta-title { padding-left: 8px; }
+  }
+
+  // ── One gold action per view: row buttons stay quiet until their row is in use ──
+  .hex-comp-row, .hex-match-card {
+    .hex-copy-code-btn:not(.hex-copy-code-done) {
+      background: transparent;
+      border-color: var(--border-control);
+      color: var(--text-muted);
+    }
+    &:is(:hover, :focus-within) .hex-copy-code-btn:not(.hex-copy-code-done) {
+      background: var(--accent-soft);
+      border-color: var(--border-accent);
+      color: var(--accent);
+    }
+  }
+
+  // ── Profile ──
+  .hex-dashboard { gap: var(--space-3); }
+  .hex-profile-header { margin-bottom: 0; }
+  .hex-profile { > .hex-widget { margin: 0 !important; padding: var(--space-4) !important; } }
+  .hex-match-list { gap: 6px; }
+  .hex-match-card { background: var(--bg-surface-subtle); transition: background-color var(--ease-fast), border-color var(--ease-fast); }
+  .hex-match-card:hover { background: var(--bg-surface); }
+  .hex-match-sub-line { @include m.flex-row(4px); > * { flex: none; } > :last-child { flex: 0 1 auto; @include m.truncate; } }
+  @media (min-width: 821px) { .hex-match-meta-col { width: 256px; } }
+
+  // ── Settings: a switch with its explanation under it ──
+  .hex-setting {
+    display: grid;
+    gap: var(--space-2);
+    p { margin: 0; max-width: 72ch; line-height: 1.5; font-size: var(--text-sm); color: var(--text-muted); }
+  }
+  .hex-setting-head, .hex-range-ends { display: flex; justify-content: space-between; }
+  .hex-setting-head output { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+  .hex-range-ends { font-size: var(--text-sm); color: var(--text-muted); }
+  // Drawn by hand: browsers pick a black track for a light accent in the light theme.
+  .hex-range {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 24px;
+    margin: 0;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(to right, var(--accent-fill) var(--fill), var(--border-control) var(--fill)) center / 100% 6px no-repeat;
+    cursor: pointer;
+    &::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 20px;
+      height: 20px;
+      border: 3px solid var(--accent-fill);
+      border-radius: 50%;
+      background: var(--bg-elevated);
+      box-shadow: var(--shadow-sm);
+    }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  }
+  // The overlay only shows in a match, so the slider needs a sample: a busy board under one panel.
+  .hex-glass-preview {
+    padding: var(--space-4);
+    border-radius: var(--radius-lg);
+    background:
+      radial-gradient(circle at 18% 30%, #f3a6c0 0 9%, transparent 10%),
+      radial-gradient(circle at 44% 78%, #ffd98a 0 7%, transparent 8%),
+      radial-gradient(circle at 72% 26%, #7fe3e0 0 10%, transparent 11%),
+      linear-gradient(120deg, #3b2a5e, #27606b 50%, #8a4a6e);
+    > div {
+      display: grid;
+      gap: 2px;
+      padding: var(--space-3) var(--space-4);
+      border: 1px solid var(--glass-border);
+      border-radius: 14px;
+      background: var(--glass-sheen), var(--glass-tint);
+      box-shadow: var(--glass-rim), var(--glass-shadow);
+      text-shadow: var(--glass-text-shadow);
+    }
+    strong { color: var(--glass-accent); }
+    span { color: var(--glass-text-secondary); font-size: var(--text-sm); }
+  }
+
+  // ── Motion: opacity and transform only ──
+  .hex-shell-main > :not(.hex-legal-footer) { animation: dash-in 220ms var(--ease-glide); }
+  // Fade only: the sticky header inside must not ride on a moving parent.
+  #rankings-panel > * { animation: dash-fade 180ms var(--ease-glide); }
+  .hex-comp-wrap-open > :not(.hex-comp-row), .hex-match-dropdown-panel { animation: dash-open 200ms var(--ease-glide); }
+  // While a table loads the page is short: keep the legal footer from flashing into view.
+  .hex-rankings { min-height: 100%; }
+  .hex-meta-status { animation: dash-fade 180ms var(--ease-glide); }
+}

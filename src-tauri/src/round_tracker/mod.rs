@@ -7,8 +7,10 @@ mod persist;
 mod ocr;
 mod sanitize;
 mod session;
+mod shop_watch;
 mod stage;
 mod streak;
+mod tick;
 mod unit_damage;
 
 #[cfg(test)]
@@ -26,19 +28,20 @@ use crate::augment_scanner;
 use crate::db::{self, MatchRoundSession, RoundAugmentChoice};
 use crate::{hlog, process_watcher, AppState};
 
-use augment::{try_migrate_pending_augment, PendingAugmentRound};
+use augment::PendingAugmentRound;
 use ocr::{
     extract_gold, extract_level, extract_lobby_hp_reading,
     extract_opponent, extract_shop_slots, extract_stage, extract_streak, extract_xp, shop_tokens, is_carousel_stage,
     is_pve_stage,
 };
 use live_client::{poll_live_client_api, LiveClientSnapshot};
-use sanitize::{
-    apply_self_hp_tick, sanitize_self_gold, sanitize_self_level, track_shop_rolls, RetroactiveRoundPatch,
-};
 use stage::confirm_stage_candidate;
 
 pub use combat_board::{get_last_combat_board, LastCombatBoardSnapshot};
+pub use shop_watch::set_shop_watch;
+#[cfg(test)]
+pub(crate) use shop_watch::{ShopHold, ShopSent};
+use shop_watch::{spawn_shop_watcher, SHOP_WATCH};
 pub use session::{stage_context, StageContext};
 pub use augment::{
     discard_pending_augment_selection, finalize_augment_selection, has_pending_augment_selection,
@@ -63,6 +66,8 @@ struct ActiveTrackerState {
     stage_start_lobby_hp: HashMap<String, i64>,
     stage_entered_at_ms: i64,
     stage_jumped_from_gap: bool,
+    /// Your HP was read and accepted at least once since this round started.
+    stage_hp_seen: bool,
     prev_stage: Option<String>,
     prev_stage_start_hp: Option<i64>,
     prev_stage_start_lobby_hp: HashMap<String, i64>,
@@ -122,168 +127,6 @@ struct ActiveTrackerState {
 }
 
 static ACTIVE_STATE: Mutex<Option<ActiveTrackerState>> = Mutex::new(None);
-
-/// The overlay marks pinned-comp champions on the shop cards: `spawn_shop_watcher` reads the shop
-/// strip on its own fast cadence so the marks follow fast rolls.
-static SHOP_WATCH: AtomicBool = AtomicBool::new(false);
-
-/// Shop strip reads while the overlay marks the shop. A read takes the latest frame of a live
-/// stream (at most 12 fps, pushed only when it changes); a read with no new frame returns the
-/// last answer at once and Vision runs only once the strip changed and holds still, so asking
-/// often costs almost nothing and picks up each frame soon after it lands.
-const SHOP_WATCH_INTERVAL_MS: u64 = 50;
-/// While the stream starts, or after it failed (window moved, capture refused).
-const SHOP_WATCH_RETRY_MS: u64 = 300;
-const SHOP_WATCH_IDLE_MS: u64 = 500;
-/// An unchanged shop is sent again this often, well inside the overlay's 1.2s stale timeout.
-const SHOP_RESEND_MS: u64 = 500;
-/// How long failed reads keep the last marks up before the overlay may drop them.
-const SHOP_FAIL_GRACE_MS: u64 = 2000;
-
-fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
-    tauri::async_runtime::spawn(async move {
-        let mut hold = ShopHold::default();
-        let mut sent = ShopSent::default();
-        let mut logged: Option<Vec<String>> = None;
-        let mut streaming = false;
-        // Since when reads fail, and why (logged once per reason).
-        let mut failing_since: Option<std::time::Instant> = None;
-        let mut fail_reason = String::new();
-        while running.load(Ordering::Relaxed) {
-            let wanted = SHOP_WATCH.load(Ordering::Relaxed);
-            let in_match = wanted && is_tft_in_match();
-            let on_screen = in_match && process_watcher::is_tft_game_window_on_screen();
-            if !on_screen {
-                if streaming {
-                    streaming = false;
-                    hlog!("ShopWatch: paused (watch={}, in_match={}, on_screen={})", wanted, in_match, on_screen);
-                    // Say so, rather than leave the overlay to time out on marks it still shows.
-                    if sent.has_marks() {
-                        let _ = app.emit_to("overlay", "shop-visible", &Vec::<ocr::ShopSlot>::new());
-                    }
-                    sent = ShopSent::default();
-                    logged = None;
-                    failing_since = None;
-                    let _ = tokio::task::spawn_blocking(augment_scanner::stop_tft_shop_stream).await;
-                }
-                tokio::time::sleep(Duration::from_millis(SHOP_WATCH_IDLE_MS)).await;
-                continue;
-            }
-            streaming = true;
-            let started = std::time::Instant::now();
-            let payload = tokio::task::spawn_blocking(augment_scanner::capture_tft_shop_ocr)
-                .await
-                .ok();
-            let took_ms = started.elapsed().as_millis() as u64;
-            let payload = match payload {
-                Some(p) if p.ok => p,
-                other => {
-                    let reason = other.and_then(|p| p.error).unwrap_or_else(|| "capture task failed".into());
-                    if reason != fail_reason {
-                        hlog!("ShopWatch: read failed: {}", reason);
-                        fail_reason = reason;
-                    }
-                    // A short hiccup (the stream restarting, a capture refused once) keeps the
-                    // marks the shop last had; only a longer one lets them go.
-                    let since = *failing_since.get_or_insert_with(std::time::Instant::now);
-                    if since.elapsed() < Duration::from_millis(SHOP_FAIL_GRACE_MS) {
-                        sent.resend_last(&app, std::time::Instant::now());
-                    }
-                    tokio::time::sleep(Duration::from_millis(SHOP_WATCH_RETRY_MS)).await;
-                    continue;
-                }
-            };
-            failing_since = None;
-            fail_reason.clear();
-            let slots = if augment_scanner::is_overlay_cards_shown() {
-                hold.reset();
-                Vec::new()
-            } else {
-                match hold.accept(extract_shop_slots(&payload.lines)) {
-                    Some(slots) => slots,
-                    None => {
-                        tokio::time::sleep(Duration::from_millis(SHOP_WATCH_INTERVAL_MS.saturating_sub(took_ms).max(20))).await;
-                        continue;
-                    }
-                }
-            };
-            let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
-            if logged.as_ref() != Some(&tokens) {
-                // What the overlay is told, and the raw names row it came from: enough to tell a
-                // misread (raw) from a dropped or held read (tokens) when a mark goes missing.
-                let raw: Vec<&str> = payload.lines.iter().filter(|l| l.y >= 0.965).map(|l| l.text.as_str()).collect();
-                hlog!("ShopWatch: shop {:?} raw {:?} ({}ms)", tokens, raw, took_ms);
-                logged = Some(tokens);
-            }
-            if sent.should_send(&slots, std::time::Instant::now()) {
-                let _ = app.emit_to("overlay", "shop-visible", &slots);
-            }
-            tokio::time::sleep(Duration::from_millis(SHOP_WATCH_INTERVAL_MS.saturating_sub(took_ms).max(20))).await;
-        }
-    });
-}
-
-/// Holds back a shop read that only loses names until the next read says the same, so a
-/// frame caught mid-animation does not wipe marks for a moment. New names apply at once.
-#[derive(Default)]
-pub(crate) struct ShopHold {
-    shown: Vec<String>,
-    pending: Option<Vec<String>>,
-}
-
-impl ShopHold {
-    pub(crate) fn accept(&mut self, slots: Vec<ocr::ShopSlot>) -> Option<Vec<ocr::ShopSlot>> {
-        let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
-        let only_lost = tokens.len() < self.shown.len() && tokens.iter().all(|t| self.shown.contains(t));
-        if only_lost && self.pending.as_ref() != Some(&tokens) {
-            self.pending = Some(tokens);
-            return None;
-        }
-        self.pending = None;
-        self.shown = tokens;
-        Some(slots)
-    }
-
-    fn reset(&mut self) {
-        self.shown.clear();
-        self.pending = None;
-    }
-}
-
-/// Sends a changed shop at once and an unchanged one only every `SHOP_RESEND_MS` (it was read
-/// ~20 times a second, and the overlay only needs to hear it is still there).
-#[derive(Default)]
-pub(crate) struct ShopSent {
-    last: Option<(Vec<ocr::ShopSlot>, std::time::Instant)>,
-}
-
-impl ShopSent {
-    pub(crate) fn should_send(&mut self, slots: &[ocr::ShopSlot], now: std::time::Instant) -> bool {
-        if let Some((last, at)) = &self.last {
-            if last.as_slice() == slots && now.duration_since(*at) < Duration::from_millis(SHOP_RESEND_MS) {
-                return false;
-            }
-        }
-        self.last = Some((slots.to_vec(), now));
-        true
-    }
-
-    fn has_marks(&self) -> bool {
-        self.last.as_ref().is_some_and(|(slots, _)| !slots.is_empty())
-    }
-
-    /// Re-send the last shop (when due) while reads fail for a moment.
-    fn resend_last(&mut self, app: &AppHandle, now: std::time::Instant) {
-        let Some((slots, _)) = self.last.clone() else { return };
-        if self.should_send(&slots, now) {
-            let _ = app.emit_to("overlay", "shop-visible", &slots);
-        }
-    }
-}
-
-pub fn set_shop_watch(enabled: bool) {
-    SHOP_WATCH.store(enabled, Ordering::Relaxed);
-}
 
 /// Roster short of 8: add streamer-mode players under the stand-in name the sidebar shows (see
 /// `hidden_players`). The session is re-persisted on the next tick, and their HP read from then on.
@@ -577,7 +420,6 @@ async fn capture_round_tick_internal(
         );
     }
 
-    let mut lobby_hp = lobby_hp;
     let raw_self_hp = live_snap
         .self_hp
         .or_else(|| lobby_hp.iter().find(|x| x.is_self).map(|x| x.hp));
@@ -585,124 +427,41 @@ async fn capture_round_tick_internal(
     let level = live_snap.level.or(ocr_level);
     let tick_now = now_ms();
 
-    // Update in-memory state: sanitize HP/gold/level glitches, track stage transitions, level-ups, and rerolls
-    let (self_hp, gold, level, hp_delta, result, retro_patch, migrated_aug, roll_count, leveled_up, changed, is_new_stage) = {
+    let reading = tick::Reading {
+        self_hp: raw_self_hp,
+        self_hp_exact: live_snap.self_hp.is_some(),
+        self_hp_read: live_snap.self_hp.is_some() || ocr_self_hp_read,
+        gold: raw_gold,
+        gold_exact: live_snap.gold.is_some(),
+        level,
+        level_exact: live_snap.level.is_some(),
+        streak: ocr_streak,
+        shop_tokens,
+        modal_covering_shop: augment_scanner::is_overlay_cards_shown(),
+        opponent: opponent.clone(),
+        xp_text: xp_text.clone(),
+        lobby_hp,
+        lobby_read_names,
+    };
+    let tick::Outcome {
+        self_hp,
+        gold,
+        level,
+        hp_delta,
+        result,
+        retro_patch,
+        migrated_augment: migrated_aug,
+        roll_count,
+        leveled_up,
+        changed,
+        is_new_stage,
+        lobby_hp,
+    } = {
         let mut guard = ACTIVE_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        let mut eff_self_hp = raw_self_hp;
-        let mut eff_gold = raw_gold;
-        let mut eff_level = level;
-        let mut cur_hp_delta: Option<i64> = None;
-        let mut cur_result = if is_pve {
-            "PVE".to_string()
-        } else if is_carousel {
-            "CAROUSEL".to_string()
-        } else {
-            "UNKNOWN".to_string()
-        };
-        let mut cur_retro: Option<RetroactiveRoundPatch> = None;
-        let mut cur_migrated_aug: Option<(String, String, RoundAugmentChoice)> = None;
-        let mut cur_rolls = 0;
-        let mut cur_lv_up = false;
-        let mut is_dirty = true;
-        let mut new_stage = false;
-        if let Some(st) = guard.as_mut() {
-            let stage_changed = st.last_stage.as_deref() != Some(&stage);
-            new_stage = stage_changed;
-
-            // If an augment modal opened just before stage rollover (<= 5s ago, e.g. recorded on
-            // 1-4/3-1/4-1 while 2-1/3-2/4-2 had just started), migrate the active offer cleanly to
-            // the new stage. Older modals (e.g. Alt-Tabbed on 2-1 until 2-2) stay on their stage.
-            if stage_changed {
-                let prev_s = st.last_stage.clone();
-                cur_migrated_aug =
-                    try_migrate_pending_augment(st, prev_s.as_deref(), &stage, tick_now);
-            }
-
-            // Only sanitize OCR-sourced values (Live Client API is already exact).
-            // sanitize_self_hp enforces >= 1300ms independent confirmation past Swift's 1.2s Strip 4 cache.
-            let hp_tick = apply_self_hp_tick(
-                st,
-                &stage,
-                stage_changed,
-                tick_now,
-                raw_self_hp,
-                live_snap.self_hp.is_some(),
-                live_snap.self_hp.is_some() || ocr_self_hp_read,
-                &mut lobby_hp,
-            );
-            eff_self_hp = hp_tick.self_hp;
-            cur_hp_delta = hp_tick.hp_delta;
-            cur_result = hp_tick.result;
-            cur_retro = hp_tick.retro;
-            st.round_results.insert(stage.clone(), cur_result.clone());
-            if let Some(retro) = &cur_retro {
-                st.round_results.insert(retro.stage.clone(), retro.result.to_string());
-            }
-            if let Some(count) = ocr_streak {
-                st.ocr_streak = Some((count, tick_now));
-            }
-
-            eff_gold = if live_snap.gold.is_some() {
-                raw_gold
-            } else {
-                sanitize_self_gold(st, &stage, tick_now, raw_gold)
-            };
-
-            let modal_covering_shop = augment_scanner::is_overlay_cards_shown();
-            track_shop_rolls(
-                st,
-                &stage,
-                stage_changed,
-                tick_now,
-                raw_gold,
-                eff_gold,
-                &shop_tokens,
-                modal_covering_shop,
-                is_carousel,
-            );
-
-            eff_level = if live_snap.level.is_some() {
-                level
-            } else {
-                sanitize_self_level(st, tick_now, level)
-            };
-            if let Some(lv) = eff_level {
-                if let Some(prev_lv) = st.last_self_level {
-                    if lv > prev_lv {
-                        st.stage_leveled_up = true;
-                    } else if lv < prev_lv {
-                        // Sanitizer corrected an earlier misread level: that "level-up" never happened
-                        st.stage_leveled_up = false;
-                    }
-                }
-                st.last_self_level = Some(lv);
-            }
-
-            for entry in &lobby_hp {
-                st.last_lobby_hp.insert(entry.name.clone(), entry.hp);
-            }
-            for name in &lobby_read_names {
-                st.lobby_last_read_ms.insert(name.clone(), tick_now);
-            }
-            cur_rolls = st.stage_roll_count;
-            cur_lv_up = st.stage_leveled_up;
-
-            // Build compact change signature so unchanged ticks skip SQLite writes & frontend IPC events
-            let lobby_sig: String = lobby_hp
-                .iter()
-                .map(|p| format!("{}:{}:{:?}", p.name, p.hp, p.hp_delta))
-                .collect::<Vec<_>>()
-                .join(",");
-            let sig = format!(
-                "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
-                stage, cur_result, opponent, eff_self_hp, cur_hp_delta, eff_gold, eff_level, xp_text, cur_rolls, cur_lv_up, lobby_sig
-            );
-            is_dirty = st.last_persisted_sig != sig;
-            if is_dirty {
-                st.last_persisted_sig = sig;
-            }
+        match guard.as_mut() {
+            Some(st) => tick::apply(st, &stage, tick_now, reading),
+            None => tick::Outcome::untracked(&stage, reading),
         }
-        (eff_self_hp, eff_gold, eff_level, cur_hp_delta, cur_result, cur_retro, cur_migrated_aug, cur_rolls, cur_lv_up, is_dirty, new_stage)
     };
 
     persist::repair_false_elimination(app, &session_id, self_hp);

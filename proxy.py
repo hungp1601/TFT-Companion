@@ -29,7 +29,8 @@ import urllib.parse
 import os
 import glob
 
-HOST = "0.0.0.0"
+# Local machine only. To preview from another device: HEXFORGE_PROXY_HOST=0.0.0.0 python3 proxy.py
+HOST = os.environ.get("HEXFORGE_PROXY_HOST", "127.0.0.1")
 PORT = 1421
 APP_VERSION = "0.6.1"
 
@@ -137,6 +138,17 @@ MOCK_PLATFORM_STATUS = {
 }
 
 
+def resolve_inside(base_dir, rel_path):
+    """Path of a file under base_dir, or None when it is missing or outside of it."""
+    base = os.path.realpath(base_dir)
+    try:
+        full = os.path.realpath(os.path.join(base, rel_path))
+        inside = os.path.commonpath([base, full]) == base
+    except ValueError:
+        return None
+    return full if inside and os.path.isfile(full) else None
+
+
 class MockAPIHandler(http.server.BaseHTTPRequestHandler):
     LANDING_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "landing")
 
@@ -232,9 +244,9 @@ class MockAPIHandler(http.server.BaseHTTPRequestHandler):
     def _serve_static(self, path):
         """Serve a static file from landing/assets/."""
         # Remove leading / and sanitize
-        rel_path = path.lstrip("/")
-        filepath = os.path.join(os.path.dirname(os.path.abspath(__file__)), rel_path)
-        if not os.path.isfile(filepath):
+        rel_path = path[len("/landing/"):]
+        filepath = resolve_inside(self.LANDING_DIR, rel_path)
+        if filepath is None:
             self._json(404, {"error": "not found"})
             return
         with open(filepath, "rb") as f:
@@ -276,9 +288,9 @@ class MockAPIHandler(http.server.BaseHTTPRequestHandler):
     def _serve_frontend_asset(self, path):
         """Serve a built frontend asset from dist/."""
         dist_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist")
-        rel_path = path.lstrip("/")
-        filepath = os.path.join(dist_dir, rel_path)
-        if not os.path.isfile(filepath):
+        rel_path = path[len("/assets/"):]
+        filepath = resolve_inside(os.path.join(dist_dir, "assets"), rel_path)
+        if filepath is None:
             self._json(404, {"error": "asset not found"})
             return
         with open(filepath, "rb") as f:

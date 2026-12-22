@@ -430,3 +430,69 @@ fn placement_is_unknown_when_only_part_of_the_lobby_hp_was_read() {
     st.lobby_players.clear();
     assert!(lobby_hp_coverage_complete(&st));
 }
+
+fn match_lobby() -> (Vec<String>, HashMap<String, i64>) {
+    let lobby = ["PlayDuo Thanh95#VN2", "Co TaLon Mup#VN2", "Bo Cua Lane Mid#VN2", "bear1#6969"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let prev = [("PlayDuo Thanh95", 94), ("Co TaLon Mup", 86), ("Bo Cua Lane Mid", 85), ("bear1", 96)]
+        .iter()
+        .map(|(n, hp)| (n.to_string(), *hp))
+        .collect();
+    (lobby, prev)
+}
+
+#[test]
+fn unit_info_panel_over_the_sidebar_is_not_read_as_hp() {
+    let (lobby, prev) = match_lobby();
+    // Read off a real match (2-7): Malzahar's panel, 69 armor / magic resist
+    let malzahar = vec![
+        line_h("Matzahar", 0.879, 0.327, 0.025),
+        line_h("0/55", 0.919, 0.377, 0.023),
+        line_h("0% 16% 69", 0.905, 0.743, 0.020),
+        line_h("0.80 49% 0%", 0.882, 0.802, 0.017),
+        line_h("69", 0.978, 0.743, 0.020),
+    ];
+    // 5-3: Yorick's panel with the top player row still showing above it
+    let yorick = vec![
+        line_h("Co Talon Mup", 0.849, 0.170, 0.013),
+        line_h("2.340 / 2.340", 0.907, 0.360, 0.016),
+        line_h("50 / 100", 0.920, 0.380, 0.014),
+        line_h("10", 0.968, 0.450, 0.014),
+        line_h("0%", 0.908, 0.740, 0.017),
+        line_h("60", 0.955, 0.740, 0.016),
+    ];
+    for lines in [malzahar, yorick] {
+        let (snaps, self_read, names) = extract_lobby_hp_reading(&lines, &lobby, "bear1", &prev, Some("3-1"));
+        assert!(snaps.is_empty() && !self_read && names.is_empty());
+    }
+}
+
+#[test]
+fn own_hp_is_read_when_no_opponent_number_is_readable() {
+    let (lobby, prev) = match_lobby();
+    let own = |lines: &[crate::augment_scanner::BoardOcrLine]| {
+        extract_lobby_hp_for_stage(lines, &lobby, "bear1", &prev, Some("3-3"))
+            .into_iter()
+            .find(|s| s.is_self)
+            .map(|s| s.hp)
+    };
+    // 3-3 of a real match: 96 -> 88, two away from an opponent's unread 86
+    let planning = [
+        line_h("88", 0.936, 0.260, 0.016),
+        line_h("PlayDuo Thanh95", 0.888, 0.340, 0.014),
+        line_h("Co TaLon Mup", 0.898, 0.410, 0.014),
+    ];
+    assert_eq!(own(&planning), Some(88));
+    // Damage Meter: your HP sits above your name, small damage numbers below it
+    let meter = [
+        line_h("Co TaLon Mup", 0.815, 0.240, 0.016),
+        line_h("bear1", 0.910, 0.240, 0.013),
+        line_h("88", 0.936, 0.185, 0.017),
+        line_h("87", 0.937, 0.630, 0.013),
+    ];
+    assert_eq!(own(&meter), Some(88));
+    let meter_own_hp_unread = [meter[1].clone(), meter[3].clone()];
+    assert_ne!(own(&meter_own_hp_unread), Some(87));
+}

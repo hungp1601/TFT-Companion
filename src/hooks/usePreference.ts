@@ -1,13 +1,24 @@
 import { useSyncExternalStore } from "react";
 
-// On/off overlay preferences, shared by every component (and WebView) that reads the same key.
+// Local preferences, shared by every component (and WebView) that reads the same key.
 const changed = "hexforge-preference-changed";
-const memory = new Map<string, boolean>();
+const memory = new Map<string, string>();
 
-function read(key: string) {
+function read(key: string): string | null {
   if (memory.has(key)) return memory.get(key)!;
-  try { return localStorage.getItem(key) !== "off"; }
-  catch { return true; }
+  try { return localStorage.getItem(key); }
+  catch { return null; }
+}
+
+function write(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+    memory.delete(key);
+  } catch {
+    // In-memory preference while storage is unavailable.
+    memory.set(key, value);
+  }
+  window.dispatchEvent(new Event(changed));
 }
 
 function subscribe(onChange: () => void) {
@@ -22,18 +33,15 @@ function subscribe(onChange: () => void) {
   };
 }
 
+/** The stored text for a key, or null when the user never chose. */
+export function useStoredValue(key: string) {
+  const value = useSyncExternalStore(subscribe, () => read(key));
+  return [value, (next: string) => write(key, next)] as const;
+}
+
+/** An on/off preference; on by default. */
 export function usePreference(key: string) {
-  const enabled = useSyncExternalStore(subscribe, () => read(key));
-  const toggle = () => {
-    const next = !read(key);
-    try {
-      localStorage.setItem(key, next ? "on" : "off");
-      memory.delete(key);
-    } catch {
-      // In-memory preference while storage is unavailable.
-      memory.set(key, next);
-    }
-    window.dispatchEvent(new Event(changed));
-  };
+  const enabled = useSyncExternalStore(subscribe, () => read(key) !== "off");
+  const toggle = () => write(key, read(key) !== "off" ? "off" : "on");
   return [enabled, toggle] as const;
 }

@@ -155,7 +155,20 @@ extern "C" {
     ) -> *mut std::ffi::c_char;
     fn hexforge_capture_shop_ocr(window_id: u32) -> *mut std::ffi::c_char;
     fn hexforge_stop_shop_stream();
+    fn hexforge_warm_up_ocr() -> bool;
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
+}
+
+/// Get macOS to load its text model now: the first read of a new app build takes ~30s, which
+/// would otherwise blind the overlay at the start of the first match after an update.
+#[cfg(target_os = "macos")]
+pub fn warm_up_ocr() {
+    std::thread::spawn(|| {
+        let started = std::time::Instant::now();
+        // SAFETY: takes no arguments and only blocks this thread.
+        let ok = unsafe { hexforge_warm_up_ocr() };
+        crate::hlog!("OCR: text model ready={} in {:.1}s", ok, started.elapsed().as_secs_f32());
+    });
 }
 
 /// Release the live shop strip stream that `capture_tft_shop_ocr` started.
@@ -415,6 +428,10 @@ mod fast_path_tests {
     /// and leaving the modal must still be detected immediately.
     #[test]
     fn unchanged_modal_reuses_ocr_and_closing_is_still_detected() {
+        // A new build's first read waits ~30s for macOS to load the text model and can miss the
+        // header: load it first, as the app does at startup.
+        // SAFETY: takes no arguments and only blocks this thread.
+        unsafe { super::hexforge_warm_up_ocr() };
         let aug = fixture("overlay-augments.jpg");
         let first = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
         if !first.ok {
