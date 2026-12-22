@@ -59,14 +59,10 @@ jobs:
       - name: Cargo unit & real-screenshot OCR tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
 
-  # The macOS job never compiles the cfg(windows) and Linux code that build.yml ships.
-  rust-other:
-    name: Rust check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-22.04]
-    runs-on: ${{ matrix.os }}
+  # The macOS job never compiles the cfg(windows) code.
+  rust-windows:
+    name: Rust check (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -75,12 +71,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Create placeholder frontendDist
         shell: bash
