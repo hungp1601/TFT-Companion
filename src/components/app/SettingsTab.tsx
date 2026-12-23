@@ -5,6 +5,7 @@ import { useI18n } from "../../i18n";
 import { IconActivity, IconRefresh, IconSun } from "../icons";
 import { MacOsSetupCard } from "../MacOsSetupCard";
 import { tauriInvoke, type PlayerInfo } from "./appUtils";
+import type { ReplayFile } from "../replays/replayUtils";
 
 interface SettingsTabProps {
   inTauri: boolean;
@@ -12,6 +13,7 @@ interface SettingsTabProps {
   dbPath: string;
   updateInfo: UpdateInfo;
   player: PlayerInfo | null;
+  onWatchReplay: (replay: ReplayFile) => Promise<void>;
 }
 
 /** Deletes what the app stored locally about the linked player, after a second click to confirm. */
@@ -84,7 +86,7 @@ function DeleteDataCard({ player }: { player: PlayerInfo | null }) {
   );
 }
 
-export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player }: SettingsTabProps) {
+export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player, onWatchReplay }: SettingsTabProps) {
   const { t } = useI18n();
   const [glass, setGlass] = useGlassLevel();
 
@@ -126,7 +128,7 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player }: Se
           <p id="glass-hint">{t("settings.glassHint")}</p>
         </div>
       </section>
-      {inTauri && <MacOsSetupCard />}
+      {inTauri && <MacOsSetupCard onWatchReplay={onWatchReplay} />}
       <section className="hex-meta-card">
         <div className="hex-meta-header">
           <h3><IconRefresh size={16} />{t("settings.updatesTitle")}</h3>

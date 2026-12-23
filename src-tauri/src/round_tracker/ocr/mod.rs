@@ -64,7 +64,7 @@ pub(in crate::round_tracker) fn parse_stage_parts(stage: &str) -> Option<(i32, i
     }
 }
 
-pub(in crate::round_tracker) fn stage_to_seq(stage: &str) -> Option<i32> {
+pub(crate) fn stage_to_seq(stage: &str) -> Option<i32> {
     let (s, r) = parse_stage_parts(stage)?;
     if s == 1 {
         if r <= 4 { Some(r - 1) } else { None }

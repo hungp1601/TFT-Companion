@@ -462,13 +462,15 @@ pub fn get_round_session_by_id(
 }
 
 /// Load recent match round-tracking sessions with all their rounds (2 queries total, no N+1).
+/// Sessions without any round are skipped: many are opened, and they would crowd out real matches.
 pub fn list_round_sessions(
     conn: &Connection,
     limit: i64,
 ) -> Result<Vec<MatchRoundSession>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT session_id, matched_match_id, self_riot_id, started_at, ended_at, final_placement, lobby_players_json
-         FROM match_round_sessions
+         FROM match_round_sessions s
+         WHERE EXISTS (SELECT 1 FROM match_rounds r WHERE r.session_id = s.session_id)
          ORDER BY started_at DESC
          LIMIT ?1",
     )?;

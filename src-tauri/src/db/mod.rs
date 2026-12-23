@@ -1,9 +1,11 @@
 mod rank;
+mod replays;
 mod rounds;
 
 use rusqlite::{params, Connection};
 
 pub use rank::*;
+pub use replays::*;
 pub use rounds::*;
 
 /// Initialize the HexForge SQLite database with WAL mode.
@@ -155,6 +157,11 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
 
         CREATE INDEX IF NOT EXISTS idx_match_rounds_session
             ON match_rounds(session_id, recorded_at ASC);
+
+        CREATE TABLE IF NOT EXISTS replay_rounds (
+            file_name TEXT PRIMARY KEY,
+            rounds_json TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS rank_snapshots (
             puuid TEXT NOT NULL,
@@ -365,6 +372,32 @@ pub fn delete_setting(conn: &Connection, key: &str) -> Result<(), rusqlite::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_round_sessions_do_not_crowd_out_a_played_match() {
+        let conn = init_database(":memory:").unwrap();
+        for i in 0..5 {
+            conn.execute("INSERT INTO match_round_sessions (session_id, started_at) VALUES (?1, ?2)", rusqlite::params![format!("s{i}"), i])
+                .unwrap();
+        }
+        conn.execute("INSERT INTO match_rounds (session_id, stage, result, recorded_at) VALUES ('s0', '2-1', 'WIN', 1)", [])
+            .unwrap();
+        let ids: Vec<String> = list_round_sessions(&conn, 2).unwrap().into_iter().map(|s| s.session_id).collect();
+        assert_eq!(ids, ["s0"]);
+    }
+
+    #[test]
+    fn replay_rounds_tell_never_scanned_from_nothing_found() {
+        let conn = init_database(":memory:").unwrap();
+        assert_eq!(get_replay_rounds(&conn, "a.mp4").unwrap(), None);
+        set_replay_rounds(&conn, "a.mp4", &[]).unwrap();
+        assert_eq!(get_replay_rounds(&conn, "a.mp4").unwrap(), Some(vec![]));
+        let rounds = vec![ReplayRound { stage: "2-1".into(), at_ms: 171_250, manual: true }];
+        set_replay_rounds(&conn, "a.mp4", &rounds).unwrap();
+        assert_eq!(get_replay_rounds(&conn, "a.mp4").unwrap(), Some(rounds));
+        delete_replay_rounds(&conn, "a.mp4").unwrap();
+        assert_eq!(get_replay_rounds(&conn, "a.mp4").unwrap(), None);
+    }
 
     #[test]
     fn purge_removes_every_trace_of_one_player_only() {

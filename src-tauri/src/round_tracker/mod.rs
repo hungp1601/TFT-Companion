@@ -42,6 +42,7 @@ pub use shop_watch::set_shop_watch;
 #[cfg(test)]
 pub(crate) use shop_watch::{ShopHold, ShopSent};
 use shop_watch::{spawn_shop_watcher, SHOP_WATCH};
+pub(crate) use ocr::stage_to_seq;
 pub use session::{stage_context, StageContext};
 pub use augment::{
     discard_pending_augment_selection, finalize_augment_selection, has_pending_augment_selection,

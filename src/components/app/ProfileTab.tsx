@@ -10,6 +10,8 @@ import { hexAssetUrl } from "../MetaCompsPanel";
 import { PlayerSearch } from "../PlayerSearch";
 import { RankDisplay, type RankDisplayRankInfo } from "../RankDisplay";
 import { RankGraph } from "../RankGraph";
+import { UnlistedReplay } from "../replays/MatchReplay";
+import type { ReplayFile } from "../replays/replayUtils";
 import { tauriInvoke, type FollowedProfile, type PlayerInfo } from "./appUtils";
 
 /** Games shown before scrolling, games added per scroll to the end, and the most ever listed. */
@@ -35,6 +37,9 @@ interface ProfileTabProps {
   onUnfollow: () => void;
   onPin: () => void;
   onRefreshMatches: () => void;
+  /** A video picked in Settings, to be shown in its match. */
+  openReplay: ReplayFile | null;
+  onReplayOpened: () => void;
 }
 
 export function ProfileTab({
@@ -55,6 +60,8 @@ export function ProfileTab({
   onUnfollow,
   onPin,
   onRefreshMatches,
+  openReplay,
+  onReplayOpened,
 }: ProfileTabProps) {
   const { t } = useI18n();
   const inspectReqRef = useRef(0);
@@ -63,6 +70,14 @@ export function ProfileTab({
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
+  // Without a linked profile, whoever is open counts as the user
+  const ownGames = !followedProfile || isViewingFollowed;
+  const [unlistedReplay, setUnlistedReplay] = useState<ReplayFile | null>(null);
+  useEffect(() => {
+    if (!openReplay || (player && ownGames)) return; // the match history looks for it
+    setUnlistedReplay(openReplay);
+    onReplayOpened();
+  }, [openReplay]);
   const riotId = player ? `${player.game_name}#${player.tag_line}` : "";
   const handleCopyName = async () => {
     if (!riotId || !(await copyTextToClipboard(riotId))) return;
@@ -85,6 +100,10 @@ export function ProfileTab({
         <PlayerSearch onPlayerResolved={onPlayerResolved} onError={onError} />
         {error && <div className="hex-error" role="alert">{error}</div>}
       </section>
+
+      {unlistedReplay && !pinned && (
+        <UnlistedReplay replay={unlistedReplay} onClose={() => setUnlistedReplay(null)} />
+      )}
 
       {followedProfile && !isViewingFollowed && !pinned && (
         <div className="hex-followed-banner">
@@ -185,6 +204,12 @@ export function ProfileTab({
             refreshCounter={refreshCounter}
             refreshLoading={refreshLoading}
             onRefreshMatches={onRefreshMatches}
+            ownGames={ownGames}
+            openReplay={openReplay}
+            onReplayOpened={(found) => {
+              setUnlistedReplay(found ? null : openReplay);
+              onReplayOpened();
+            }}
             onInspectPlayer={async (gn, tl) => {
               const reqId = ++inspectReqRef.current;
               try {
@@ -225,12 +250,18 @@ function ProfileWidgets({
   refreshLoading,
   onRefreshMatches,
   onInspectPlayer,
+  ownGames,
+  openReplay,
+  onReplayOpened,
 }: {
   playerPuuid: string;
   refreshCounter: number;
   refreshLoading: boolean;
   onRefreshMatches: () => void;
   onInspectPlayer: (gameName: string, tagLine: string) => void;
+  ownGames: boolean;
+  openReplay: ReplayFile | null;
+  onReplayOpened: (found: boolean) => void;
 }) {
   const refreshKey = `${playerPuuid}:${refreshCounter}`;
   const { data: ranks, loading: ranksLoading } = useApi<RankDisplayRankInfo[]>(
@@ -311,6 +342,9 @@ function ProfileWidgets({
         onRefresh={onRefreshMatches}
         refreshLoading={refreshLoading}
         onInspectPlayer={onInspectPlayer}
+        ownGames={ownGames}
+        openReplay={openReplay}
+        onReplayOpened={onReplayOpened}
       />
     </div>
   );

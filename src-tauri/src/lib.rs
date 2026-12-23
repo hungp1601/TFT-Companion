@@ -21,6 +21,7 @@ mod meta_data;
 mod overlay;
 mod process_watcher;
 mod rate_limit;
+mod replay_rounds;
 mod round_tracker;
 
 pub struct AppState {
@@ -308,6 +309,9 @@ pub fn run() {
             // Start optional background augment auto-scanner
             augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag_setup.clone());
 
+            // The replay player may load videos from the replays folder, and nothing else
+            app.asset_protocol_scope().allow_directory(match_recorder::replays_dir(), false)?;
+
             // Start lightweight automatic match screen recorder
             match_recorder::spawn_auto_recorder(handle.clone(), watcher_flag_setup.clone());
 
@@ -437,6 +441,9 @@ pub fn run() {
             commands::list_replays,
             commands::delete_replay,
             commands::open_replay,
+            commands::get_replay_rounds,
+            commands::save_replay_rounds,
+            commands::scan_replay_rounds,
             commands::copy_to_clipboard,
             commands::read_from_clipboard,
             commands::capture_tft_board_ocr,

@@ -408,7 +408,7 @@ func runVisionOnCroppedStrip(
 }
 
 /// Where the "4-5" stage text sits in the top bar.
-private let stageBadgeBox = CropBox(x: 0.36, y: 0.00, w: 0.10, h: 0.055)
+let stageBadgeBox = CropBox(x: 0.36, y: 0.00, w: 0.10, h: 0.055)
 
 private func looksLikeStage(_ text: String) -> Bool {
     text.range(of: "[1-8]-[1-7]", options: .regularExpression) != nil

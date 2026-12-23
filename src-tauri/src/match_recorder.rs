@@ -367,7 +367,7 @@ pub fn list_replays() -> Vec<ReplayFile> {
     files
 }
 
-fn ensure_inside_replays_dir(path: &str) -> Result<PathBuf, String> {
+pub fn ensure_inside_replays_dir(path: &str) -> Result<PathBuf, String> {
     let dir = replays_dir();
     let canon_dir = std::fs::canonicalize(&dir).map_err(|_| "Replays directory not found".to_string())?;
     let canon_target = std::fs::canonicalize(Path::new(path)).map_err(|_| "File not found".to_string())?;

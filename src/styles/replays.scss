@@ -1,0 +1,290 @@
+// Recorded videos: the list in Settings and the player in the match details
+
+.hex-player-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--ease-fast), color var(--ease-fast);
+  &:hover:not(:disabled) { background: var(--bg-surface-hover); color: var(--text-primary); }
+  &:disabled { opacity: 0.4; cursor: default; }
+  &[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+}
+
+// ── Library ──
+.hex-replays {
+  display: grid;
+  gap: var(--space-2);
+  ul { display: grid; gap: 6px; max-height: 340px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+}
+.hex-replays-empty { margin: 0; color: var(--text-muted); line-height: 1.5; }
+.hex-replay-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface-subtle);
+  &:hover { background: var(--bg-surface-hover); }
+}
+.hex-replay-open {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  &:disabled { cursor: default; opacity: 0.6; }
+}
+.hex-replay-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--accent-fill-ink);
+}
+.hex-replay-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  strong { font-size: var(--text-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  strong::first-letter { text-transform: uppercase; }
+  small { font-size: var(--text-sm); color: var(--text-muted); }
+}
+
+// ── Player ──
+// The video is worth more room than the match list needs
+.hex-profile-pane:has(.hex-replay-watch) { max-width: 1500px; }
+.hex-match-video-btn { color: var(--accent); }
+.rh-match-card-wrap { scroll-margin-top: var(--space-3); }
+.hex-replay-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  .hex-small-btn[aria-pressed="true"] { border-color: var(--accent-fill); background: var(--accent-fill); color: var(--accent-fill-ink); }
+}
+.hex-replay-unlisted {
+  display: grid;
+  gap: var(--space-3);
+  header { display: flex; align-items: start; justify-content: space-between; gap: var(--space-3); }
+  h2 { margin: 0; font-size: var(--text-md); &::first-letter { text-transform: uppercase; } }
+  p { margin: 2px 0 0; font-size: var(--text-sm); color: var(--text-muted); }
+}
+.hex-replay-watch {
+  display: grid;
+  // The video is as wide as its height allows; the rounds take what is left
+  grid-template-columns: minmax(0, calc(max(240px, 100vh - 300px) * 16 / 9)) minmax(272px, 1fr);
+  gap: var(--space-3) var(--space-4);
+  align-items: start;
+}
+.hex-replay-keys { display: flex; align-items: center; justify-content: space-between; grid-column: 1 / -1; margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
+.hex-player {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  // Room for the header, the match and its tabs, so that the whole player shows without scrolling
+  max-height: max(240px, calc(100vh - 300px));
+  border-radius: var(--radius-lg);
+  background: #000;
+  color: var(--ink-on-dark);
+  outline: none;
+  video { display: block; width: 100%; height: 100%; object-fit: contain; }
+  &:fullscreen { aspect-ratio: auto; max-height: none; border-radius: 0; }
+  .hex-player-icon {
+    color: var(--ink-on-dark);
+    &:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); color: var(--ink-on-dark); }
+  }
+}
+.hex-player-controls {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 44px var(--space-3) var(--space-2);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82));
+  transition: opacity var(--ease-fast);
+  &:not([data-visible]) { opacity: 0; pointer-events: none; }
+}
+.hex-player:has(.hex-player-controls:not([data-visible])) { cursor: none; }
+.hex-player-bar { display: flex; align-items: center; gap: 2px; }
+.hex-player-spacer { flex: 1; }
+.hex-player-time { margin-left: var(--space-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hex-player-round {
+  margin-left: var(--space-2);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-on-dark);
+  color: var(--ink-on-badge);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+.hex-player-rate { width: 46px; font-size: var(--text-base); font-weight: var(--weight-bold); }
+
+.hex-player-slider { position: relative; height: 22px; cursor: pointer; touch-action: none; }
+.hex-player-chapters { position: relative; width: 100%; height: 100%; }
+.hex-player-chapter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  clip-path: inset(0 calc(100% - var(--media-slider-chapter-end)) 0 var(--media-slider-chapter-start));
+}
+.hex-player-track {
+  position: absolute;
+  inset-inline: 0;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.28);
+  // The 2px gaps between rounds
+  clip-path: inset(0 calc(100% - var(--media-slider-chapter-end) + 1px) 0 calc(var(--media-slider-chapter-start) + 1px));
+  transition: height var(--ease-fast);
+  .hex-player-chapter[data-highlighted] & { height: 10px; }
+}
+.hex-player-buffer, .hex-player-fill { position: absolute; inset-block: 0; left: 0; }
+.hex-player-buffer { width: var(--media-slider-buffer); background: rgba(255, 255, 255, 0.25); }
+.hex-player-fill { width: var(--media-slider-fill); background: var(--accent-on-dark); }
+.hex-player-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--media-slider-fill);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent-on-dark);
+  translate: -50% -50%;
+}
+.hex-player-slider[data-dragging] {
+  .hex-player-fill { width: var(--media-slider-pointer); }
+  .hex-player-thumb { left: var(--media-slider-pointer); }
+}
+.hex-player-preview {
+  position: absolute;
+  bottom: 100%;
+  left: clamp(40px, var(--media-slider-pointer), calc(100% - 40px));
+  display: flex;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.85);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  translate: -50% 0;
+  .hex-player-slider:is([data-pointing], [data-dragging]) & { opacity: 1; }
+}
+.hex-player-preview-round { color: var(--accent-on-dark); font-weight: var(--weight-bold); }
+.hex-player-wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; .hex-spinner { width: 36px; height: 36px; } }
+.hex-player-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--space-6);
+  text-align: center;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+// ── Rounds ──
+.hex-rounds {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  max-height: max(240px, calc(100vh - 300px));
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--dash-card);
+  header { display: flex; align-items: center; }
+  h2 { flex: 1; margin: 0; font-size: var(--text-md); }
+  h3 { margin: 0 0 5px; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-muted); }
+}
+.hex-rounds-score {
+  display: flex;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  [data-result="WIN"] { color: var(--status-ok); }
+  [data-result="LOSS"] { color: var(--status-danger); }
+}
+.hex-rounds-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.hex-round {
+  position: relative;
+  > button:first-child {
+    display: grid;
+    justify-items: center;
+    gap: 1px;
+    width: 100%;
+    padding: 5px 2px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color var(--ease-fast), border-color var(--ease-fast);
+    strong { font-size: var(--text-base); }
+    em { margin-left: 4px; font-style: normal; font-size: var(--text-xs); }
+    &[data-result="WIN"] { border-color: var(--status-ok-border); background: var(--status-ok-soft); em { color: var(--status-ok); } }
+    &[data-result="LOSS"] { border-color: var(--status-danger-border); background: var(--status-danger-soft); em { color: var(--status-danger); } }
+    span { font-size: var(--text-xs); color: var(--text-muted); }
+    &:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+    &[data-unset] { border-style: dashed; background: transparent; color: var(--text-muted); }
+    &[aria-current] {
+      border-color: var(--accent-fill);
+      background: var(--accent-fill);
+      color: var(--accent-fill-ink);
+      span, em { color: inherit; }
+    }
+  }
+}
+.hex-round-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--status-danger);
+  color: var(--bg-elevated);
+  cursor: pointer;
+}
+.hex-rounds-hint, .hex-rounds-error { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--text-secondary); }
+.hex-rounds-error { color: var(--status-danger); overflow-wrap: anywhere; }
+.hex-rounds-scan {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+  progress { width: 100%; accent-color: var(--accent-fill); }
+  small { color: var(--text-muted); font-size: var(--text-xs); line-height: 1.4; }
+}
+
+@media (max-width: 820px) {
+  .hex-replay-watch { grid-template-columns: minmax(0, 1fr); }
+  .hex-rounds { max-height: none; }
+}

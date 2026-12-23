@@ -5,8 +5,7 @@ import {
   loadDDragonAssets,
   type DDragonAssets,
 } from "./MetaCompsPanel";
-import { MatchRoundDetail, type MatchRoundSession } from "./MatchRoundDetail";
-import { IconActivity, IconCheck, IconChevronDown, IconCopy, IconRefresh, IconUsers } from "./icons";
+import { IconCheck, IconChevronDown, IconCopy, IconRefresh, IconVideo } from "./icons";
 import {
   buildTeamPlannerCode,
   calcTeamGold,
@@ -23,9 +22,12 @@ import {
   TeamGoldBadge,
   TraitStrip,
 } from "./match-history/matchHistoryUtils";
-import { MatchScoreboardPanel } from "./match-history/MatchScoreboardPanel";
+import { MatchDetailPanel, type MatchDetailTab } from "./match-history/MatchDetailPanel";
+import { StatCard } from "./match-history/StatCard";
+import { useRoundSessions } from "./match-history/useRoundSessions";
 import { PlacementBadge } from "./PlacementBadge";
-import { isPvpResult, normalizedResult } from "./round-detail/roundDetailUtils";
+import { matchReplaysToMatches, startedBefore, type ReplayFile } from "./replays/replayUtils";
+import { useReplays } from "./replays/useReplays";
 
 interface MatchHistoryProps {
   matches?: DetailedMatch[] | null;
@@ -39,6 +41,12 @@ interface MatchHistoryProps {
   loadingMore?: boolean;
   /** The last page failed: wait for the user to retry instead of asking again on scroll. */
   loadMoreFailed?: boolean;
+  /** The user's own games: the videos recorded on this computer belong to them. */
+  ownGames?: boolean;
+  /** Open the game this video was recorded in, at the video. */
+  openReplay?: ReplayFile | null;
+  /** `openReplay` was dealt with; `found` is false when no listed game fits it. */
+  onReplayOpened?: (found: boolean) => void;
 }
 
 export function MatchHistory({
@@ -51,6 +59,9 @@ export function MatchHistory({
   hasMore = false,
   loadingMore = false,
   loadMoreFailed = false,
+  ownGames = false,
+  openReplay = null,
+  onReplayOpened,
 }: MatchHistoryProps = {}) {
   const { t } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
@@ -73,9 +84,9 @@ export function MatchHistory({
     observer.observe(el);
     return () => observer.disconnect();
   }, [canLoadMore, onLoadMore]);
-  const [roundSessions, setRoundSessions] = useState<MatchRoundSession[]>([]);
+  const roundSessions = useRoundSessions();
   const [expandedScoreboardId, setExpandedScoreboardId] = useState<string | null>(null);
-  const [detailTabByMatch, setDetailTabByMatch] = useState<Record<string, "scoreboard" | "rounds">>({});
+  const [detailTabByMatch, setDetailTabByMatch] = useState<Record<string, MatchDetailTab>>({});
   const [scoreboards, setScoreboards] = useState<Record<string, MatchScoreboard>>({});
   const [loadingScoreboards, setLoadingScoreboards] = useState<Record<string, boolean>>({});
   const [scoreboardError, setScoreboardError] = useState<Record<string, string>>({});
@@ -134,95 +145,42 @@ export function MatchHistory({
     loadDDragonAssets().then(setAssets).catch(() => {});
   }, []);
 
-  // Load recorded local round sessions (SQLite) + listen for live updates
-  useEffect(() => {
-    let alive = true;
-    let unlisten: (() => void) | undefined;
-    let reqSeq = 0;
-    const loadSessions = async () => {
-      const seq = ++reqSeq;
-      try {
-        if (!(window as any).__TAURI_INTERNALS__) return;
-        const { invoke } = await import("@tauri-apps/api/core");
-        const list = await invoke<MatchRoundSession[]>("get_round_sessions", { limit: 30 });
-        if (alive && seq === reqSeq) {
-          setRoundSessions(Array.isArray(list) ? list : []);
-        }
-      } catch {
-        // Ignore in browser preview
-      }
-    };
-    const syncActiveSession = async () => {
-      const seq = ++reqSeq;
-      try {
-        if (!(window as any).__TAURI_INTERNALS__) return;
-        const { invoke } = await import("@tauri-apps/api/core");
-        const active = await invoke<MatchRoundSession | null>("get_active_round_session");
-        if (!alive || seq !== reqSeq) return;
-        if (!active) {
-          void loadSessions();
-          return;
-        }
-        setRoundSessions((prev) => {
-          const idx = prev.findIndex((s) => s.session_id === active.session_id);
-          if (idx >= 0) {
-            const next = prev.slice();
-            next[idx] = active;
-            return next;
-          }
-          return [active, ...prev];
-        });
-      } catch {
-        // Ignore in browser preview
-      }
-    };
-    void loadSessions();
-    let syncTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingWhileHidden = false;
-    const scheduleSync = () => {
-      if (document.visibilityState === "hidden") {
-        pendingWhileHidden = true;
-        return;
-      }
-      if (syncTimer) return;
-      syncTimer = setTimeout(() => {
-        syncTimer = null;
-        if (alive) void syncActiveSession();
-      }, 400);
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible" && pendingWhileHidden) {
-        pendingWhileHidden = false;
-        void syncActiveSession();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen("round-tracker-updated", () => {
-          scheduleSync();
-        })
-      )
-      .then((fn) => {
-        if (alive) {
-          unlisten = fn;
-        } else {
-          fn();
-        }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-      if (syncTimer) clearTimeout(syncTimer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      unlisten?.();
-    };
-  }, []);
-
   const sessionByMatchId = useMemo(
     () => matchSessionsToMatches(matches ?? [], roundSessions),
     [matches, roundSessions]
   );
+
+  const { replays, recordingPath } = useReplays();
+  const replaysByMatchId = useMemo(
+    () => (ownGames && replays ? matchReplaysToMatches(matches ?? [], replays.filter((r) => r.path !== recordingPath)) : {}),
+    [ownGames, matches, replays, recordingPath]
+  );
+  const [focus, setFocus] = useState<{ matchId: string; path: string } | null>(null);
+
+  const showReplay = (matchId: string) => {
+    setDetailTabByMatch((prev) => ({ ...prev, [matchId]: "video" }));
+    if (expandedScoreboardId !== matchId) void handleToggleScoreboard(matchId);
+  };
+
+  // A video picked in Settings: open its game, paging back through the history until it shows up.
+  useEffect(() => {
+    if (!openReplay || !replays || loading || loadingMore) return;
+    const matchId = Object.keys(replaysByMatchId).find((id) => replaysByMatchId[id].some((r) => r.path === openReplay.path));
+    if (matchId) {
+      setQueueFilter("ALL");
+      setFocus({ matchId, path: openReplay.path });
+      showReplay(matchId);
+      onReplayOpened?.(true);
+    } else if (canLoadMore && onLoadMore && matches && startedBefore(openReplay, matches)) {
+      onLoadMore();
+    } else {
+      onReplayOpened?.(false);
+    }
+  }, [openReplay, replays, replaysByMatchId, loading, loadingMore, canLoadMore, onLoadMore]);
+
+  useEffect(() => {
+    if (focus) document.getElementById(`match-${focus.matchId}`)?.scrollIntoView({ block: "start" });
+  }, [focus]);
 
   const handleCopyUnits = async (key: string, units: MatchUnit[]) => {
     if (!assets) return;
@@ -413,7 +371,7 @@ export function MatchHistory({
           const isRanked = m.queue_id === 1100;
           const matchedSession = sessionByMatchId[m.match_id];
           const isScoreboardOpen = expandedScoreboardId === m.match_id;
-          const activeDetailTab = detailTabByMatch[m.match_id] ?? "scoreboard";
+          const matchReplays = replaysByMatchId[m.match_id];
           const scoreboard = scoreboards[m.match_id];
           const cleanVer = formatGameVersion(m.game_version);
           const teamGold = calcTeamGold(m.units, assets);
@@ -427,7 +385,7 @@ export function MatchHistory({
               : scoreboard?.participants.find((p) => p.is_self)?.augments;
 
           return (
-            <div key={m.match_id} className="rh-match-card-wrap">
+            <div key={m.match_id} id={`match-${m.match_id}`} className="rh-match-card-wrap">
               <div className={`hex-match-card ${isScoreboardOpen ? "hex-match-card-expanded" : ""}`}>
                 <div className="hex-match-meta-col">
                   <div className="hex-match-top-line">
@@ -471,6 +429,18 @@ export function MatchHistory({
                   <MatchUnitsRow units={sortedUnits} assets={assets} />
                 </div>
 
+                {matchReplays && (
+                  <button
+                    type="button"
+                    className="hex-copy-code-btn hex-match-video-btn"
+                    onClick={() => showReplay(m.match_id)}
+                    aria-label={t("replay.watch")}
+                    title={t("replay.watch")}
+                  >
+                    <IconVideo size={15} />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className={`hex-copy-code-btn ${copiedId === m.match_id ? "hex-copy-code-done" : ""}`}
@@ -507,55 +477,22 @@ export function MatchHistory({
               </div>
 
               {isScoreboardOpen && (
-                <div className="hex-match-dropdown-panel">
-                  <div className="hex-detail-menubar" role="tablist" aria-label={t("match.detailsTablist")}>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeDetailTab === "scoreboard"}
-                      className={`hex-detail-tab ${activeDetailTab === "scoreboard" ? "hex-detail-tab-active" : ""}`}
-                      onClick={() => setDetailTabByMatch((prev) => ({ ...prev, [m.match_id]: "scoreboard" }))}
-                      title={t("match.playersTabTitle")}
-                    >
-                      <IconUsers size={14} />
-                      <span>{t("match.playersTab")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeDetailTab === "rounds"}
-                      className={`hex-detail-tab ${activeDetailTab === "rounds" ? "hex-detail-tab-active" : ""}`}
-                      onClick={() => setDetailTabByMatch((prev) => ({ ...prev, [m.match_id]: "rounds" }))}
-                      title={t("match.roundsTabTitle")}
-                    >
-                      <IconActivity size={14} />
-                      <span>Round Tracker{matchedSession ? ` (${matchedSession.rounds.filter((r) => isPvpResult(normalizedResult(r))).length}R)` : ""}</span>
-                    </button>
-                  </div>
-
-                  {activeDetailTab === "rounds" ? (
-                    matchedSession ? (
-                      <MatchRoundDetail session={matchedSession} confirmedAugments={selfAugments} />
-                    ) : (
-                      <div className="hex-empty-state" style={{ padding: "14px 10px", fontSize: 12 }}>
-                        {t("match.noRoundData")}
-                      </div>
-                    )
-                  ) : (
-                    <MatchScoreboardPanel
-                      matchId={m.match_id}
-                      scoreboard={scoreboard}
-                      loading={Boolean(loadingScoreboards[m.match_id])}
-                      error={scoreboardError[m.match_id]}
-                      assets={assets}
-                      copiedId={copiedId}
-                      copiedLabel={t("action.copied")}
-                      copyLabel={t("action.copyCode")}
-                      onCopyUnits={(key, units) => void handleCopyUnits(key, units)}
-                      onInspectPlayer={onInspectPlayer}
-                    />
-                  )}
-                </div>
+                <MatchDetailPanel
+                  match={m}
+                  tab={detailTabByMatch[m.match_id] ?? "scoreboard"}
+                  onSelectTab={(tab) => setDetailTabByMatch((prev) => ({ ...prev, [m.match_id]: tab }))}
+                  session={matchedSession}
+                  augments={selfAugments}
+                  replays={matchReplays}
+                  replayPath={focus?.path}
+                  scoreboard={scoreboard}
+                  loading={Boolean(loadingScoreboards[m.match_id])}
+                  error={scoreboardError[m.match_id]}
+                  assets={assets}
+                  copiedId={copiedId}
+                  onCopyUnits={(key, units) => void handleCopyUnits(key, units)}
+                  onInspectPlayer={onInspectPlayer}
+                />
               )}
             </div>
           );
@@ -571,29 +508,6 @@ export function MatchHistory({
             ) : null}
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  detail,
-  tone,
-}: {
-  label: string;
-  value: string | number;
-  /** Raw count behind a percentage, e.g. 105 for "Top 4 60.7%". */
-  detail?: number;
-  tone?: "pos" | "neg";
-}) {
-  return (
-    <div className="hex-stat-card">
-      <div className={`hex-stat-value ${tone ? `hex-stat-value-${tone}` : ""}`}>{value}</div>
-      <div className="hex-stat-label">
-        {label}
-        {detail != null && <span className="hex-stat-detail"> · {detail}</span>}
       </div>
     </div>
   );

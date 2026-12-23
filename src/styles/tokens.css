@@ -117,6 +117,7 @@
   --shadow-icon: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
   --ink-on-badge: #0b101b;
   --ink-on-dark: #f8fafc;
+  --accent-on-dark: #ebca84; /* gold over video, the same in both themes */
   /* Placement 1–8: medals for 1–3, green for the last top-4 spot, then a slate-to-red slide for 5–8. */
   --place-1: #e9c25b;
   --place-2: #b8c4d6;
