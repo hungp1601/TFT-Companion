@@ -14,7 +14,33 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.4.0 (Latest)
+## What's New in v1.5.0 (Latest)
+
+- **Watch your recorded matches inside the app (macOS)**:
+  - A recorded match now has a **Video** tab in its details, in your match history. **Settings** still lists every video; picking one opens the match it belongs to.
+  - HexForge reads the video once and marks where each round starts (1-1, 1-2, 2-1…). Click a round to jump to it, or move, add and remove marks with the pencil.
+  - Rounds show W or L when the round tracker recorded the match. Point at one for the opponent and the HP change.
+  - Shortcuts: Space, P/N for the previous and next round, arrows, J/L, speed and F for fullscreen.
+- **Fixes**:
+  - The Round Tracker tab stayed empty for matches a few days old, because empty sessions used up the list.
+
+Recording is off by default: turn on automatic match recording in **Settings**. Finding rounds needs a few GB of free disk space the first time, for macOS to set up its text reader.
+
+### Ghi chú phát hành v1.5.0 (VI)
+
+- **Xem lại trận đã ghi ngay trong app (macOS)**:
+  - Trận có video sẽ có thêm mục **Video** trong chi tiết trận, ở lịch sử đấu. **Cài đặt** vẫn liệt kê mọi video; bấm vào một video là mở đúng trận của nó.
+  - HexForge đọc video một lần và đánh dấu lúc bắt đầu từng round (1-1, 1-2, 2-1…). Bấm vào round để nhảy tới, hoặc dùng bút chì để dời, thêm, bỏ mốc.
+  - Round hiện W hoặc L nếu Round Tracker có ghi trận đó. Rê chuột vào để xem đối thủ và lượng máu thay đổi.
+  - Phím tắt: Space, P/N để qua round trước/sau, phím mũi tên, J/L, đổi tốc độ và F để toàn màn hình.
+- **Sửa lỗi**:
+  - Mục Round Tracker bị trống với các trận cũ vài ngày, do phiên rỗng chiếm hết danh sách.
+
+Ghi hình mặc định tắt: bật tự động ghi hình trận đấu trong **Cài đặt**. Lần đầu tìm round cần ổ đĩa trống vài GB để macOS chuẩn bị bộ đọc chữ.
+
+---
+
+## What's New in v1.4.0
 
 - **See-through glass overlay, with an amount you choose**:
   - In-game panels are now tinted glass, so the board stays visible behind them. **Settings → Appearance → Glass amount** goes from solid (0%) to clearest (100%), with a live preview.
