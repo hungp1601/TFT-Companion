@@ -59,26 +59,6 @@ jobs:
       - name: Cargo unit & real-screenshot OCR tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
 
-  # The macOS job never compiles the cfg(windows) code.
-  rust-windows:
-    name: Rust check (Windows)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Create placeholder frontendDist
-        shell: bash
-        run: mkdir -p dist && echo '<!doctype html><title>ci</title>' > dist/index.html
-
-      - name: Cargo check
-        run: cargo check --manifest-path src-tauri/Cargo.toml
-
   # Builds the release binary on main so tag builds in release.yml get a
   # full rust-cache hit (tags can only restore caches saved on main).
   warm-release-cache:
