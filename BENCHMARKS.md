@@ -1,16 +1,16 @@
 # HexForge Companion — Benchmarks (macOS)
 
-Measured on **macOS Apple Silicon (`aarch64`)** using release artifacts and the running `.app` bundle.
+Measured on **macOS Apple Silicon (`aarch64`)**. Frontend and installer figures are from v1.5.0; the app bundle is v1.4.0; the SQLite cache and runtime snapshot are from an earlier release.
 
 ## 1. Build & Disk Footprint (Measured)
 
 | Artifact / Metric | Measured | Command / Source |
 |-------------------|----------|------------------|
-| Frontend production build | **368 ms** (`62` modules) | `npx vite build` |
-| Frontend bundle (raw) | **260.5 KB** (`225.3 KB` JS, `34.5 KB` CSS, `0.7 KB` HTML) | `npx vite build` |
-| Frontend bundle (gzipped) | **76.6 KB** | `npx vite build` |
-| macOS installer (`.dmg`, `aarch64`) | **9.7 MB** | `ls -lh src-tauri/target/release/bundle/dmg/` |
-| macOS app bundle (`.app`) | **24 MB** (`23 MB` main binary) | `du -sh` (includes bundled SQLite + statically linked Swift Vision OCR) |
+| Frontend production build | **1.2 s** (`994` modules) | `npx vite build` |
+| Frontend bundle (raw) | **912 KB** (`729 KB` JS, `182 KB` CSS, `0.7 KB` HTML) | `npx vite build` |
+| Frontend bundle (gzipped) | **~260 KB** | `npx vite build` |
+| macOS installer (`.dmg`, `aarch64`) | **11.5 MB** | v1.5.0 GitHub release asset |
+| macOS app bundle (`.app`) | **26 MB** | `du -sh` (includes bundled SQLite + statically linked Swift Vision OCR) |
 | SQLite cache (`storage.db`) | **268 KB** | `ls -lh ~/Library/Application Support/HexForge/db/storage.db` |
 
 ## 2. Live Runtime Snapshot (Measured)
