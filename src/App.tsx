@@ -23,6 +23,7 @@ import { DashboardHeader } from "./components/app/DashboardHeader";
 import { OverlayView } from "./components/app/OverlayView";
 import { ProfileTab } from "./components/app/ProfileTab";
 import { SettingsTab } from "./components/app/SettingsTab";
+import type { ReplayFile } from "./components/replays/replayUtils";
 import "./styles/tokens.css";
 import "./styles/main.scss";
 
@@ -41,6 +42,7 @@ function App() {
   const [followedProfile, setFollowedProfile] = useState<FollowedProfile | null>(null);
   const [activePlatform, setActivePlatform] = useState<string>("vn2");
   const [followBusy, setFollowBusy] = useState(false);
+  const [openReplay, setOpenReplay] = useState<ReplayFile | null>(null);
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   useGlass();
@@ -138,10 +140,12 @@ function App() {
     };
   }, [labelReady, pinned, player, isOverlay]);
 
+  const refreshRef = useRef<Promise<unknown> | null>(null);
   const handleRefreshMatches = useCallback(async () => {
     setRefreshLoading(true);
     try {
-      await tauriInvoke<any>("refresh_matches", { count: 20 });
+      refreshRef.current = tauriInvoke<any>("refresh_matches", { count: 20 });
+      await refreshRef.current;
       setRefreshCounter((c) => c + 1);
     } catch (err) {
       setError(tNow("error.refresh", { err: String(err) }));
@@ -229,6 +233,16 @@ function App() {
       setError(tNow("error.loadFollowed", { err: String(err) }));
     }
   }, [handleRefreshMatches]);
+
+  // Videos are watched in the match they were recorded in, in the history of the user's own profile.
+  const handleWatchReplay = async (replay: ReplayFile) => {
+    // First, so that the profile tab never searches the games of the player open before
+    if (followedProfile && !isViewingFollowed) await handleLoadFollowedProfile(followedProfile);
+    // The match is looked up in the history, which is empty or old until this is done
+    await refreshRef.current?.catch(() => {});
+    setOpenReplay(replay);
+    setActiveTab("profile");
+  };
 
   const handlePin = () => {
     if (!player) return;
@@ -427,6 +441,8 @@ function App() {
             onUnfollow={handleUnfollow}
             onPin={handlePin}
             onRefreshMatches={handleRefreshMatches}
+            openReplay={openReplay}
+            onReplayOpened={() => setOpenReplay(null)}
           />
         )}
 
@@ -437,6 +453,7 @@ function App() {
             dbPath={dbPath}
             updateInfo={updateInfo}
             player={player}
+            onWatchReplay={handleWatchReplay}
           />
         )}
         <LegalFooter />

@@ -17,6 +17,7 @@ fn compile_macos_scanner_lib() {
         "macos-helper/BoardOcr.swift",
         "macos-helper/ShopOcr.swift",
         "macos-helper/MatchRecorder.swift",
+        "macos-helper/ReplayRounds.swift",
         "macos-helper/DragGhost.swift",
         "macos-helper/ClipboardHelper.swift",
     ];

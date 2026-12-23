@@ -3,6 +3,7 @@ mod matches;
 mod metatft_profile;
 mod overlay_ctrl;
 mod profile;
+mod replays;
 mod scoreboard;
 mod tools;
 
@@ -18,6 +19,7 @@ pub use ladder::*;
 pub use matches::*;
 pub use overlay_ctrl::*;
 pub use profile::*;
+pub use replays::*;
 pub use scoreboard::*;
 pub use tools::*;
 

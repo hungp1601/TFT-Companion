@@ -208,12 +208,6 @@ pub fn list_replays() -> Vec<crate::match_recorder::ReplayFile> {
     crate::match_recorder::list_replays()
 }
 
-/// Delete a recorded replay MP4 file.
-#[tauri::command]
-pub fn delete_replay(path: String) -> Result<(), String> {
-    crate::match_recorder::delete_replay(&path)
-}
-
 /// Open a recorded replay in the OS default player, or open the replays folder if path is omitted.
 #[tauri::command]
 pub fn open_replay(path: Option<String>) -> Result<(), String> {

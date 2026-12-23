@@ -43,7 +43,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: hexasset: http://hexasset.localhost https://ddragon.leagueoflegends.com https://raw.communitydragon.org https://static.developer.riotgames.com https://cdn.metatft.com; connect-src 'self' https://*.api.riotgames.com https://*.proxy.riotgames.com https://api-hc.metatft.com https://api.metatft.com https://data.metatft.com https://raw.communitydragon.org https://ddragon.leagueoflegends.com; font-src 'self' data:"
+      "assetProtocol": { "enable": true, "scope": [] },
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: hexasset: http://hexasset.localhost https://ddragon.leagueoflegends.com https://raw.communitydragon.org https://static.developer.riotgames.com https://cdn.metatft.com; connect-src 'self' https://*.api.riotgames.com https://*.proxy.riotgames.com https://api-hc.metatft.com https://api.metatft.com https://data.metatft.com https://raw.communitydragon.org https://ddragon.leagueoflegends.com; font-src 'self' data:; media-src 'self' asset: http://asset.localhost"
     }
   },
   "bundle": {

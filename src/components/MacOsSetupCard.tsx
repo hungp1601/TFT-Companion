@@ -4,6 +4,8 @@ import { IconMonitor } from "./icons";
 import { HudTipsSample, INGAME_GUIDE_KEY, previewHudTips, SHOP_MARKERS_KEY, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "./app/HudTips";
 import { usePreference } from "../hooks/usePreference";
 import { useI18n } from "../i18n";
+import { ReplayList } from "./replays/ReplayList";
+import type { ReplayFile } from "./replays/replayUtils";
 
 interface MacOsPermissionStatus {
   is_macos: boolean;
@@ -22,24 +24,12 @@ interface RecordingStatus {
   replays_dir: string;
 }
 
-interface ReplayFile {
-  name: string;
-  path: string;
-  size_bytes: number;
-  created_at: number;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
 
-export function MacOsSetupCard() {
+export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: ReplayFile) => Promise<void> }) {
   const { t } = useI18n();
   const [ingameGuide, toggleIngameGuide] = usePreference(INGAME_GUIDE_KEY);
   const [stageTips, toggleStageTips] = usePreference(STAGE_TIPS_KEY);
@@ -59,7 +49,6 @@ export function MacOsSetupCard() {
   const [tierStatus, setTierStatus] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [recStatus, setRecStatus] = useState<RecordingStatus | null>(null);
-  const [replays, setReplays] = useState<ReplayFile[]>([]);
 
   const refreshPerm = async () => {
     try {
@@ -73,14 +62,9 @@ export function MacOsSetupCard() {
     }
   };
 
-  const refreshReplays = async () => {
+  const refreshRecording = async () => {
     try {
-      const [status, list] = await Promise.all([
-        invokeCmd<RecordingStatus>("get_recording_status"),
-        invokeCmd<ReplayFile[]>("list_replays"),
-      ]);
-      setRecStatus(status);
-      setReplays(list);
+      setRecStatus(await invokeCmd<RecordingStatus>("get_recording_status"));
     } catch {
       // Not in Tauri
     }
@@ -88,16 +72,14 @@ export function MacOsSetupCard() {
 
   useEffect(() => {
     refreshPerm();
-    refreshReplays();
+    refreshRecording();
 
     let alive = true;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
         listen<RecordingStatus>("match-recording-changed", (ev) => {
-          if (!alive) return;
-          setRecStatus(ev.payload);
-          refreshReplays();
+          if (alive) setRecStatus(ev.payload);
         })
       )
       .then((fn) => {
@@ -140,15 +122,6 @@ export function MacOsSetupCard() {
       () => null
     );
     if (updated) setRecStatus(updated);
-  };
-
-  const handleOpenReplay = async (path?: string) => {
-    await invokeCmd<void>("open_replay", { path: path ?? null }).catch(() => {});
-  };
-
-  const handleDeleteReplay = async (path: string) => {
-    await invokeCmd<void>("delete_replay", { path }).catch(() => {});
-    refreshReplays();
   };
 
   const handleScanNow = async () => {
@@ -271,39 +244,7 @@ export function MacOsSetupCard() {
             </select>
           </div>
 
-          <div className="hex-replay-header">
-            <span className="hex-replay-title">{t("settings.replaysTitle")}</span>
-            <button className="hex-small-btn hex-btn-nowrap" onClick={() => handleOpenReplay()}>
-              {t("settings.openReplaysFolder")}
-            </button>
-          </div>
-
-          {replays.length === 0 ? (
-            <p className="hex-replay-empty">{t("settings.noReplays")}</p>
-          ) : (
-            <ul className="hex-replay-list">
-              {replays.slice(0, 8).map((r) => (
-                <li key={r.path} className="hex-replay-item">
-                  <span className="hex-replay-name" title={r.path}>
-                    {r.name}
-                  </span>
-                  <span className="hex-replay-size">{formatBytes(r.size_bytes)}</span>
-                  <button
-                    className="hex-small-btn hex-btn-nowrap"
-                    onClick={() => handleOpenReplay(r.path)}
-                  >
-                    {t("settings.playReplay")}
-                  </button>
-                  <button
-                    className="hex-small-btn hex-btn-nowrap"
-                    onClick={() => handleDeleteReplay(r.path)}
-                  >
-                    {t("settings.deleteReplay")}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ReplayList onWatch={onWatchReplay} />
         </div>
       )}
 

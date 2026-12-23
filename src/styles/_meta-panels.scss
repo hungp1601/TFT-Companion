@@ -567,37 +567,6 @@
   font-weight: 600;
   color: var(--text-secondary);
 }
-.hex-replay-empty {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-.hex-replay-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.hex-replay-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-}
-.hex-replay-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-}
-.hex-replay-size { color: var(--text-muted); flex-shrink: 0; }
 .hex-hotkey-pill {
   background: var(--status-warn-soft);
   border: 1px solid var(--status-warn-border);
