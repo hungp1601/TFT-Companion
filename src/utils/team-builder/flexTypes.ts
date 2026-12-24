@@ -1,4 +1,5 @@
 import type { MetaComp } from "../../components/meta-comps/metaCompsUtils";
+import type { RerollPlan } from "./reroll";
 
 export type CarryType = "any" | "ad" | "ap";
 
@@ -55,11 +56,19 @@ export interface FlexResult {
   emblemsUsed: number;
   emblemsHeld: number;
   tanks: number;
+  /** Champions the board counts on at 3 stars (see reroll). */
+  starIds: string[];
   /** Champions on the board that must be unlocked first. */
   unlocks: number;
-  /** Who holds each emblem: the free unit that wins most with it (see emblemFit). */
+  /** Who holds each emblem: the natural holder on the board (see emblemFit). */
   emblemHolders: Array<{ traitId: string; unitId: string; fit: number }>;
 }
 
-/** Minimal meta comp shape the solver needs (kept small so it is cheap to post to a worker). */
-export type FlexMetaComp = Pick<MetaComp, "cluster_id" | "name" | "units" | "avg_placement">;
+/**
+ * Minimal meta comp shape the solver needs (kept small so it is cheap to post to a worker).
+ * `avg_placement` is the placement under the picked tier source (see useScoringComps).
+ */
+export type FlexMetaComp = Pick<MetaComp, "cluster_id" | "name" | "units" | "avg_placement"> & {
+  /** Set for comps that 3-star cheap carries. */
+  reroll?: RerollPlan;
+};

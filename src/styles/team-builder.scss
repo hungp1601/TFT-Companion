@@ -256,6 +256,7 @@
 .tb-root-overlay .tb-card-main { padding: 10px 12px; }
 .tb-root-overlay .tb-unit { width: 52px; }
 .tb-root-overlay .tb-unit-frame { width: 44px; height: 44px; }
+.tb-root-overlay .tb-build-actions { align-items: stretch; }
 .tb-heading-group {
   display: flex;
   flex-direction: column;
@@ -428,6 +429,17 @@
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
+}
+.tb-carry-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  .tb-btn { flex-shrink: 0; }
 }
 .tb-hint-text { font-size: var(--text-sm); color: var(--text-muted); }
 .tb-warn-text { font-size: var(--text-sm); color: var(--status-warn); }
@@ -1231,6 +1243,20 @@
   background: var(--bg-overlay-panel);
   border: 1px solid var(--border-strong);
   color: var(--status-warn);
+}
+.tb-unit-stars {
+  position: absolute;
+  // Between the lock and the role badge: the corners leave no room elsewhere on 44px frames.
+  top: 13px;
+  left: -5px;
+  padding: 0 2px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: var(--weight-bold);
+  line-height: 13px;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--bg-overlay-panel);
 }
 .tb-unit-emblem {
   position: absolute;

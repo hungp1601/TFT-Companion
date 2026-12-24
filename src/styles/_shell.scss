@@ -183,6 +183,7 @@
   align-items: center;
   gap: var(--space-2);
   .hex-lang-select { background: transparent; font-size: 12px; padding: 0 6px; }
+  .hex-icon-select-list { left: auto; right: 0; }
 }
 @media (max-width: 1050px) {
   .hex-shell-header { grid-template-columns: minmax(0, 1fr) auto; padding: 0 var(--space-3); }
@@ -199,6 +200,8 @@
   .hex-shell-actions {
     gap: 4px;
     .hex-theme-btn { width: 24px; }
+    // The logo alone names the platform here; the open list spells it out.
+    .hex-icon-select-btn .hex-icon-select-label { display: none; }
   }
 }
 .hex-primary-cta {

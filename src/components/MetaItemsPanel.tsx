@@ -9,6 +9,7 @@ import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
 import { useMetaRows } from "./meta-comps/useMetaRows";
+import { usePlatformFilters } from "./meta-comps/metaSource";
 import { MetaSampleFilter } from "./meta-comps/MetaSampleFilter";
 import { useMetaSample } from "./meta-comps/metaSample";
 import { hexAssetUrl, useDDragonAssets, useMetaGamePatch } from "./meta-comps/metaCompsUtils";
@@ -52,13 +53,14 @@ export function MetaItemsPanel({
   const { t, tx, locale } = useI18n();
   const { rows: items, loadState, syncing, refresh, status } = useMetaRows("items", 200);
   const { syncing: sampleSyncing } = useMetaSample();
+  const allowed = usePlatformFilters("items");
   const assets = useDDragonAssets();
   const gamePatch = useMetaGamePatch();
   // The overlay drawer unmounts on close; keep its filters between openings.
   // Both the overlay drawer and the Rankings page remember type + components; only the overlay keeps its search.
   const persist = (name: string) => `${overlayMode ? "overlay" : "rankings"}.items.${name}`;
-  const [parts, setParts] = usePersistentState<string[]>(persist("parts"), [], Array.isArray);
-  const [selectedType, setSelectedType] = usePersistentState<string>(
+  const [savedParts, setParts] = usePersistentState<string[]>(persist("parts"), [], Array.isArray);
+  const [savedType, setSelectedType] = usePersistentState<string>(
     persist("type"),
     "All",
     (v) => typeof v === "string" && (ITEM_TYPES as readonly string[]).includes(v)
@@ -68,6 +70,9 @@ export function MetaItemsPanel({
     "",
     (v) => typeof v === "string"
   );
+  // A filter the platform does not offer must not apply either.
+  const parts = useMemo(() => (allowed.components ? savedParts : []), [allowed.components, savedParts]);
+  const selectedType = allowed.type ? savedType : "All";
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
   const updateSearch = (value: string) => setSearch(value);
@@ -141,29 +146,31 @@ export function MetaItemsPanel({
 
       {(items.length > 0 || overlayMode) && (
         <div className="hex-items-filter-row">
-        <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
-          {ITEM_TYPES.map((typeKey) => (
-            <button
-              key={typeKey}
-              type="button"
-              className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
-              title={t(`items.type${typeKey}`)}
-              aria-pressed={selectedType === typeKey}
-              onClick={() => { setSelectedType(typeKey); setParts([]); }}
-            >
-              {t(`items.type${typeKey}`)}
-            </button>
-          ))}
-        </div>
-        {!overlayMode && (
-          <div className="hex-sample-filter">
-            <MetaSampleFilter />
-          </div>
-        )}
+          {allowed.type && (
+            <div className="hex-item-type-tabs" role="group" aria-label={t("items.typeFilterLabel")}>
+              {ITEM_TYPES.map((typeKey) => (
+                <button
+                  key={typeKey}
+                  type="button"
+                  className={`hex-type-tab ${selectedType === typeKey ? "hex-type-tab-active" : ""}`}
+                  title={t(`items.type${typeKey}`)}
+                  aria-pressed={selectedType === typeKey}
+                  onClick={() => { setSelectedType(typeKey); setParts([]); }}
+                >
+                  {t(`items.type${typeKey}`)}
+                </button>
+              ))}
+            </div>
+          )}
+          {!overlayMode && (allowed.rank || allowed.days) && (
+            <div className="hex-sample-filter">
+              <MetaSampleFilter section="items" />
+            </div>
+          )}
         </div>
       )}
 
-      {assets && components.length > 0 && (
+      {allowed.components && assets && components.length > 0 && (
         <ComponentFilter assets={assets} components={components} selected={parts} onChange={setParts} />
       )}
 

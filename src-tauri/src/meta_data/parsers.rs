@@ -126,6 +126,7 @@ pub(super) fn parse_metatft_comps_with_cluster_id(
             avg_placement,
             pick_count,
             levelling,
+            rank_avg: None,
         });
     }
 
@@ -200,6 +201,12 @@ pub fn apply_metatft_comps_stats(comps: &mut [MetaComp], raw_stats: &str) -> Res
     });
 
     Ok(updated)
+}
+
+/// Download URL of a Data Dragon file ("16.24.1/img/..."). Its server reads a plain `+` as a
+/// space, so names such as `DA_AllThatShimmers+.png` need it encoded.
+pub fn ddragon_file_url(path: &str) -> String {
+    format!("https://ddragon.leagueoflegends.com/cdn/{}", path.replace('+', "%2B"))
 }
 
 /// Parse Riot Data Dragon `tft-augments.json` (only active current-set augments, ~90KB).

@@ -240,7 +240,7 @@ export function MetaUnitsPanel() {
             })),
           ]}
         />
-        <MetaSampleFilter />
+        <MetaSampleFilter section="units" />
         <button
           type="button"
           className={`hex-filter-pill ${hideRare ? "active" : ""}`}

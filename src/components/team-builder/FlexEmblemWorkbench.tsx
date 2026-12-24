@@ -3,18 +3,23 @@ import { usePersistentState } from "../../hooks/usePersistentState";
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
 import type { BuilderMode } from "../../utils/teamBuilderSolver";
-import { FLEX_DEFAULT_LEVEL, FLEX_LEVELS, flexInputKey, type CarryType, type FlexInput } from "../../utils/flexEmblemSolver";
+import { FLEX_DEFAULT_LEVEL, FLEX_LEVELS, flexInputKey, type CarryType, type FlexInput, type FlexMetaComp } from "../../utils/flexEmblemSolver";
 import { FlexEmblemResults } from "./FlexEmblemResults";
 import { IconReset, IconSearchGrid } from "./teamBuilderControls";
 import { TeamBuilderEmblemBar } from "./TeamBuilderEmblemBar";
 import { ModeTabs, type WorkspaceMode } from "./TeamBuilderWorkbenchHeader";
 import { useFlexEmblemSolve } from "./useFlexEmblemSolve";
+import { StarsHitToggle } from "./StarsHitToggle";
+import { MetaSourcePicker } from "../meta-comps/MetaSourcePicker";
 import { OverlayScroll } from "../OverlayScroll";
 
 const MAX_EMBLEMS = 8;
+/** Points the carry filter has to cost before the results say so. */
+const CARRY_FILTER_GAP = 3;
 
 interface FlexEmblemWorkbenchProps {
   dataset: TeamBuilderDataset;
+  metaComps: FlexMetaComp[] | null;
   overlayMode: boolean;
   enabledModes: BuilderMode[];
   onSwitchMode: (mode: WorkspaceMode) => void;
@@ -36,6 +41,7 @@ interface FlexEmblemWorkbenchProps {
 
 export function FlexEmblemWorkbench({
   dataset,
+  metaComps,
   overlayMode,
   enabledModes,
   onSwitchMode,
@@ -66,8 +72,37 @@ export function FlexEmblemWorkbench({
   );
   // Solve only when "Build Team" is pressed; later filter changes mark the results stale.
   const [submitted, setSubmitted] = useState<FlexInput | null>(null);
-  const { results, solving, metaComps } = useFlexEmblemSolve(dataset, submitted);
+  const { results, solving } = useFlexEmblemSolve(dataset, metaComps, submitted);
+  // The same search without the carry filter, to tell when the filter hides a stronger board.
+  const unfiltered = useMemo<FlexInput | null>(
+    () => (submitted && submitted.carryType !== "any" ? { ...submitted, carryType: "any" } : null),
+    [submitted]
+  );
+  const { results: open, solving: openSolving } = useFlexEmblemSolve(unfiltered && dataset, metaComps, unfiltered);
   const stale = submitted !== null && flexInputKey(submitted) !== flexInputKey(input);
+
+  const hidden = !stale && !solving && !openSolving && unfiltered ? open?.[0] : undefined;
+  const carryHint = hidden && hidden.score - (results?.[0]?.score ?? 0) >= CARRY_FILTER_GAP && (
+    <div className="tb-carry-hint" role="status">
+      <span className="tb-warn-text">
+        {t("flex.carryHides", {
+          carry: t(carryType === "ap" ? "flex.carryAp" : "flex.carryAd"),
+          score: hidden.score,
+          units: hidden.unitIds.map((id) => dataset.championById[id]?.name ?? id).join(", "),
+        })}
+      </span>
+      <button
+        type="button"
+        className="tb-btn tb-btn-sm"
+        onClick={() => {
+          setCarry("any");
+          setSubmitted({ ...input, carryType: "any" });
+        }}
+      >
+        {t("flex.carryShowAny")}
+      </button>
+    </div>
+  );
 
   return (
     <OverlayScroll className={overlayMode ? "tb-overlay-scroll" : "tb-dashboard-body"}>
@@ -125,6 +160,8 @@ export function FlexEmblemWorkbench({
           </div>
 
           <div className="tb-rail-solve-row tb-build-actions">
+            <StarsHitToggle level={level} />
+            {overlayMode && <MetaSourcePicker />}
             <button
               type="button"
               className="tb-btn tb-btn-ghost"
@@ -166,6 +203,7 @@ export function FlexEmblemWorkbench({
       </section>
 
       <FlexEmblemResults
+        notice={carryHint}
         dataset={dataset}
         results={results}
         solving={solving}

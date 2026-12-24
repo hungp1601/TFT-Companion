@@ -52,6 +52,7 @@ Auto lazy-synced on startup (if empty or > 30 min old) and every 30 minutes for 
 | **Meta Items** | `GET https://api-hc.metatft.com/tft-stat-api/items?queue=1100` |
 | **Item Detail (Popular Holders)** | `GET https://api-hc.metatft.com/tft-stat-api/item_detail?itemName={name}&queue=1100` |
 | **Augment Tiers** | `GET https://api-hc.metatft.com/tft-stat-api/augments_tiers` |
+| **TFT Academy tier lists** | `GET https://tftacademy.com/api/tierlist/{comps,items,augments}?set={set}` |
 | **Profile & Match Lookup by Riot ID** | `GET https://api.metatft.com/public/profile/lookup_by_riotid/{platform}/{gameName}/{tagLine}` |
 | **Regional Leaderboard & Cutoffs** | `GET https://api.metatft.com/tft-leaderboard/v2/{platform}?offset=0&limit=100` |
 
@@ -88,7 +89,7 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 | `get_master_standings` | Public Master leaderboard for active platform |
 | `get_active_game_status` | Compliance-safe live status (`in_game`, `game_id`, `game_start_time` only) |
 
-### Meta Comps, Items & Augments (5)
+### Meta Comps, Items & Augments (7)
 
 | Command | Description |
 |---------|-------------|
@@ -96,6 +97,8 @@ All frontend-to-backend calls use `invoke(command, args)` from `@tauri-apps/api/
 | `get_meta_comps` | Queries cached meta comps (supports filtering/search) |
 | `get_meta_items` | Queries cached item tiers (`Craftable`, `Radiant`, `Artifact`, `Emblem`) |
 | `get_meta_augments` | Queries merged Data Dragon dictionary (EN/VI) + curated tier ratings |
+| `get_meta_sources` | Tier sources available, whether each has data, and the selected one |
+| `set_meta_source` | Selects `metatft` (default) or a source id; re-ranks the cache and emits `meta-source-changed` |
 | `import_augment_tiers` | Imports custom JSON augment tier ratings into SQLite |
 
 ### Augment & Armory OCR Scanner (5)

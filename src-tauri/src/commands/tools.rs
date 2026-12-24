@@ -18,7 +18,7 @@ pub async fn sync_meta_data(
     state: State<'_, AppState>,
 ) -> Result<crate::meta_data::SyncMetaResult, String> {
     hlog!("Command: sync_meta_data");
-    Ok(crate::meta_data::sync_all_meta_data(&state.db).await)
+    Ok(crate::meta_data::sync_all_meta_data(&state.db, true).await)
 }
 
 /// Rank floor + day window the cached meta stats are drawn from.
@@ -46,9 +46,36 @@ pub async fn set_meta_sample_filter(
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         filter.save(&conn).map_err(|e| e.to_string())?;
     }
-    let res = crate::meta_data::sync_all_meta_data(&state.db).await;
+    let res = crate::meta_data::sync_all_meta_data(&state.db, false).await;
     let _ = app.emit("meta-data-synced", &res);
     Ok(res)
+}
+
+/// Tier sources available, and the one rankings and team building follow.
+#[tauri::command]
+pub fn get_meta_sources(state: State<'_, AppState>) -> Result<crate::meta_data::SourceState, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(crate::meta_data::source_state(&conn))
+}
+
+/// Pick the tier source. All sources are cached already, so this only re-ranks: every window
+/// listening for `meta-source-changed` reloads from the cache.
+#[tauri::command]
+pub fn set_meta_source(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    source: String,
+) -> Result<crate::meta_data::SourceState, String> {
+    let source = crate::meta_data::sanitize_source(&source);
+    hlog!("Command: set_meta_source {}", source);
+    let next = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        crate::db::set_setting(&conn, crate::meta_data::META_SOURCE_KEY, source).map_err(|e| e.to_string())?;
+        crate::meta_data::source_state(&conn)
+    };
+    crate::meta_data::invalidate_meta_cache();
+    let _ = app.emit("meta-source-changed", &next);
+    Ok(next)
 }
 
 /// In-game TFT patch of the cached meta stats (e.g. "19.1c"); `None` before the first sync.

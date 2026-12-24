@@ -17,6 +17,12 @@ test("two tanks and two fighters are a full frontline", () => {
   assert.equal(roleBalancePenalty({ tanks: 2, fighters: 2, damage: 4 }, 8), 0);
 });
 
+test("fighters count as the carries when the board has no other damage", () => {
+  // K/DA: four tanks, and three fighters built as carries.
+  assert.equal(roleBalancePenalty({ tanks: 4, fighters: 3, damage: 1 }, 8), 0);
+  assert.equal(roleBalancePenalty({ tanks: 4, fighters: 3, damage: 0 }, 8), 0);
+});
+
 test("stacking tanks costs more the further it goes", () => {
   const five = roleBalancePenalty({ tanks: 5, fighters: 0, damage: 3 }, 8);
   const six = roleBalancePenalty({ tanks: 6, fighters: 0, damage: 2 }, 8);

@@ -106,7 +106,7 @@ async fn load_augment_icon(url: &str) -> Option<image::RgbImage> {
                 .build()
                 .ok()?;
             let resp = client
-                .get(format!("https://ddragon.leagueoflegends.com/cdn/{}", rel))
+                .get(crate::meta_data::ddragon_file_url(rel))
                 .send()
                 .await
                 .ok()?;

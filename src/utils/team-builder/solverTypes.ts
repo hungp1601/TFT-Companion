@@ -4,7 +4,7 @@ import type {
   TeamBuilderDataset,
   UnitTier,
 } from "../../data/teamBuilderData";
-import { rolldownProfile } from "../../data/rolldown";
+import { isUnlockOnly, rolldownProfile } from "../../data/rolldown";
 import type { EmblemHolder } from "../../data/emblemFit";
 import { LADDER_MAX_3COST, LADDER_MAX_4COST, LADDER_MAX_5COST } from "../../data/teamBuilderConstants";
 
@@ -36,6 +36,8 @@ export interface SolverInput {
   emblemTraitIds: string[];
   costBounds: CostBounds;
   maxResults?: number;
+  /** Tier source the boards were scored with: part of the input so older results read as stale. */
+  metaSource?: string;
 }
 
 export interface ActiveTraitSummary {
@@ -69,6 +71,8 @@ export interface SolvedTeam {
   rawStrength: number;
   meetsGoal: boolean;
   fallbackMainTank: boolean;
+  /** Champions the board counts on at 3 stars (see reroll). */
+  starIds: string[];
   /** Who holds each emblem, best holder first. */
   emblemHolders: EmblemHolder[];
 }
@@ -111,7 +115,7 @@ export interface EvalResult {
   tierScore: number;
   /** Tank/damage imbalance in units out of place (0 = balanced), see roleBalance. */
   roleBalance: number;
-  /** Placements gained by the board's emblem holders (see emblemFit). */
+  /** Summed fit of the board's emblem holders (see emblemFit). */
   holderFit: number;
   /** Placement gain of the two strongest active trait breakpoints (see traitPower). */
   traitPower: number;
@@ -130,7 +134,7 @@ export function levelCostBounds(dataset: TeamBuilderDataset, input: SolverInput)
     const cost = dataset.championById[id]?.cost ?? 0;
     if (cost === 3) locked[3]++;
     else if (cost === 4) locked[4]++;
-    else if (cost >= 5) locked[5]++;
+    else if (cost >= 5 && !isUnlockOnly(cost)) locked[5]++;
   }
   const cap = (pair: [number, number], max: number, ladderMax: number | undefined, held: number) => {
     const limit = Math.max(held, Math.min(max, ladder ? ladderMax ?? max : max));

@@ -3,6 +3,7 @@ import { useI18n } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 import type { MetaAugmentRow } from "../MetaAugmentsPanel";
 import type { MetaItem } from "../MetaItemsPanel";
+import { META_SOURCE_EVENT } from "./metaSource";
 import { invokeCmd, setMetaGamePatch, type MetaComp, type SyncMetaResult } from "./metaCompsUtils";
 
 type MetaRows = { comps: MetaComp; items: MetaItem; augments: MetaAugmentRow };
@@ -41,17 +42,22 @@ export function useMetaRows<K extends keyof MetaRows>(section: K, limit?: number
     if (!enabled) return;
     void readCache();
     let alive = true;
-    const listener = import("@tauri-apps/api/event")
-      .then(({ listen }) => listen<SyncMetaResult>("meta-data-synced", ({ payload }) => {
-        if (!alive) return;
-        setSync((current) => current.kind === "syncing" ? current : { kind: "auto", result: payload });
-        void readCache();
-      }))
-      .catch(() => undefined);
+    const listeners = import("@tauri-apps/api/event")
+      .then(({ listen }) => Promise.all([
+        listen<SyncMetaResult>("meta-data-synced", ({ payload }) => {
+          if (!alive) return;
+          setSync((current) => current.kind === "syncing" ? current : { kind: "auto", result: payload });
+          void readCache();
+        }),
+        listen(META_SOURCE_EVENT, () => {
+          if (alive) void readCache();
+        }),
+      ]))
+      .catch(() => []);
     return () => {
       alive = false;
       request.current++;
-      void listener.then((unlisten) => unlisten?.());
+      void listeners.then((stops) => stops.forEach((stop) => stop()));
     };
   }, [readCache, enabled]);
 

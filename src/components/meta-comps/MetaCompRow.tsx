@@ -5,10 +5,10 @@ import { GameTooltip } from "../GameTooltip";
 import { traitTooltipData, withFallbackDesc } from "../TraitChip";
 import { IconCheck, IconChevronDown, IconCopy, IconPin } from "../icons";
 import { compItems } from "./guideUtils";
+import { rankedCompTier } from "./compTier";
 import { MetaCompDetail } from "./MetaCompDetail";
 import {
   cleanToken,
-  getCompTier,
   hexAssetUrl,
   type DDragonAssets,
   type MetaComp,
@@ -164,7 +164,7 @@ export function MetaCompRow({
 }: MetaCompRowProps) {
   const { t, locale } = useI18n();
   const games = comp.pick_count.toLocaleString(locale);
-  const tier = getCompTier(comp.avg_placement);
+  const tier = rankedCompTier(comp);
 
   const unitItems = compItems(comp);
   const pinLabel = t(pinned ? "comps.unpin" : "comps.pin", { name: displayName });

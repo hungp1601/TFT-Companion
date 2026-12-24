@@ -99,6 +99,16 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_meta_comps_avg
             ON meta_comps(avg_placement ASC);
 
+        -- Tier lists from other sites (meta_data::sources), one JSON payload per source and section.
+        CREATE TABLE IF NOT EXISTS meta_source_tiers (
+            source TEXT NOT NULL,
+            section TEXT NOT NULL,
+            set_number INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT DEFAULT (datetime('now')),
+            PRIMARY KEY (source, section)
+        );
+
         CREATE TABLE IF NOT EXISTS meta_items (
             item_name TEXT PRIMARY KEY,
             name_en TEXT NOT NULL DEFAULT '',

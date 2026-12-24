@@ -54,47 +54,40 @@ const places = (avg: number, games: number) => {
   return p;
 };
 
-test("holder fit compares a unit with itself and trusts big samples more", () => {
-  // Gains cancel out (+1 and -1 at equal games), so no emblem-wide shift is taken out.
+/** Same games overall, so the habit part depends only on who holds the emblem. */
+const overallOf = (...units: string[]) => units.map((unit) => ({ unit, places: places(5, 100000) }));
+
+test("the champion players give the emblem to is the natural holder", () => {
   const fit = parseEmblemHolderFit({
-    units_overall: [
-      { unit: "Galio", places: places(5, 10000) },
-      { unit: "Ashe", places: places(4, 10000) },
-      { unit: "Rare", places: places(5, 10000) },
-      { unit: "Rare2", places: places(4, 10000) },
-      { unit: "Tiny", places: places(5, 10000) },
-    ],
+    units_overall: overallOf("Usual", "Lucky", "Never"),
     units: [
-      { unit: "Galio", places: places(4, 13500) },
-      { unit: "Ashe", places: places(5, 13500) },
-      { unit: "Rare", places: places(4, 1500) },
-      { unit: "Rare2", places: places(5, 1500) },
-      { unit: "Tiny", places: places(1, 50) },
-      { unit: "NoBaseline", places: places(1, 5000) },
+      { unit: "Usual", places: places(5, 30000) },
+      // Places a whole rank better, but hardly anyone does it.
+      { unit: "Lucky", places: places(4, 1500) },
     ],
   });
-  assert.ok(Math.abs(fit.Galio - 0.9) < 1e-9, "13500 / (13500 + 1500) of one placement");
-  assert.ok(Math.abs(fit.Ashe + 0.9) < 1e-9);
-  assert.ok(Math.abs(fit.Rare - 0.5) < 1e-9, "half kept at the prior's sample size");
-  assert.equal(fit.Tiny, undefined, "too few games");
-  assert.equal(fit.NoBaseline, undefined);
+  assert.ok(fit.Usual > 0.1, String(fit.Usual));
+  assert.ok(fit.Usual > fit.Lucky, `${fit.Usual} vs ${fit.Lucky}`);
+  assert.ok(fit.Never < fit.Lucky, "never given the emblem is a bad holder, not an unknown one");
 });
 
-test("what every holder gains is not credited to any one holder", () => {
-  // Boards that build an emblem are strong boards: every holder places 0.5 better here.
+test("between equally common holders, the one that wins more is better", () => {
   const fit = parseEmblemHolderFit({
-    units_overall: [
-      { unit: "A", places: places(5, 10000) },
-      { unit: "B", places: places(5, 10000) },
-    ],
+    units_overall: overallOf("A", "B"),
     units: [
       { unit: "A", places: places(4, 50000) },
       { unit: "B", places: places(5, 50000) },
     ],
   });
-  // Average gain is 0.5: A is 0.5 above the usual holder, B 0.5 below.
-  assert.ok(Math.abs(fit.A - 0.5 * (50000 / 51500)) < 1e-9);
-  assert.ok(Math.abs(fit.B + 0.5 * (50000 / 51500)) < 1e-9);
+  assert.ok(fit.A > 0 && fit.B < 0);
+  assert.ok(Math.abs(fit.A + fit.B) < 1e-9);
+});
+
+test("a handful of games says nothing", () => {
+  assert.deepEqual(
+    parseEmblemHolderFit({ units_overall: overallOf("A", "B"), units: [{ unit: "A", places: places(1, 50) }] }),
+    {}
+  );
 });
 
 test("a garbage payload gives no fit", () => {
@@ -113,6 +106,16 @@ test("each emblem goes to the best free holder without the trait", () => {
     { traitId: "Prodigy", unitId: "C", fit: 0.6 },
     { traitId: "Prodigy", unitId: "B", fit: 0.2 },
   ]);
+});
+
+test("two emblems share the holders so both are well placed", () => {
+  const board = [{ id: "A", traits: [] }, { id: "B", traits: [] }, { id: "C", traits: ["Y"] }];
+  // A is the best holder of both, but only A can hold Y well.
+  const table = { X: { A: 0.6, B: 0.5, C: 0 }, Y: { A: 0.5, B: -0.6, C: 0.9 } };
+  for (const held of [["X", "Y"], ["Y", "X"]]) {
+    const got = Object.fromEntries(assignEmblemHolders(board, held, table).map((h) => [h.traitId, h.unitId]));
+    assert.deepEqual(got, { X: "B", Y: "A" });
+  }
 });
 
 // ── Solvers ─────────────────────────────────────────────────────────────

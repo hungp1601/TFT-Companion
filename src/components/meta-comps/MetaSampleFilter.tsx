@@ -1,6 +1,8 @@
 import { useI18n } from "../../i18n";
 import { IconSelect } from "../IconSelect";
 import { IconClock, IconRankings } from "../icons";
+import type { PlatformSection } from "../../config/platforms";
+import { usePlatformFilters } from "./metaSource";
 import { useMetaSample } from "./metaSample";
 import { RANK_FLOORS, UNIT_STAT_DAYS, type RankFloor } from "./unitStats";
 
@@ -24,31 +26,36 @@ export function RankCrest({ rank, size = 18 }: { rank: RankFloor; size?: number 
   );
 }
 
-/** Rank + day-window pickers shared by the Rankings tabs (see metaSample.ts). */
-export function MetaSampleFilter() {
+/** Rank + day-window pickers shared by the Rankings tabs (see metaSample.ts), where the platform uses them. */
+export function MetaSampleFilter({ section }: { section: PlatformSection }) {
   const { t } = useI18n();
   const { sample, syncing, setSample } = useMetaSample();
+  const filters = usePlatformFilters(section);
   const rankLabel = useRankLabel();
   const busy = syncing ? ` · ${t("sample.syncing")}` : "";
 
   return (
     <>
-      <IconSelect
-        value={sample.rank}
-        onChange={(rank) => setSample({ ...sample, rank })}
-        ariaLabel={t("sample.rankLabel")}
-        title={t("sample.rankLabel") + busy}
-        busy={syncing}
-        options={RANK_FLOORS.map((r) => ({ value: r, label: rankLabel(r), icon: <RankCrest rank={r} /> }))}
-      />
-      <IconSelect
-        value={sample.days}
-        onChange={(days) => setSample({ ...sample, days })}
-        ariaLabel={t("sample.daysLabel")}
-        title={t("sample.daysLabel") + busy}
-        busy={syncing}
-        options={UNIT_STAT_DAYS.map((d) => ({ value: d, label: t("sample.daysN", { n: d }), icon: <IconClock size={14} /> }))}
-      />
+      {filters.rank && (
+        <IconSelect
+          value={sample.rank}
+          onChange={(rank) => setSample({ ...sample, rank })}
+          ariaLabel={t("sample.rankLabel")}
+          title={t("sample.rankLabel") + busy}
+          busy={syncing}
+          options={RANK_FLOORS.map((r) => ({ value: r, label: rankLabel(r), icon: <RankCrest rank={r} /> }))}
+        />
+      )}
+      {filters.days && (
+        <IconSelect
+          value={sample.days}
+          onChange={(days) => setSample({ ...sample, days })}
+          ariaLabel={t("sample.daysLabel")}
+          title={t("sample.daysLabel") + busy}
+          busy={syncing}
+          options={UNIT_STAT_DAYS.map((d) => ({ value: d, label: t("sample.daysN", { n: d }), icon: <IconClock size={14} /> }))}
+        />
+      )}
     </>
   );
 }

@@ -40,7 +40,7 @@ The overlay appears when TFT has focus and hides when you switch away. Clicks ou
 
 ## Rankings
 
-Comps, items, augments, champions and traits, from MetaTFT. Pick a minimum rank and the last 1, 3 or 7 days; comps, items, champions and traits all use that choice.
+Comps, items, augments, champions and traits, from MetaTFT statistics, or ranked by TFT Academy's tier lists. The source picker in the header (MetaTFT by default) applies to every ranking, the overlay and team builder scores. Pick a minimum rank and the last 1, 3 or 7 days; comps, items, champions and traits all use that choice (it does not apply to TFT Academy's tiers).
 
 Open a comp to see its boards by level, positioning, item priority and suggested augments. In **Items**, pick one or two components to see what they build.
 
@@ -183,6 +183,8 @@ Rankings, ladder and profile data come from public MetaTFT endpoints:
 | Augment Tiers | `GET https://api-hc.metatft.com/tft-stat-api/augments_tiers` |
 | Player Profile & Matches | `GET https://api.metatft.com/public/profile/lookup_by_riotid/{platform}/{gameName}/{tagLine}` |
 | Server Cutoffs & Leaderboard | `GET https://api.metatft.com/tft-leaderboard/v2/{platform}?offset=0&limit=100` |
+
+Curated tiers for comps, items and augments come from TFT Academy: `GET https://tftacademy.com/api/tierlist/{comps,items,augments}?set={set}`.
 
 English and Vietnamese names and icons come from Riot Data Dragon.
 

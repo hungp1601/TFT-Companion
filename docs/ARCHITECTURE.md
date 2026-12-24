@@ -147,3 +147,14 @@ sequenceDiagram
     PW->>OV: No game window
     OV->>OV: Hide overlay, restore Regular policy & Dashboard
 ```
+
+## Tier sources (`meta_data/sources`)
+
+MetaTFT is the base: only it has placements, games and builds. Any other site is an adapter implementing `TierSource` (id, section URLs, `parse`; its name and logo come from `platforms.json`). Its lists are cached in `meta_source_tiers` and joined to MetaTFT's rows when they are read:
+
+- **Comps** are paired with a site's guides by unit overlap and carry, one guide per comp. A curated tier is stored in `rank_avg` as the middle placement of that tier's band; `avg_placement` is never changed. Comps without a ranked guide go last.
+- **Items and augments** join by id. A row the selected source does not rate keeps MetaTFT's tier.
+
+To add a site: write `sources/<site>.rs`, add it to `SOURCES`, describe it in `src/config/platforms.json` with a logo in `public/sources/`, and cover its parser in `sources/tests.rs`. The picker, storage, sync and team builder scoring pick it up from there. `cargo test --lib live_sources -- --ignored --nocapture` checks the adapters against the live sites.
+
+`src/config/platforms.json` switches platforms, their tabs and their filters on or off for both Rust and the UI (each switch is explained in `platforms.ts`). Rust sends it to the UI with the current selection, so user settings can later be merged in `sources/platforms.rs`.

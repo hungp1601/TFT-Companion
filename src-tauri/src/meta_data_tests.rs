@@ -98,3 +98,11 @@ fn meta_sample_filter_round_trips_and_sanitizes() {
     );
     assert_eq!(MetaSampleFilter::sanitized("iron", 1).rank_param().split(',').count(), 10);
 }
+
+#[test]
+fn a_plus_in_an_icon_name_is_encoded() {
+    assert_eq!(
+        ddragon_file_url("16.24.1/img/tft-augment/DA_AllThatShimmers+.png"),
+        "https://ddragon.leagueoflegends.com/cdn/16.24.1/img/tft-augment/DA_AllThatShimmers%2B.png"
+    );
+}

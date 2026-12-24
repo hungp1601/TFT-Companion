@@ -1,12 +1,12 @@
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
 
-/** Gains smaller than this read as "no difference" and get no line. */
-const FIT_SHOWN = 0.05;
+/** Fits closer to 0 than this say nothing worth showing: about 1.6 times the usual habit. */
+const FIT_SHOWN = 0.1;
 
 /**
- * Marks the champion that should hold an emblem: the free unit on the board that places best
- * with it (see emblemFit). Sits in the frame's bottom-right corner.
+ * Marks the champion that should hold an emblem: the one on the board players most often give
+ * it to, and win with (see emblemFit). Sits in the frame's bottom-right corner.
  */
 export function EmblemHolderBadge({
   dataset,
@@ -20,12 +20,11 @@ export function EmblemHolderBadge({
   const lines = holders.map((h) => {
     const emblem = dataset.emblems.find((e) => e.traitId === h.traitId);
     const name = emblem?.name ?? dataset.traits[h.traitId]?.name ?? h.traitId;
-    const gain = Math.abs(h.fit).toFixed(2);
     const fit =
       h.fit >= FIT_SHOWN
-        ? ` · ${t("tb.emblemHolderBetter", { gain })}`
+        ? ` · ${t("tb.emblemHolderBetter")}`
         : h.fit <= -FIT_SHOWN
-          ? ` · ${t("tb.emblemHolderWorse", { gain })}`
+          ? ` · ${t("tb.emblemHolderWorse")}`
           : "";
     return { emblem, text: `${t("tb.emblemHolder", { emblem: name })}${fit}` };
   });

@@ -1,3 +1,4 @@
+import { isUnlockOnly } from "../data/rolldown";
 import type { BuilderChampion, TeamBuilderDataset } from "../data/teamBuilderData";
 import { TRAIT_ID_KDA, getDefaultLadderTarget } from "../data/teamBuilderConstants";
 import {
@@ -17,6 +18,7 @@ import {
   type SolverInput,
   type SwapSuggestion,
 } from "./team-builder/solverTypes";
+import { hashString, mulberry32 } from "./team-builder/random";
 
 export {
   clampLadderCostBounds,
@@ -55,7 +57,8 @@ function runSolverPass(
 
   const pool = dataset.champions.filter((u) => {
     if (lockedSet.has(u.id)) return false;
-    if (excludeSet.has(u.id)) return false;
+    // Unlock-only champions play when the player adds them: these modes cannot tell who has one.
+    if (excludeSet.has(u.id) || isUnlockOnly(u.cost)) return false;
     if (input.unlockFilter === "available" && u.unlockable) return false;
     if (u.cost === 3 && effectiveBounds.c3[1] === 0) return false;
     if (u.cost === 4 && effectiveBounds.c4[1] === 0) return false;
@@ -71,10 +74,10 @@ function runSolverPass(
     requireMainTank4
   );
   const fastLocked = lockedUnits.map((u) =>
-    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, preferredSet)
+    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, ctx, preferredSet)
   );
   const fastPool = pool.map((u) =>
-    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, preferredSet)
+    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, ctx, preferredSet)
   );
 
   const freeSlots = Math.max(0, slots - fastLocked.length);
@@ -87,6 +90,8 @@ function runSolverPass(
     return [];
   }
 
+  // Seeded, so solving again without a change shows the same boards.
+  const rand = mulberry32(hashString(JSON.stringify([input, slots])));
   const highTarget = input.mode === "ladder" && input.targetTraits >= 11;
   const restarts = customRestarts ?? (highTarget ? 320 : 210);
   const steps = customSteps ?? (highTarget ? 1200 : 950);
@@ -97,15 +102,15 @@ function runSolverPass(
   for (let r = 0; r < restarts; r++) {
     let board: FastUnit[];
 
-    if (highTarget && eliteBoards.length > 0 && Math.random() < 0.72) {
-      const base = eliteBoards[Math.floor(Math.random() * eliteBoards.length)].board;
+    if (highTarget && eliteBoards.length > 0 && rand() < 0.72) {
+      const base = eliteBoards[Math.floor(rand() * eliteBoards.length)].board;
       board = base.slice();
       const inBoard = new Set(board.map((u) => u.champ.id));
-      const mutCount = Math.min(freeSlots, 2 + Math.floor(Math.random() * 3));
+      const mutCount = Math.min(freeSlots, 2 + Math.floor(rand() * 3));
       for (let m = 0; m < mutCount; m++) {
-        const slotIdx = fastLocked.length + Math.floor(Math.random() * freeSlots);
+        const slotIdx = fastLocked.length + Math.floor(rand() * freeSlots);
         for (let tries = 0; tries < 12; tries++) {
-          const cand = fastPool[Math.floor(Math.random() * fastPool.length)];
+          const cand = fastPool[Math.floor(rand() * fastPool.length)];
           if (!inBoard.has(cand.champ.id)) {
             inBoard.delete(board[slotIdx].champ.id);
             board[slotIdx] = cand;
@@ -118,7 +123,7 @@ function runSolverPass(
       board = fastLocked.slice();
       const used = new Set(fastLocked.map((u) => u.champ.id));
       while (board.length < slots) {
-        const cand = fastPool[Math.floor(Math.random() * fastPool.length)];
+        const cand = fastPool[Math.floor(rand() * fastPool.length)];
         if (!used.has(cand.champ.id)) {
           used.add(cand.champ.id);
           board.push(cand);
@@ -132,8 +137,8 @@ function runSolverPass(
     let bestEval: EvalResult | null = curEval.deficit === 0 ? curEval : null;
 
     for (let s = 0; s < steps; s++) {
-      const slotIdx = fastLocked.length + Math.floor(Math.random() * freeSlots);
-      const cand = fastPool[Math.floor(Math.random() * fastPool.length)];
+      const slotIdx = fastLocked.length + Math.floor(rand() * freeSlots);
+      const cand = fastPool[Math.floor(rand() * fastPool.length)];
       if (inBoard.has(cand.champ.id)) continue;
 
       const prev = board[slotIdx];
@@ -141,7 +146,7 @@ function runSolverPass(
 
       const nextEval = evaluateBoardFast(board, ctx);
 
-      if (nextEval.objective >= curEval.objective || Math.random() < 0.002) {
+      if (nextEval.objective >= curEval.objective || rand() < 0.002) {
         inBoard.delete(prev.champ.id);
         inBoard.add(cand.champ.id);
         curEval = nextEval;
@@ -259,21 +264,21 @@ export function computeSwapSuggestions(
 
   const { ctx, traitIndexMap } = createFastEvalCtx(dataset, input, slots, effectiveBounds, false);
   const fastBase = baseBoard.map((u) =>
-    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet)
+    compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, ctx)
   );
   const curEval = evaluateBoardFast(fastBase, ctx);
   if (curEval.activeTraitCount >= input.targetTraits) return [];
 
   const fastPool = dataset.champions
     .filter((u) => {
-      if (baseSet.has(u.id) || excludeSet.has(u.id)) return false;
+      if (baseSet.has(u.id) || excludeSet.has(u.id) || isUnlockOnly(u.cost)) return false;
       if (input.unlockFilter === "available" && u.unlockable) return false;
       if (u.cost === 3 && effectiveBounds.c3[1] === 0) return false;
       if (u.cost === 4 && effectiveBounds.c4[1] === 0) return false;
       if (u.cost >= 5 && effectiveBounds.c5[1] === 0) return false;
       return true;
     })
-    .map((u) => compileFastUnit(u, traitIndexMap, input, carrySet, collabSet));
+    .map((u) => compileFastUnit(u, traitIndexMap, input, carrySet, collabSet, ctx));
 
   const swappableIndices = baseBoard
     .map((u, idx) => (carrySet.has(u.id) ? -1 : idx))
@@ -452,6 +457,7 @@ export function buildLevelRoadmap(
           if (!u) return false;
           if (lv <= 4 && u.cost >= 4) return false;
           if (lv <= 6 && u.cost >= 5) return false;
+          if (lv < (u.unlockLevel ?? 0)) return false;
           return true;
         }),
         carryIds: input.carryIds.filter((id) => {
@@ -459,6 +465,7 @@ export function buildLevelRoadmap(
           if (!u) return false;
           if (lv <= 4 && u.cost >= 4) return false;
           if (lv <= 6 && u.cost >= 5) return false;
+          if (lv < (u.unlockLevel ?? 0)) return false;
           return true;
         }),
       };

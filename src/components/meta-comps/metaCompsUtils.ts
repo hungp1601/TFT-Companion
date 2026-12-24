@@ -19,6 +19,8 @@ export interface MetaComp {
   avg_placement: number;
   pick_count: number;
   levelling: string;
+  /** See compTier.ts. Missing on comps pinned by an older version. */
+  rank_avg?: number | null;
 }
 
 export interface SyncMetaResult {
@@ -124,7 +126,8 @@ export function hexAssetUrl(version: string, group: string, file: string): strin
   if (isTauri()) {
     return `hexasset://localhost/${path}`;
   }
-  return `https://ddragon.leagueoflegends.com/cdn/${path}`;
+  // A plain "+" in a file name reads as a space there.
+  return `https://ddragon.leagueoflegends.com/cdn/${path.replace(/\+/g, "%2B")}`;
 }
 
 export function toCachedCdnUrl(url?: string | null): string | null {

@@ -227,7 +227,7 @@ pub fn run() {
                 let bytes = if let Ok(data) = tokio::fs::read(&local_file).await {
                     data
                 } else {
-                    let remote_url = format!("https://ddragon.leagueoflegends.com/cdn/{}", rel_path);
+                    let remote_url = meta_data::ddragon_file_url(&rel_path);
                     match http_client.get(&remote_url).send().await {
                         Ok(r) if r.status().is_success() => match r.bytes().await {
                             Ok(b) => {
@@ -352,7 +352,7 @@ pub fn run() {
                         if needs_sync {
                             hlog!("Auto lazy-sync triggered (cache empty or >30m old)");
                             let state = h_sync.state::<AppState>();
-                            let res = meta_data::sync_all_meta_data(&state.db).await;
+                            let res = meta_data::sync_all_meta_data(&state.db, true).await;
                             let _ = h_sync.emit("meta-data-synced", &res);
                         }
                         tokio::time::sleep(std::time::Duration::from_secs(30 * 60)).await;
@@ -423,6 +423,8 @@ pub fn run() {
             commands::get_meta_game_patch,
             commands::get_meta_sample_filter,
             commands::set_meta_sample_filter,
+            commands::get_meta_sources,
+            commands::set_meta_source,
             commands::get_meta_comps,
             commands::get_meta_items,
             commands::get_meta_augments,

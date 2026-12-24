@@ -1,6 +1,7 @@
 mod matcher;
 mod parsers;
 mod sample;
+mod sources;
 mod storage;
 mod sync;
 
@@ -10,6 +11,7 @@ pub use matcher::*;
 #[allow(unused_imports)]
 pub use parsers::*;
 pub use sample::*;
+pub use sources::*;
 pub use storage::*;
 pub use sync::*;
 
@@ -60,6 +62,10 @@ pub struct MetaComp {
     pub avg_placement: f64,
     pub pick_count: i64,
     pub levelling: String,
+    /// Placement the comp ranks by under the picked source; `None` when that source does not
+    /// rank it. `avg_placement` stays MetaTFT's real average.
+    #[serde(default)]
+    pub rank_avg: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
