@@ -13,14 +13,33 @@ jobs:
   # Nothing is published unless the full typecheck and test suite passes on this commit. The push to
   # main already runs it, so wait for that result instead of queueing for a second macOS runner.
   check-main:
-    name: Look for a passing run on main
+    name: Check version and look for a passing run on main
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       actions: read
+      contents: read
     outputs:
       passed: ${{ steps.find.outputs.passed }}
     steps:
+      - uses: actions/checkout@v7
+
+      # The release is named after tauri.conf.json, so a tag pushed without a version bump would
+      # overwrite the files of the previous release.
+      - name: Check the version files
+        shell: bash
+        run: |
+          app="$(jq -r .version src-tauri/tauri.conf.json)"
+          npm="$(jq -r .version package.json)"
+          cargo="$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"
+          tag="$app"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag="${GITHUB_REF_NAME#v}"; fi
+          echo "tag=$tag tauri.conf.json=$app package.json=$npm Cargo.toml=$cargo"
+          if [ "$tag" != "$app" ] || [ "$npm" != "$app" ] || [ "$cargo" != "$app" ]; then
+            echo "::error::Versions differ: tag=$tag tauri.conf.json=$app package.json=$npm Cargo.toml=$cargo"
+            exit 1
+          fi
+
       - id: find
         shell: bash
         env:
@@ -57,6 +76,7 @@ jobs:
       !cancelled() && needs.check-main.result == 'success' &&
       (needs.check-main.outputs.passed == 'true' || needs.verify.result == 'success')
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

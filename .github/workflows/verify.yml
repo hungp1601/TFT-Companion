@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+    # Nothing here is built or tested. A tag on such a commit still runs the suite (see release.yml).
+    paths-ignore:
+      - "docs/**"
+      - "landing/**"
+      - "**/*.md"
+      - LICENSE
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -39,6 +45,7 @@ jobs:
   rust-macos:
     name: Rust & Swift Helper Tests (macOS)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -47,6 +54,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Other refs can only read caches saved on main; their own would just fill the 10 GB quota.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # tauri::generate_context! requires `frontendDist` (../dist) to exist at compile time.
       # Rust checks/tests don't need the real bundle, so a placeholder dir is enough.
