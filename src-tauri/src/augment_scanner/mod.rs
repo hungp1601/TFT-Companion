@@ -143,6 +143,7 @@ extern "C" {
         window_id: u32,
         y_offset: f64,
         fast_gate: bool,
+        careful_header: bool,
         prev_hash: *const std::ffi::c_char,
         lang: *const std::ffi::c_char,
     ) -> *mut std::ffi::c_char;
@@ -325,6 +326,7 @@ pub(super) fn scan_in_process(
     window_id: u32,
     y_offset: f64,
     fast_gate: bool,
+    careful_header: bool,
     prev_hash: Option<&str>,
     lang: Option<&str>,
 ) -> Result<SwiftScanOutput, String> {
@@ -340,6 +342,7 @@ pub(super) fn scan_in_process(
             window_id,
             y_offset,
             fast_gate,
+            careful_header,
             c_prev.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
             c_lang.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
         )
@@ -433,7 +436,7 @@ mod fast_path_tests {
         // SAFETY: takes no arguments and only blocks this thread.
         unsafe { super::hexforge_warm_up_ocr() };
         let aug = fixture("augments-2-1.jpg");
-        let first = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
+        let first = scan_in_process(Some(&aug), 0, 0.0, true, false, None, Some("vi")).expect("scan");
         if !first.ok {
             eprintln!("skip: Vision/OCR unavailable: {:?}", first.error);
             return;
@@ -446,7 +449,7 @@ mod fast_path_tests {
                 .collect::<Vec<_>>()
         };
         for _ in 0..3 {
-            let again = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
+            let again = scan_in_process(Some(&aug), 0, 0.0, true, false, None, Some("vi")).expect("scan");
             assert!(again.ok && again.is_augment_screen);
             assert_eq!(texts(&again), texts(&first));
             assert_eq!(again.header_text, first.header_text);
@@ -455,8 +458,26 @@ mod fast_path_tests {
 
         // Modal gone (a board without the augment header): must not reuse the cached result
         let board = fixture("board-after-pick.jpg");
-        let closed = scan_in_process(Some(&board), 0, 0.0, true, None, Some("vi")).expect("scan");
+        let closed = scan_in_process(Some(&board), 0, 0.0, true, false, None, Some("vi")).expect("scan");
         assert!(closed.ok);
         assert!(!closed.is_augment_screen, "closed modal must be detected");
+    }
+
+    /// Cards in plain sight whose header the quick read misses (from a real match, names covered).
+    #[test]
+    fn a_header_the_quick_read_misses_is_found_when_an_offer_is_due() {
+        // SAFETY: takes no arguments and only blocks this thread.
+        unsafe { super::hexforge_warm_up_ocr() };
+        let scan = |name: &str| {
+            scan_in_process(Some(&fixture(name)), 0, 0.0, true, true, None, Some("vi")).expect("scan")
+        };
+        let cards = scan("augments-4-2-faint-header.jpg");
+        if !cards.ok {
+            eprintln!("skip: Vision/OCR unavailable: {:?}", cards.error);
+            return;
+        }
+        assert!(cards.is_augment_screen, "header '{}'", cards.header_text);
+        assert_eq!(cards.slots.len(), 3, "{:?}", cards.slots);
+        assert!(!scan("board-after-pick.jpg").is_augment_screen);
     }
 }

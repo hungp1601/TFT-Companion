@@ -151,7 +151,7 @@ Chi tiết, gồm các tính năng còn cần làm rõ với Riot: [docs/COMPLIA
 Backend viết bằng Rust và Tauri v2, giao diện là React 18, phần đọc màn hình là Swift với `Vision` và `ScreenCaptureKit` của Apple.
 
 - Overlay là một `NSPanel` không kích hoạt, nhờ vậy nằm được trên TFT toàn màn hình mà không giành focus.
-- Chữ được đọc ngay trên máy bạn. App xem màn hình mỗi 400 ms và bỏ qua khung hình không đổi. Khi đang mở lựa chọn thì mỗi 180 ms, để reroll là cập nhật ngay.
+- Chữ được đọc ngay trên máy bạn. App xem màn hình mỗi 400 ms và bỏ qua khung hình không đổi. Khi đang mở lựa chọn và ở các vòng sắp có lõi thì mỗi 180 ms, để thẻ và reroll hiện ngay.
 - Dữ liệu meta đồng bộ mỗi 30 phút vào SQLite trên máy. Icon được lưu trên ổ đĩa và phục vụ qua `hexasset://`.
 - Round Tracker dùng Live Client API khi có phản hồi, không có thì chỉ đọc màn hình.
 - Video ghi bằng HEVC phần cứng, hoặc H.264 trên máy không có bộ mã hoá HEVC.

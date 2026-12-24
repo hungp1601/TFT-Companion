@@ -1,7 +1,7 @@
 use crate::hlog;
 use crate::meta_data::{
     find_related_comps, find_related_units, get_or_load_meta_cache, match_augment_cached,
-    match_item_cached, MetaCacheSnapshot,
+    match_item_cached, picked_stage_tier, AugmentDictEntry, MetaCacheSnapshot,
 };
 use crate::process_watcher;
 use rusqlite::Connection;
@@ -33,8 +33,8 @@ struct EnrichMemo {
 static ENRICH_MEMO: Mutex<Option<EnrichMemo>> = Mutex::new(None);
 
 #[cfg(target_os = "macos")]
-fn enrich_memo_key(swift_out: &super::SwiftScanOutput) -> String {
-    let mut key = format!("{}", swift_out.is_bottom_armory);
+fn enrich_memo_key(swift_out: &super::SwiftScanOutput, stage: Option<&str>) -> String {
+    let mut key = format!("{}@{}", swift_out.is_bottom_armory, stage.unwrap_or(""));
     for s in &swift_out.slots {
         key.push_str(&format!(
             "|{}:{}:{}:{:?}:{:?}",
@@ -48,6 +48,32 @@ fn enrich_memo_key(swift_out: &super::SwiftScanOutput) -> String {
     key
 }
 
+/// The picked source's tier for a card offered on `stage`. Riot gives the 2-1, 3-2 and 4-2 versions
+/// of an augment (`X`, `XPlus`, `XPlusPlus`) one title, so OCR alone may match the wrong version:
+/// when that one is not rated for this stage, a version with the same title that is speaks for it.
+fn stage_tier(entry: &AugmentDictEntry, stage: &str, cache: &MetaCacheSnapshot) -> Option<String> {
+    let rated = |api: &str| cache.tiers.get(api).and_then(|t| picked_stage_tier(t, stage));
+    if let Some(tier) = rated(&entry.api_name) {
+        return Some(tier.to_string());
+    }
+    let own = cache.dict.iter().find(|c| c.entry.api_name == entry.api_name)?;
+    let same = |a: &str, b: &str| !a.is_empty() && a == b;
+    cache
+        .dict
+        .iter()
+        .filter(|c| same(&c.norm_vi, &own.norm_vi) || same(&c.norm_en, &own.norm_en))
+        .find_map(|c| rated(&c.entry.api_name))
+        .map(str::to_string)
+}
+
+/// An augment choice has three cards. A fourth text beside them is a player's name on the board:
+/// it used to show as a "?" card and shrink the real ones.
+fn drop_stray_text(slots: &mut Vec<DetectedAugmentSlot>) {
+    if slots.iter().filter(|s| s.matched_api_name.is_some()).count() >= 3 {
+        slots.retain(|s| s.matched_api_name.is_some());
+    }
+}
+
 /// Run a single OCR scan (either against live TFT window or a provided test image path)
 /// and enrich results with CommunityDragon names, Curated Tiers, and MetaTFT related comps.
 pub fn run_augment_scan(
@@ -55,7 +81,9 @@ pub fn run_augment_scan(
     image_path: Option<&str>,
     lang: Option<&str>,
 ) -> AugmentScanPayload {
-    run_augment_scan_opts(db, image_path, lang, false, None)
+    // A saved image has nothing to do with the round being played.
+    let stage = if image_path.is_none() { crate::round_tracker::augment_offer_stage() } else { None };
+    run_augment_scan_opts(db, image_path, lang, false, false, None, stage.as_deref())
 }
 
 fn run_augment_scan_opts(
@@ -63,11 +91,13 @@ fn run_augment_scan_opts(
     image_path: Option<&str>,
     lang: Option<&str>,
     fast_gate: bool,
+    careful_header: bool,
     prev_hash: Option<&str>,
+    stage: Option<&str>,
 ) -> AugmentScanPayload {
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (db, image_path, lang, fast_gate, prev_hash);
+        let _ = (db, image_path, lang, fast_gate, careful_header, prev_hash, stage);
         return AugmentScanPayload {
             ok: false,
             error: Some("In-process Vision OCR scanner is macOS-only".into()),
@@ -100,6 +130,7 @@ fn run_augment_scan_opts(
             window_id,
             get_scan_y_offset(),
             fast_gate,
+            careful_header,
             prev_hash,
             lang,
         ) {
@@ -136,7 +167,7 @@ fn run_augment_scan_opts(
     // Use pre-normalized RAM cache (zero SQLite reads on hot path)
     let cache = get_or_load_meta_cache(db);
 
-    let memo_key = enrich_memo_key(&swift_out);
+    let memo_key = enrich_memo_key(&swift_out, stage);
     if let Ok(guard) = ENRICH_MEMO.lock() {
         if let Some(m) = guard.as_ref() {
             if m.key == memo_key && Arc::ptr_eq(&m.meta, &cache) {
@@ -183,7 +214,7 @@ fn run_augment_scan_opts(
     };
     let kind = if is_item_mode { "item" } else { "augment" }.to_string();
 
-    let enriched_slots: Vec<DetectedAugmentSlot> = pre_matched
+    let mut enriched_slots: Vec<DetectedAugmentSlot> = pre_matched
         .into_iter()
         .map(|(slot, aug_m, item_m)| {
             if is_item_mode {
@@ -223,8 +254,9 @@ fn run_augment_scan_opts(
                     .filter(|c| !c.is_empty() && c != "General")
                     .or(inferred_cat)
                     .unwrap_or_else(|| "Flex".into());
-                let tier = tier_info
-                    .map(|t| t.tier.clone())
+                let tier = stage
+                    .and_then(|s| stage_tier(entry, s, &cache))
+                    .or_else(|| tier_info.map(|t| t.tier.clone()))
                     .filter(|t| !t.is_empty() && t != "?")
                     .or(inferred_tier)
                     .unwrap_or_else(|| "B".into());
@@ -283,6 +315,10 @@ fn run_augment_scan_opts(
         })
         .collect();
 
+    if !is_item_mode {
+        drop_stray_text(&mut enriched_slots);
+    }
+
     if let Ok(mut guard) = ENRICH_MEMO.lock() {
         *guard = Some(EnrichMemo {
             meta: Arc::clone(&cache),
@@ -309,6 +345,8 @@ fn run_augment_scan_opts(
 const IDLE_DELAY: Duration = Duration::from_millis(1200);
 const GAME_INTERVAL: Duration = Duration::from_millis(400);
 const CARD_INTERVAL: Duration = Duration::from_millis(180);
+/// Instead of `GAME_INTERVAL` on rounds that offer augments, until the pick: cards show sooner.
+const OFFER_INTERVAL: Duration = Duration::from_millis(180);
 /// Shown cards that no scan has seen on screen for this long are closed. Without it, a run of
 /// failed captures or a header misread on the board after the pick kept them up indefinitely.
 const CARDS_STALE_AFTER: Duration = Duration::from_millis(2500);
@@ -322,6 +360,8 @@ enum CardAction {
     Nothing,
     /// New cards to show.
     Show,
+    /// Same cards, new tiers: the tier source was switched, or the round became known.
+    Retier,
     /// One header miss: scan again soon to confirm the selection closed.
     Recheck,
     /// Hide the cards; `kind` is what was shown ("augment" | "item" | "").
@@ -332,6 +372,7 @@ enum CardAction {
 /// thread so frame sequences seen in real games can be replayed in tests.
 struct CardTracker {
     signature: String,
+    tiers: String,
     kind: String,
     misses: u32,
     last_confirmed: Instant,
@@ -342,7 +383,7 @@ struct CardTracker {
 
 impl CardTracker {
     fn new(now: Instant) -> Self {
-        Self { signature: String::new(), kind: String::new(), misses: 0, last_confirmed: now, tracked: false }
+        Self { signature: String::new(), tiers: String::new(), kind: String::new(), misses: 0, last_confirmed: now, tracked: false }
     }
 
     fn has_cards(&self) -> bool {
@@ -386,10 +427,17 @@ impl CardTracker {
                 .map(|s| s.matched_api_name.as_deref().unwrap_or(&s.raw_text))
                 .collect::<Vec<_>>()
                 .join("|");
-            if sig.is_empty() || sig == self.signature {
+            let tiers = p.slots.iter().map(|s| s.tier.as_str()).collect::<Vec<_>>().join("|");
+            if sig.is_empty() {
                 return CardAction::Nothing;
             }
+            if sig == self.signature {
+                let retier = shown && tiers != self.tiers;
+                self.tiers = tiers;
+                return if retier { CardAction::Retier } else { CardAction::Nothing };
+            }
             self.signature = sig;
+            self.tiers = tiers;
             self.kind = p.kind.clone();
             return CardAction::Show;
         }
@@ -408,7 +456,7 @@ impl CardTracker {
 
 // A header can appear before the choices fade in. Only a confirmed negative frame
 // is safe to skip by header alone, even if we haven't matched enough cards to show.
-fn next_poll(payload: &AugmentScanPayload, elapsed: Duration) -> (Duration, Option<&str>) {
+fn next_poll(payload: &AugmentScanPayload, elapsed: Duration, offer_expected: bool) -> (Duration, Option<&str>) {
     if !payload.ok {
         return (IDLE_DELAY, None);
     }
@@ -416,12 +464,50 @@ fn next_poll(payload: &AugmentScanPayload, elapsed: Duration) -> (Duration, Opti
         (CARD_INTERVAL, None)
     } else {
         let hash = (!payload.header_hash.is_empty()).then_some(payload.header_hash.as_str());
-        (GAME_INTERVAL, hash)
+        (if offer_expected { OFFER_INTERVAL } else { GAME_INTERVAL }, hash)
     };
     // Count capture and recognition toward the interval. Never queue concurrent
     // scans or spin if a slow Vision pass overruns its budget.
     let wait = interval.saturating_sub(elapsed).max(Duration::from_millis(50));
     (wait, hash)
+}
+
+/// Picks what goes into the round history: a card counts once enough scans in a row read it. Titles
+/// are scanned while they still fade in, and a misread would be kept as the first card offered.
+#[derive(Default)]
+struct OfferConfirmer {
+    /// Cards of the last scan, with how many scans in a row read them.
+    streaks: Vec<(String, u32)>,
+    recorded: Vec<String>,
+}
+
+impl OfferConfirmer {
+    /// A title that only roughly matches the dictionary is likely still fading in (~0.3s).
+    fn reads_needed(slot: &DetectedAugmentSlot) -> u32 {
+        if slot.match_score >= 0.95 { 2 } else { 4 }
+    }
+
+    /// The payload to record, holding only the confirmed cards; `None` when they are not news.
+    fn on_frame(&mut self, p: &AugmentScanPayload) -> Option<AugmentScanPayload> {
+        if !p.ok || !p.is_augment_screen || p.kind != "augment" {
+            return None;
+        }
+        let before = std::mem::take(&mut self.streaks);
+        let mut confirmed = p.clone();
+        confirmed.slots.retain(|s| {
+            let Some(api) = &s.matched_api_name else { return false };
+            let reads = 1 + before.iter().find(|(a, _)| a == api).map_or(0, |(_, n)| *n);
+            self.streaks.push((api.clone(), reads));
+            reads >= Self::reads_needed(s)
+        });
+        let now: Vec<String> = confirmed.slots.iter().filter_map(|s| s.matched_api_name.clone()).collect();
+        // Two cards, like showing them: a lone match can be stray text on the board.
+        if now.len() < 2 || now == self.recorded {
+            return None;
+        }
+        self.recorded = now;
+        Some(confirmed)
+    }
 }
 
 /// Uses on-screen TFT window visibility (not frontmost focus) so dual-monitor users
@@ -430,6 +516,8 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let mut cards = CardTracker::new(Instant::now());
         let mut last_header_hash: Option<String> = None;
+        let mut offer_expected = false;
+        let mut offers = OfferConfirmer::default();
         let mut delay = Duration::ZERO;
         while running.load(Ordering::Relaxed) {
             std::thread::sleep(delay);
@@ -453,6 +541,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 // Do NOT finalize augment selection on Alt-Tab/Space switch — user hasn't picked yet.
                 let had_cards = cards.has_cards();
                 let kind = cards.reset();
+                offers = OfferConfirmer::default();
                 if OVERLAY_CARDS_SHOWN.swap(false, Ordering::SeqCst) || had_cards {
                     let _ = app_handle.emit("augments-cleared", ());
                     if !tft_running && kind == "augment" {
@@ -469,9 +558,16 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             // While augment/item cards are visible, bypass header-only hash skip so rerolling
             // a single augment card (where the "Chọn Một" header stays unchanged) rescans immediately.
             let shown = OVERLAY_CARDS_SHOWN.load(Ordering::Relaxed);
+            let expected = crate::round_tracker::expects_augment_offer();
+            if expected != offer_expected {
+                // The header is read differently now: "nothing there" has to be checked again.
+                offer_expected = expected;
+                last_header_hash = None;
+            }
             let prev_hash_arg = if shown { None } else { last_header_hash.as_deref() };
-            let payload = run_augment_scan_opts(&state.db, None, None, true, prev_hash_arg);
-            let (wait, hash) = next_poll(&payload, started.elapsed());
+            let stage = crate::round_tracker::augment_offer_stage();
+            let payload = run_augment_scan_opts(&state.db, None, None, true, offer_expected, prev_hash_arg, stage.as_deref());
+            let (wait, hash) = next_poll(&payload, started.elapsed(), offer_expected);
             delay = wait;
             last_header_hash = hash.map(str::to_owned);
 
@@ -493,14 +589,26 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 }
             }
 
+            if let Some(offer) = offers.on_frame(&payload) {
+                crate::round_tracker::record_augment_offer(&app_handle, &offer);
+            }
             let pending = crate::round_tracker::has_pending_augment_selection();
             match cards.on_frame(&payload, shown, pending, Instant::now()) {
                 CardAction::Nothing => {}
                 CardAction::Recheck => delay = delay.min(CARD_INTERVAL),
+                CardAction::Retier => {
+                    hlog!(
+                        "Auto-scan RETIERED (stage={:?}): {:?}",
+                        stage,
+                        payload.slots.iter().map(|s| format!("{}={}", s.name_en, s.tier)).collect::<Vec<_>>()
+                    );
+                    let _ = app_handle.emit("augments-detected", &payload);
+                }
                 CardAction::Show => {
                     hlog!(
-                        "Auto-scan DETECTED ({}ms, kind={}, header='{}'): {:?}",
+                        "Auto-scan DETECTED ({}ms, stage={:?}, kind={}, header='{}'): {:?}",
                         payload.elapsed_ms,
+                        stage,
                         payload.kind,
                         payload.header_text,
                         payload
@@ -518,15 +626,13 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                             .collect::<Vec<_>>()
                     );
                     OVERLAY_CARDS_SHOWN.store(true, Ordering::SeqCst);
-                    if payload.kind == "augment" {
-                        crate::round_tracker::record_augment_offer(&app_handle, &payload);
-                    }
                     let _ = app_handle.emit("augments-detected", &payload);
                     if let Some(overlay) = app_handle.get_webview_window("overlay") {
                         crate::overlay::order_front_overlay(&overlay);
                     }
                 }
                 CardAction::Close { reason, kind } => {
+                    offers = OfferConfirmer::default();
                     // Hide first: finalizing takes locks and reads the window.
                     OVERLAY_CARDS_SHOWN.store(false, Ordering::SeqCst);
                     let _ = app_handle.emit("augments-cleared", ());

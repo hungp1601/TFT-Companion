@@ -151,7 +151,7 @@ Details, including features still to be cleared with Riot: [docs/COMPLIANCE.md](
 The backend is Rust with Tauri v2, the interface is React 18, and screen reading is Swift with Apple's `Vision` and `ScreenCaptureKit`.
 
 - The overlay is a non-activating `NSPanel`, which is what lets it sit above native fullscreen TFT without taking focus.
-- Text is read on your Mac. The scanner checks the screen every 400 ms and skips frames that have not changed. While choices are open it checks every 180 ms, so rerolls show up quickly.
+- Text is read on your Mac. The scanner checks the screen every 400 ms and skips frames that have not changed. While choices are open, and on rounds about to offer augments, it checks every 180 ms, so cards and rerolls show up quickly.
 - Meta data syncs every 30 minutes into a local SQLite database. Icons are cached on disk and served through `hexasset://`.
 - The round tracker uses the Live Client API when it answers, and the screen alone when it does not.
 - Videos use hardware HEVC, or H.264 on Macs without an HEVC encoder.

@@ -76,6 +76,19 @@ fn academy_augments_keep_overall_and_stage_tiers() {
 }
 
 #[test]
+fn academy_augments_use_riot_ids() {
+    let raw = r#"{"augments_tierlists":[
+        {"augmenttier":2,"stage":"All","updated":"1","tier":{"A":["DA_BlindBoxPlus","DA_StrangeDuet"]}},
+        {"augmenttier":2,"stage":"3-2","updated":"1","tier":{"S":["DA_BlindBoxPlus"]}}
+    ]}"#;
+    let mut got = TftAcademy.parse(TierSection::Augments, raw).unwrap().entries;
+    got.sort_by(|a, b| a.id.cmp(&b.id));
+    let ids: Vec<_> = got.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["DA_DangerousDuet", "DA_VIPAccessPlus"]);
+    assert_eq!(got[1].stage_3_2.as_deref(), Some("S"));
+}
+
+#[test]
 fn a_guide_rates_only_the_comp_it_describes() {
     let jax = ["Jax", "Kennen", "Lillia", "Nasus", "KSante"];
     let mut comps = vec![

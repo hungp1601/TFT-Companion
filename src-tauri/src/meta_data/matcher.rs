@@ -237,6 +237,38 @@ fn score_normalized_match(norm_query: &str, norm_cand: &str) -> f64 {
     strsim::jaro_winkler(norm_query, norm_cand)
 }
 
+/// Below this an augment title is another text. In the logs of real matches everything from 0.78 to
+/// 0.85 was wrong: names the dictionary lacks, or cards caught mid-flip.
+const MIN_AUGMENT_SCORE: f64 = 0.86;
+
+/// Jaro-Winkler alone favours a shared start: "nhan 21 vang" scores 0.89 against "nhan ban".
+const MIN_AUGMENT_SIMILARITY: f64 = 0.65;
+
+fn score_augment_title(norm_query: &str, norm_cand: &str) -> f64 {
+    let score = score_normalized_match(norm_query, norm_cand);
+    let contained = norm_query.contains(norm_cand) || norm_cand.contains(norm_query);
+    if contained || strsim::normalized_levenshtein(norm_query, norm_cand) >= MIN_AUGMENT_SIMILARITY {
+        score
+    } else {
+        0.0
+    }
+}
+
+/// The same title with its parts swapped: the game and Riot's data have disagreed between
+/// "Nhạc Hội Muôn Màu Pentakill" and "Pentakill Nhạc Hội Muôn Màu".
+fn score_swapped_title(norm_query: &str, norm_cand: &str) -> f64 {
+    let words: Vec<&str> = norm_cand.split(' ').collect();
+    // Short titles would find a swapped twin by accident.
+    if words.len() < 4 {
+        return 0.0;
+    }
+    (1..words.len())
+        .map(|i| [&words[i..], &words[..i]].concat().join(" "))
+        .map(|swapped| strsim::normalized_levenshtein(norm_query, &swapped))
+        .filter(|score| *score >= 0.9)
+        .fold(0.0, f64::max)
+}
+
 /// Fast fuzzy-match OCR text against cached Set 19 MetaItems (for Item Anvil / Armory overlay).
 pub fn match_item_cached<'a>(
     ocr_text: &str,
@@ -269,13 +301,22 @@ pub fn match_augment_cached<'a>(
         return None;
     }
 
+    best_augment(&norm_query, dict, score_augment_title)
+        .or_else(|| best_augment(&norm_query, dict, score_swapped_title))
+}
+
+fn best_augment<'a>(
+    norm_query: &str,
+    dict: &'a [CachedAugmentEntry],
+    score_title: fn(&str, &str) -> f64,
+) -> Option<(&'a AugmentDictEntry, f64)> {
     let mut best: Option<(&AugmentDictEntry, f64, u32)> = None;
     for cached in dict {
         // Prioritize Set 19 (`DA_*`, `TFT19_*`) over older sets when titles collide
         let set_prio = extract_set_priority(&cached.entry.api_name);
         for norm_cand in [&cached.norm_vi, &cached.norm_en] {
-            let score = score_normalized_match(&norm_query, norm_cand);
-            if score >= 0.78 {
+            let score = score_title(norm_query, norm_cand);
+            if score >= MIN_AUGMENT_SCORE {
                 let better = match best {
                     None => true,
                     Some((_, bs, bp)) => score > bs + 0.001 || ((score - bs).abs() <= 0.001 && set_prio > bp),

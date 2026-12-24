@@ -353,3 +353,22 @@ fn offer_read_before_the_new_stage_badge_lands_on_the_augment_round() {
         assert_eq!(offer_stage_for(stage), stage);
     }
 }
+
+#[test]
+fn an_augment_is_awaited_until_the_pick_of_that_round() {
+    use crate::round_tracker::session::awaits_augment;
+    let mut st = ActiveTrackerState::default();
+    assert!(!awaits_augment(&st));
+    let mut on = |stage: &str, finalized: Option<(&str, Option<&str>)>| {
+        st.last_stage = Some(stage.into());
+        st.last_finalized_augment = finalized.map(|(s, pick)| {
+            (s.to_string(), RoundAugmentChoice { picked_api_name: pick.map(str::to_owned), ..Default::default() })
+        });
+        awaits_augment(&st)
+    };
+    assert!(on("1-4", None) && on("4-2", Some(("3-2", Some("DA_X")))));
+    assert!(on("3-2", Some(("3-2", None))), "cards hidden to look at the board");
+    assert!(!on("3-2", Some(("3-2", Some("DA_X")))));
+    assert!(!on("3-1", Some(("3-2", Some("DA_X")))), "picked before the badge caught up");
+    assert!(!on("2-5", None));
+}
