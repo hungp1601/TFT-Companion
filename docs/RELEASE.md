@@ -14,7 +14,31 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.5.1 (Latest)
+## What's New in v1.5.2 (Latest)
+
+- **Choose who ranks comps, items and augments**: MetaTFT statistics (default) or TFT Academy's tier lists. The picker in the header applies to every ranking, the overlay and team builder scores. Average placement and games always come from MetaTFT.
+- **Team Builder suggests stronger boards**:
+  - Champion strength and closeness to strong meta comps count more, extra splash traits count less.
+  - Reroll comps count their cheap carries at 3 stars, marked **3★**. From level 8, turn on **Have the 3 stars** if you already have them.
+  - Emblems go to the champions players usually give them to, and boards that leave an emblem unused score lower.
+  - Flex can suggest Smeech, Rakan, Sona and Baron on boards that suit them, and tells you when the carry filter hides a stronger board.
+  - Building again without changing anything gives the same boards.
+- **Fixes**: icons of augments with a "+" in their name now load.
+
+### Ghi chú phát hành v1.5.2 (VI)
+
+- **Chọn nguồn xếp hạng đội hình, trang bị và lõi**: số liệu MetaTFT (mặc định) hoặc tier list của TFT Academy. Ô chọn trên thanh đầu trang dùng chung cho mọi bảng xếp hạng, overlay và điểm ghép bài. Hạng trung bình và số trận luôn lấy từ MetaTFT.
+- **Ghép bài gợi ý đội mạnh hơn**:
+  - Sức mạnh tướng và độ giống các đội meta mạnh được tính nhiều hơn, tộc hệ lẻ thêm vào được tính ít hơn.
+  - Đội roll tính tướng rẻ chủ lực ở 3 sao, có đánh dấu **3★**. Từ cấp 8, bật **Đã lên 3 sao** nếu bạn đã có.
+  - Ấn được gợi ý cho tướng mà người chơi hay đặt, và đội bỏ phí ấn bị trừ điểm.
+  - Flex có thể gợi ý Smeech, Rakan, Sona và Baron trong đội hợp với họ, và báo khi bộ lọc carry đang che một đội mạnh hơn.
+  - Ghép lại mà không đổi gì sẽ ra cùng đội hình.
+- **Sửa lỗi**: icon của lõi có dấu "+" trong tên đã hiện được.
+
+---
+
+## What's New in v1.5.1
 
 - **Finding rounds in a video is about 4 times faster (macOS)**: 12 seconds instead of 51 for a 32-minute match on an Apple M4.
 - **Fixes**:
