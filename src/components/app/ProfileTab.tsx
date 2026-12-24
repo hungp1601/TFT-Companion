@@ -201,6 +201,7 @@ export function ProfileTab({
 
           <ProfileWidgets
             playerPuuid={player.puuid}
+            riotId={riotId}
             refreshCounter={refreshCounter}
             refreshLoading={refreshLoading}
             onRefreshMatches={onRefreshMatches}
@@ -246,6 +247,7 @@ export function ProfileTab({
 
 function ProfileWidgets({
   playerPuuid,
+  riotId,
   refreshCounter,
   refreshLoading,
   onRefreshMatches,
@@ -255,6 +257,7 @@ function ProfileWidgets({
   onReplayOpened,
 }: {
   playerPuuid: string;
+  riotId: string;
   refreshCounter: number;
   refreshLoading: boolean;
   onRefreshMatches: () => void;
@@ -333,6 +336,7 @@ function ProfileWidgets({
       <RankGraph ranks={ranks} ranksLoading={ranksLoading} matches={matches} />
       <MatchHistory
         key={playerPuuid}
+        riotId={riotId}
         matches={listedMatches}
         loading={matchesLoading && !extended}
         onLoadMore={handleLoadMore}

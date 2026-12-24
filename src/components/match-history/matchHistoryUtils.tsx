@@ -2,7 +2,6 @@ import { tNow } from "../../i18n";
 import { ChampionTile } from "../ChampionTile";
 import { GameTooltip } from "../GameTooltip";
 import { traitTooltipData, withFallbackDesc } from "../TraitChip";
-import { type MatchRoundSession } from "../MatchRoundDetail";
 import { hexAssetUrl, type DDragonAssets } from "../MetaCompsPanel";
 export { placementColor } from "../../styles/colorTokens";
 
@@ -209,64 +208,6 @@ export function sortMatchUnits(units: MatchUnit[], assets: DDragonAssets | null)
     if (b.items.length !== a.items.length) return b.items.length - a.items.length;
     return bCost - aCost;
   });
-}
-
-export function matchSessionsToMatches(
-  matchList: DetailedMatch[],
-  roundSessions: MatchRoundSession[]
-): Record<string, MatchRoundSession> {
-  const map: Record<string, MatchRoundSession> = {};
-  const usedSessions = new Set<string>();
-  const usedMatches = new Set<string>();
-  const validSessions = roundSessions.filter((s) => s.rounds.length > 0);
-
-  // 1. Exact match_id links first
-  for (const m of matchList) {
-    const hit = validSessions.find(
-      (s) => !usedSessions.has(s.session_id) && s.matched_match_id === m.match_id
-    );
-    if (hit) {
-      map[m.match_id] = hit;
-      usedSessions.add(hit.session_id);
-      usedMatches.add(m.match_id);
-    }
-  }
-
-  // 2. Globally optimal timestamp proximity matching (handles game_datetime as either start or end time)
-  const MAX_DIFF_MS = 90 * 60 * 1000;
-  const candidates: Array<{ matchId: string; session: MatchRoundSession; diff: number }> = [];
-
-  for (const m of matchList) {
-    if (usedMatches.has(m.match_id)) continue;
-    const mMs = m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime;
-    const durMs = m.game_duration > 0 ? m.game_duration * 1000 : 0;
-
-    for (const s of validSessions) {
-      if (usedSessions.has(s.session_id)) continue;
-      const sStart = s.started_at;
-      const lastRec = s.rounds[s.rounds.length - 1]?.recorded_at;
-      const sEnd = s.ended_at ?? lastRec ?? sStart;
-
-      const diffs = [Math.abs(sStart - mMs), Math.abs(sEnd - mMs)];
-      if (durMs > 0) {
-        diffs.push(Math.abs(sStart - (mMs - durMs)), Math.abs(sEnd - (mMs + durMs)));
-      }
-      const diff = Math.min(...diffs);
-      if (diff <= MAX_DIFF_MS) {
-        candidates.push({ matchId: m.match_id, session: s, diff });
-      }
-    }
-  }
-
-  candidates.sort((a, b) => a.diff - b.diff || b.session.rounds.length - a.session.rounds.length);
-  for (const c of candidates) {
-    if (usedMatches.has(c.matchId) || usedSessions.has(c.session.session_id)) continue;
-    map[c.matchId] = c.session;
-    usedMatches.add(c.matchId);
-    usedSessions.add(c.session.session_id);
-  }
-
-  return map;
 }
 
 export function TraitStrip({

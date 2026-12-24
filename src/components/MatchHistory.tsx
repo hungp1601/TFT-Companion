@@ -13,7 +13,6 @@ import {
   formatGameVersion,
   isMatchToday,
   type MatchScoreboard,
-  matchSessionsToMatches,
   type MatchUnit,
   MatchUnitsRow,
   queueCategory,
@@ -23,6 +22,7 @@ import {
   TraitStrip,
 } from "./match-history/matchHistoryUtils";
 import { MatchDetailPanel, type MatchDetailTab } from "./match-history/MatchDetailPanel";
+import { matchSessionsToMatches, replaysOfAccount } from "./match-history/sessionMatching";
 import { StatCard } from "./match-history/StatCard";
 import { useRoundSessions } from "./match-history/useRoundSessions";
 import { PlacementBadge } from "./PlacementBadge";
@@ -30,6 +30,8 @@ import { matchReplaysToMatches, startedBefore, type ReplayFile } from "./replays
 import { useReplays } from "./replays/useReplays";
 
 interface MatchHistoryProps {
+  /** Name#tag of the player whose matches these are. */
+  riotId: string;
   matches?: DetailedMatch[] | null;
   loading?: boolean;
   onInspectPlayer?: (gameName: string, tagLine: string) => void;
@@ -50,6 +52,7 @@ interface MatchHistoryProps {
 }
 
 export function MatchHistory({
+  riotId,
   matches = null,
   loading = false,
   onInspectPlayer,
@@ -62,7 +65,7 @@ export function MatchHistory({
   ownGames = false,
   openReplay = null,
   onReplayOpened,
-}: MatchHistoryProps = {}) {
+}: MatchHistoryProps) {
   const { t } = useI18n();
   const [assets, setAssets] = useState<DDragonAssets | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -146,14 +149,16 @@ export function MatchHistory({
   }, []);
 
   const sessionByMatchId = useMemo(
-    () => matchSessionsToMatches(matches ?? [], roundSessions),
-    [matches, roundSessions]
+    () => matchSessionsToMatches(matches ?? [], roundSessions, riotId),
+    [matches, roundSessions, riotId]
   );
 
   const { replays, recordingPath } = useReplays();
   const replaysByMatchId = useMemo(
-    () => (ownGames && replays ? matchReplaysToMatches(matches ?? [], replays.filter((r) => r.path !== recordingPath)) : {}),
-    [ownGames, matches, replays, recordingPath]
+    () => (ownGames && replays
+      ? matchReplaysToMatches(matches ?? [], replaysOfAccount(replays.filter((r) => r.path !== recordingPath), roundSessions, riotId))
+      : {}),
+    [ownGames, matches, replays, recordingPath, roundSessions, riotId]
   );
   const [focus, setFocus] = useState<{ matchId: string; path: string } | null>(null);
 
