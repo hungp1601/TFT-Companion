@@ -1,7 +1,9 @@
 //! Picking a match's session up again after the app restarts mid-match.
 
 use crate::db;
-use crate::round_tracker::session::{resume_state, RESUME_WITHIN_MS};
+use crate::round_tracker::live_client::LiveClientSnapshot;
+use crate::round_tracker::session::{replace_stale_lobby, resume_state, RESUME_WITHIN_MS};
+use crate::round_tracker::ActiveTrackerState;
 
 const LOBBY: [&str; 8] = [
     "bear1#6969", "maikacute#vn2", "linh xidda#vn2", "Style Of Me#vn2",
@@ -71,4 +73,30 @@ fn does_not_resume_another_account_or_another_lobby() {
     assert!(resume_state(&sess, &other, "bear1#6969").is_none());
     // Roster not read yet after the restart: the same account carries on.
     assert!(resume_state(&sess, &[], "bear1#6969").is_some());
+}
+
+fn live(self_riot_id: &str, lobby_players: Vec<String>) -> LiveClientSnapshot {
+    LiveClientSnapshot { self_riot_id: self_riot_id.into(), lobby_players, self_hp: None, gold: None, level: None }
+}
+
+#[test]
+fn a_session_opened_in_the_menu_takes_the_next_match_and_its_account() {
+    let next: Vec<String> = ["Eddy#hehe", "a#1", "b#1", "c#1", "d#1", "e#1", "f#1", "g#1"].map(String::from).into();
+    let opened = || ActiveTrackerState {
+        self_riot_id: "bear1#6969".into(),
+        self_short_name: "bear1".into(),
+        lobby_players: lobby(),
+        ..Default::default()
+    };
+
+    let mut st = opened();
+    assert!(!replace_stale_lobby(&mut st, &live("bear1#6969", lobby())), "still the same lobby");
+    assert!(!replace_stale_lobby(&mut st, &live("Eddy#hehe", Vec::new())), "no lobby read");
+    assert!(replace_stale_lobby(&mut st, &live("Eddy#hehe", next.clone())));
+    assert_eq!((st.self_riot_id.as_str(), st.self_short_name.as_str()), ("Eddy#hehe", "Eddy"));
+    assert_eq!(st.lobby_players, next);
+
+    let mut playing = ActiveTrackerState { last_stage: Some("2-1".into()), ..opened() };
+    assert!(!replace_stale_lobby(&mut playing, &live("Eddy#hehe", next)), "a match with rounds is closed instead");
+    assert_eq!(playing.self_riot_id, "bear1#6969");
 }

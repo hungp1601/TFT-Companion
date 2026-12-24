@@ -80,7 +80,8 @@ pub(super) async fn sync_lobby_roster(live_snap: &mut LiveClientSnapshot, now: i
                 Some(st) => {
                     // Streamer-mode players are never named by the lobby sources: once they are
                     // adopted from the sidebar the roster is complete.
-                    st.lobby_players.len() < 8
+                    // Before the first round it may still be the last match's, on another account.
+                    (st.lobby_players.len() < 8 || st.last_stage.is_none())
                         && now.saturating_sub(st.last_tft_log_poll_ms) >= 5_000
                 }
             })
@@ -212,6 +213,22 @@ pub(super) fn resume_state(
     Some(st)
 }
 
+/// A session opened in the menu starts with the lobby of the last match in TFT.log. When another
+/// lobby shows up before any round was read, the session is that match's: take its players, and the
+/// account playing it (you may have switched). Returns whether it did.
+pub(super) fn replace_stale_lobby(st: &mut ActiveTrackerState, live_snap: &LiveClientSnapshot) -> bool {
+    if st.last_stage.is_some() || !is_different_lobby(&st.lobby_players, &live_snap.lobby_players, &st.self_short_name) {
+        return false;
+    }
+    st.lobby_players = live_snap.lobby_players.clone();
+    st.hidden_players = Default::default();
+    if !live_snap.self_riot_id.is_empty() {
+        st.self_riot_id = live_snap.self_riot_id.clone();
+        st.self_short_name = short_name(&live_snap.self_riot_id);
+    }
+    true
+}
+
 /// Open the session if there is none, and persist it when it is new or its roster / self changed.
 pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, now: i64) -> SessionInfo {
     let resumed = if ACTIVE_STATE.lock().map(|g| g.is_none()).unwrap_or(false) {
@@ -252,6 +269,7 @@ pub(super) fn ensure_session(app: &AppHandle, live_snap: &LiveClientSnapshot, no
         });
         st.missed_live_ticks = 0;
         let mut dirty = !st.session_persisted;
+        dirty |= replace_stale_lobby(st, live_snap);
         if known_roster_len(&st.hidden_players, &st.lobby_players) < live_snap.lobby_players.len() {
             let merged = merge_roster(&st.hidden_players, &live_snap.lobby_players);
             if merged != st.lobby_players {

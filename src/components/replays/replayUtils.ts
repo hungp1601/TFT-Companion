@@ -94,7 +94,7 @@ export function replayTitle(name: string, locale: string): string {
   }).format(start);
 }
 
-interface PlayedMatch {
+export interface PlayedMatch {
   match_id: string;
   /** When the match ended. */
   game_datetime: number;
@@ -105,12 +105,12 @@ interface PlayedMatch {
 const MINUTE = 60_000;
 const USUAL_MATCH = 38 * MINUTE;
 
-function matchSpan(m: PlayedMatch): [number, number] {
+export function matchSpan(m: PlayedMatch): [number, number] {
   const end = m.game_datetime < 1e12 ? m.game_datetime * 1000 : m.game_datetime;
   return [end - (m.game_duration > 0 ? m.game_duration * 1000 : USUAL_MATCH), end];
 }
 
-function replaySpan(replay: ReplayFile): [number, number] | null {
+export function replaySpan(replay: ReplayFile): [number, number] | null {
   const start = replayStart(replay.name);
   if (start === null) return null;
   // The file was last written when recording stopped, unless it was copied or edited since
