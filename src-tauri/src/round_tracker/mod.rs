@@ -43,7 +43,7 @@ pub use shop_watch::set_shop_watch;
 pub(crate) use shop_watch::{ShopHold, ShopSent};
 use shop_watch::{spawn_shop_watcher, SHOP_WATCH};
 pub(crate) use ocr::stage_to_seq;
-pub use session::{stage_context, StageContext};
+pub use session::{augment_offer_stage, expects_augment_offer, stage_context, StageContext};
 pub use augment::{
     discard_pending_augment_selection, finalize_augment_selection, has_pending_augment_selection,
     mark_augment_focus_lost, record_augment_offer,

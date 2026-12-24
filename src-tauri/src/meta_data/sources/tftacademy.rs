@@ -114,6 +114,27 @@ fn parse_items(raw: &str) -> Result<Vec<SourceEntry>, String> {
         .collect())
 }
 
+/// Augments the site still lists under their display name; Riot's id is the older internal one.
+/// Left out: `BundleOShroomsSilver` has no row in Riot's data, and `KnowledgeDownloadII` is
+/// `DA_GainGold` there, which the site also rates.
+const RENAMED_AUGMENTS: &[(&str, &str)] = &[
+    ("DA_BlindBox", "DA_VIPAccess"),
+    ("DA_BlindBoxPlus", "DA_VIPAccessPlus"),
+    ("DA_BlindBoxPlusPlus", "DA_VIPAccessPlusPlus"),
+    ("DA_BlindBoxII", "DA_VIPAccessII"),
+    ("DA_BlindBoxIIPlus", "DA_VIPAccessIIPlus"),
+    ("DA_StrangeDuet", "DA_DangerousDuet"),
+    ("DA_StrangeDuetII", "DA_DangerousDuetII"),
+    ("DA_StrangeDuetIII", "DA_DangerousDuetIII"),
+    ("DA_KeepingTempo", "DA_Steamroll"),
+    ("DA_BundleOShroomsGold", "DA_BundleOShrooms"),
+    ("DA_KnowledgeDownloadI", "DA_KnowledgeDownload"),
+];
+
+fn riot_augment_id(id: &str) -> &str {
+    RENAMED_AUGMENTS.iter().find(|(site, _)| *site == id).map_or(id, |(_, riot)| riot)
+}
+
 fn parse_augments(raw: &str) -> Result<Vec<SourceEntry>, String> {
     #[derive(Deserialize)]
     struct Root {
@@ -125,9 +146,10 @@ fn parse_augments(raw: &str) -> Result<Vec<SourceEntry>, String> {
     let mut by_id: HashMap<String, SourceEntry> = HashMap::new();
     for list in &lists {
         for (id, tier) in list.rows() {
+            let id = riot_augment_id(id);
             let entry = by_id
-                .entry(id.clone())
-                .or_insert_with(|| SourceEntry { id: id.clone(), ..Default::default() });
+                .entry(id.to_string())
+                .or_insert_with(|| SourceEntry { id: id.to_string(), ..Default::default() });
             match list.stage.as_str() {
                 "All" => entry.tier = tier.clone(),
                 "2-1" => entry.stage_2_1 = Some(tier.clone()),

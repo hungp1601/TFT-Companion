@@ -163,7 +163,9 @@ pub fn rank_augments(conn: &Connection, rows: &mut [MetaAugmentRow]) {
 }
 
 /// Same ranking for the in-game augment cards, plus the per-stage tiers a source publishes.
+/// Rows the picked source rates carry its id in `source`, see [`picked_stage_tier`].
 pub fn rank_augment_tiers(conn: &Connection, tiers: &mut HashMap<String, AugmentTierEntry>) {
+    let picked = selected_source(conn);
     for (id, found) in picked_entries(conn, TierSection::Augments).unwrap_or_default() {
         let row = tiers.entry(id.clone()).or_insert_with(|| AugmentTierEntry {
             api_name: id,
@@ -176,9 +178,22 @@ pub fn rank_augment_tiers(conn: &Connection, tiers: &mut HashMap<String, Augment
             source: String::new(),
         });
         row.tier = found.tier;
-        row.stage_2_1 = found.stage_2_1.or(row.stage_2_1.take());
-        row.stage_3_2 = found.stage_3_2.or(row.stage_3_2.take());
-        row.stage_4_2 = found.stage_4_2.or(row.stage_4_2.take());
+        row.stage_2_1 = found.stage_2_1;
+        row.stage_3_2 = found.stage_3_2;
+        row.stage_4_2 = found.stage_4_2;
+        row.source = picked.into();
+    }
+}
+
+/// The picked source's tier for an augment offered on `stage`. `None` when it has none, and for
+/// rows it does not rate: their stage tiers are only the app's starter list.
+pub fn picked_stage_tier<'a>(row: &'a AugmentTierEntry, stage: &str) -> Option<&'a str> {
+    platform(&row.source)?;
+    match stage {
+        "2-1" => row.stage_2_1.as_deref(),
+        "3-2" => row.stage_3_2.as_deref(),
+        "4-2" => row.stage_4_2.as_deref(),
+        _ => None,
     }
 }
 

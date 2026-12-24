@@ -371,7 +371,7 @@ private func armoryBandGeometry(armoryHeaderY: Double?) -> (CropBox, Double) {
     return (CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH), badgeY)
 }
 
-private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
+private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, carefulHeader: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
     let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
 
@@ -401,7 +401,19 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     // 1. Check top Augment header using 2-stage gate (.fast first in background, .accurate confirmation if needed)
     if !headerMatched, let hImg = topHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipTop(topHash)) {
-        let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, languages: languages, fastGate: fastGate)
+        var (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, languages: languages, fastGate: fastGate)
+        var readBox = topHeaderBox
+        // `.fast` misses about a third of real "Chọn Một" headers, which showed the cards late and
+        // closed them mid-choice. When an offer is due, look again closely, just around the header.
+        if !matched && fastGate && carefulHeader {
+            let closeBox = CropBox(x: 0.38, y: max(0.02, 0.12 + yOffset), w: 0.24, h: 0.14)
+            if let closeImg = cropUiCentered(image, box: closeBox) {
+                let close = recognizeHeaderWithMidY(in: closeImg, languages: languages, fast: false)
+                if looksLikeAugmentHeader(close.0) {
+                    (txt, midYInCrop, matched, readBox) = (close.0, close.2, true, closeBox)
+                }
+            }
+        }
         HeaderRegionSkipCache.shared.recordTop(topHash, matched: matched)
         if matched {
             headerText = txt
@@ -411,7 +423,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
                 let imgH = max(1.0, Double(image.height))
                 let uiH = min(imgH, imgW * (9.0 / 16.0))
                 let uiTop = (imgH - uiH) * 0.5
-                let frameHeaderY = topHeaderBox.y + relY * topHeaderBox.h
+                let frameHeaderY = readBox.y + relY * readBox.h
                 headerFullNormY = (uiTop + frameHeaderY * uiH) / imgH
             }
         }
@@ -523,6 +535,7 @@ public func hexforge_scan_augments(
     _ windowId: UInt32,
     _ yOffset: Double,
     _ fastGate: Bool,
+    _ carefulHeader: Bool,
     _ prevHashC: UnsafePointer<CChar>?,
     _ langC: UnsafePointer<CChar>?
 ) -> UnsafeMutablePointer<CChar>? {
@@ -537,7 +550,7 @@ public func hexforge_scan_augments(
         guard let img = loadImageFromFile(path) else {
             return encodeOutput(ScanOutput(ok: false, error: "Could not load image at \(path)", is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0))
         }
-        return encodeOutput(scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime))
+        return encodeOutput(scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime))
     }
 
     if #available(macOS 14.0, *) {
@@ -555,7 +568,7 @@ public func hexforge_scan_augments(
                 let frameAge: TimeInterval = prevHash == nil ? 0.06 : 0.12
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate, maxFrameAge: frameAge, allowDisplayFallback: !fastGate)
                 guard let scanned = await Ocr.run(on: Ocr.augmentQueue, since: startTime, {
-                    scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, prevHash: prevHash, startTime: startTime)
+                    scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime)
                 }) else { return }
                 res = scanned
             } catch {

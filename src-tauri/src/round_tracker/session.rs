@@ -37,6 +37,29 @@ pub fn stage_context() -> Option<StageContext> {
     })
 }
 
+/// The round an augment choice on screen now belongs to; `None` before a round has been read.
+pub fn augment_offer_stage() -> Option<String> {
+    let guard = ACTIVE_STATE.lock().ok()?;
+    guard.as_ref()?.last_stage.as_deref().map(|s| super::augment::offer_stage_for(s).to_string())
+}
+
+/// An augment choice is about to open, or is open and not picked yet.
+pub fn expects_augment_offer() -> bool {
+    ACTIVE_STATE.lock().is_ok_and(|guard| guard.as_ref().is_some_and(awaits_augment))
+}
+
+pub(super) fn awaits_augment(st: &ActiveTrackerState) -> bool {
+    let Some(last) = st.last_stage.as_deref() else { return false };
+    if !matches!(last, "1-4" | "2-1" | "3-1" | "3-2" | "4-1" | "4-2") {
+        return false;
+    }
+    let offer = super::augment::offer_stage_for(last);
+    // Closing the cards to look at the board also finalizes, but without a pick.
+    !st.last_finalized_augment
+        .as_ref()
+        .is_some_and(|(stage, choice)| stage == offer && choice.picked_api_name.is_some())
+}
+
 /// What one tick needs to know about the open session.
 pub(super) struct SessionInfo {
     pub(super) id: String,

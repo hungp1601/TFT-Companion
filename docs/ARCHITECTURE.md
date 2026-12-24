@@ -79,7 +79,7 @@ flowchart TB
 | `commands.rs` | 32 `#[tauri::command]` handlers covering Riot Account/Match/League APIs, overlay control, meta data queries, OCR trigger/calibration, and GDPR deletion |
 | `overlay.rs` | Converts macOS `NSWindow` to non-activating `NSPanel` (`level=1000`, `FullScreenAuxiliary`, `CanJoinAllSpaces`), manages `ActivationPolicy::Accessory`, hit-test click-through loop, and dynamic keyboard focus for overlay search inputs |
 | `process_watcher.rs` | Detects TFT process & window geometry via `NSWorkspace` + `CGWindowList`; emits `tft-attached` / `tft-detached` |
-| `augment_scanner.rs` | Adaptive background OCR loop (`400 ms` in game / `180 ms` when cards open), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
+| `augment_scanner.rs` | Adaptive background OCR loop (`400 ms` in game / `180 ms` when cards are open or an augment is due), calls Swift Vision via C FFI, matches Augment & Item Armory names with `strsim`, enriches with Tier (`S–D`), Stage ratings (`2-1 / 3-2 / 4-2`), related comps, and popular units |
 | `meta_data.rs` | Fetches and parses MetaTFT Comps/Items/Augment Tiers + Data Dragon (EN & VI), stores in SQLite and maintains an in-memory `RwLock` snapshot cache |
 | `api.rs` | Rate-limited Riot API client supporting 3 runtime modes: `Mock` (offline), `Direct` (`.env` `RGAPI_KEY`), and `Proxy` (`RIOT_PROXY_URL`) |
 | `db.rs` | SQLite initialization (WAL pragma), schema migrations, player/match/meta tables, and cascade GDPR wipe |
@@ -131,7 +131,7 @@ sequenceDiagram
     TFT->>PW: Visible and focused again
     PW->>OV: Restore HUD at current bounds
 
-    loop Every 400ms (180ms when cards shown)
+    loop Every 400ms (180ms when cards shown or an augment is due)
         OCR->>TFT: ScreenCaptureKit frame + header hash check
         alt Header unchanged
             OCR-->>OCR: Skip OCR (fast-gate)

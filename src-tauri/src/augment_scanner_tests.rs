@@ -20,8 +20,12 @@ fn polls_game_on_schedule_and_skips_only_negative_headers() {
     for unchanged in [false, true] {
         scan.skipped_unchanged = unchanged;
         assert_eq!(
-            next_poll(&scan, Duration::from_millis(80)),
+            next_poll(&scan, Duration::from_millis(80), false),
             (Duration::from_millis(320), Some("abc"))
+        );
+        assert_eq!(
+            next_poll(&scan, Duration::from_millis(80), true),
+            (Duration::from_millis(100), Some("abc"))
         );
     }
 }
@@ -31,10 +35,10 @@ fn retries_an_empty_choice_band_even_with_an_unchanged_header() {
     let mut scan = frame();
     scan.is_augment_screen = true;
     assert_eq!(
-        next_poll(&scan, Duration::from_millis(30)),
+        next_poll(&scan, Duration::from_millis(30), false),
         (Duration::from_millis(150), None)
     );
-    assert_eq!(next_poll(&scan, Duration::from_secs(1)), (Duration::from_millis(50), None));
+    assert_eq!(next_poll(&scan, Duration::from_secs(1), false), (Duration::from_millis(50), None));
 }
 
 fn slot(index: usize, text: &str, api: Option<&str>) -> DetectedAugmentSlot {
@@ -207,7 +211,7 @@ fn real_captures_misread_header_keeps_cards_and_pick_closes_them() {
     let board_img = img("tests/fixtures/augment_scan/board-after-pick.jpg");
 
     let scan = |path: &str| -> AugmentScanPayload {
-        let out = scan_in_process(Some(path), 0, 0.0, true, None, Some("vi")).expect("scan");
+        let out = scan_in_process(Some(path), 0, 0.0, true, false, None, Some("vi")).expect("scan");
         let mut p = frame();
         p.ok = out.ok;
         p.error = out.error;
@@ -259,5 +263,163 @@ fn real_captures_misread_header_keeps_cards_and_pick_closes_them() {
 fn capture_failure_backs_off_and_drops_stale_hash() {
     let mut scan = frame();
     scan.ok = false;
-    assert_eq!(next_poll(&scan, Duration::ZERO), (IDLE_DELAY, None));
+    assert_eq!(next_poll(&scan, Duration::ZERO, true), (IDLE_DELAY, None));
+}
+
+#[test]
+fn new_tiers_for_the_same_cards_refresh_them_once() {
+    let before = offer(&["DA_A", "DA_B", "DA_C"]);
+    let mut after = before.clone();
+    after.slots[1].tier = "S".into();
+    let actions = replay(vec![before.clone(), before, after.clone(), after, board(), board()]);
+    let kinds: Vec<_> = actions.iter().map(|(_, a)| a).collect();
+    assert!(
+        matches!(kinds[..], [CardAction::Show, CardAction::Retier, CardAction::Recheck, CardAction::Close { .. }]),
+        "{actions:?}"
+    );
+}
+
+#[test]
+fn a_card_shows_the_tier_of_the_round_it_is_offered_on() {
+    use crate::meta_data::{
+        save_augments_dict, save_augment_tiers, save_payload, AugmentTierEntry,
+        SourceEntry, SourcePayload, TierSection, META_SOURCE_KEY,
+    };
+    let conn = crate::db::init_database(":memory:").unwrap();
+    let dict = |api: &str, name: &str| AugmentDictEntry {
+        api_name: api.into(),
+        name_en: name.into(),
+        name_vi: name.into(),
+        desc_en: String::new(),
+        desc_vi: String::new(),
+        icon: String::new(),
+        tier_type: String::new(),
+    };
+    let entries = [dict("DA_Loan", "Advanced Loan"), dict("DA_LoanPlus", "Advanced Loan+"), dict("DA_Star", "Star Power")];
+    save_augments_dict(&conn, &entries).unwrap();
+    // Not rated by the source: its stage tiers are the app's starter list, never shown as the source's.
+    save_augment_tiers(&conn, &[AugmentTierEntry {
+        api_name: "DA_Star".into(),
+        tier: "B".into(),
+        stage_2_1: Some("S".into()),
+        stage_3_2: None,
+        stage_4_2: None,
+        category: String::new(),
+        notes: String::new(),
+        source: "metatft-curated".into(),
+    }])
+    .unwrap();
+    let rated = |id: &str, s21: Option<&str>, s32: Option<&str>| SourceEntry {
+        id: id.into(),
+        tier: "A".into(),
+        stage_2_1: s21.map(str::to_owned),
+        stage_3_2: s32.map(str::to_owned),
+        stage_4_2: None,
+    };
+    let payload = SourcePayload {
+        entries: vec![rated("DA_Loan", Some("S"), None), rated("DA_LoanPlus", None, Some("C"))],
+        ..Default::default()
+    };
+    save_payload(&conn, "tftacademy", TierSection::Augments, 19, &payload).unwrap();
+
+    // Built directly: the shared cache belongs to whichever test runs at the same time.
+    let snapshot = |source: &str| {
+        crate::db::set_setting(&conn, META_SOURCE_KEY, source).unwrap();
+        MetaCacheSnapshot {
+            dict: entries
+                .iter()
+                .map(|e| crate::meta_data::CachedAugmentEntry {
+                    entry: e.clone(),
+                    norm_vi: crate::meta_data::normalize_for_match(&e.name_vi),
+                    norm_en: crate::meta_data::normalize_for_match(&e.name_en),
+                })
+                .collect(),
+            tiers: crate::meta_data::load_augment_tiers_map(&conn).unwrap(),
+            comps: vec![],
+            items: vec![],
+        }
+    };
+    let academy = snapshot("tftacademy");
+    let tier = |i: usize, stage: &str, cache: &MetaCacheSnapshot| stage_tier(&entries[i], stage, cache);
+    assert_eq!(tier(0, "2-1", &academy).as_deref(), Some("S"));
+    // OCR cannot tell the 3-2 version from the 2-1 one: both read "Advanced Loan".
+    assert_eq!(tier(0, "3-2", &academy).as_deref(), Some("C"));
+    assert_eq!(tier(0, "4-2", &academy), None);
+    assert_eq!(tier(2, "2-1", &academy), None);
+    assert_eq!(tier(0, "2-1", &snapshot("metatft")), None);
+}
+
+/// 3-2 in a real match: the first scan caught the titles fading in and read "Hộp Mù II" as "Hộp Mù".
+#[test]
+fn a_card_misread_while_fading_in_never_reaches_the_history() {
+    let mut offers = OfferConfirmer::default();
+    let mut recorded = |apis: &[&str]| {
+        offers.on_frame(&offer(apis)).map(|p| p.slots.into_iter().filter_map(|s| s.matched_api_name).collect::<Vec<_>>())
+    };
+    assert_eq!(recorded(&["DA_A", "DA_Misread", "DA_C"]), None);
+    assert_eq!(recorded(&["DA_A", "DA_B", "DA_C"]), Some(vec!["DA_A".into(), "DA_C".into()]));
+    assert_eq!(recorded(&["DA_A", "DA_B", "DA_C"]), Some(vec!["DA_A".into(), "DA_B".into(), "DA_C".into()]));
+    assert_eq!(recorded(&["DA_A", "DA_B", "DA_C"]), None);
+    // A reroll is recorded as soon as it is read twice.
+    assert_eq!(recorded(&["DA_New", "DA_B", "DA_C"]), Some(vec!["DA_B".into(), "DA_C".into()]));
+    assert_eq!(recorded(&["DA_New", "DA_B", "DA_C"]).unwrap()[0], "DA_New");
+
+    // Three rough matches in a row are still not trusted.
+    let mut offers = OfferConfirmer::default();
+    let mut faint = offer(&["DA_A", "DA_Misread", "DA_C"]);
+    faint.slots[1].match_score = 0.9;
+    let seen: Vec<_> = (0..4).map(|_| offers.on_frame(&faint).map_or(0, |p| p.slots.len())).collect();
+    assert_eq!(seen, [0, 2, 0, 3]);
+}
+
+/// Real scan: a player name, read right of the three cards.
+#[test]
+fn a_player_name_beside_three_cards_is_not_a_fourth_card() {
+    let mut slots = offer(&["DA_A", "DA_B", "DA_C"]).slots;
+    slots.push(slot(3, "Người Lạ 01", None));
+    drop_stray_text(&mut slots);
+    assert_eq!(slots.len(), 3);
+    // With a real card still unread, nothing tells it from stray text.
+    slots[1].matched_api_name = None;
+    drop_stray_text(&mut slots);
+    assert_eq!(slots.len(), 3);
+}
+
+/// Raw titles from real matches.
+#[test]
+fn augment_titles_match_by_the_whole_name() {
+    use crate::meta_data::{normalize_for_match, CachedAugmentEntry};
+    let dict: Vec<_> = [
+        ("DA_Replication", "Nhân Bản"),
+        ("DA_SoloShield", "Khiên Đơn Đấu"),
+        ("DA_Blindfold", "NHẮM MẮT CHƠI BỪA"),
+        ("DA_Pentakill", "Pentakill Nhạc Hội Muôn Màu"),
+        ("DA_IonicSpark", "Ionic Spark Nhạc Hội Muôn Màu"),
+        ("DA_Shopper", "Tín Đồ Mua Sắm"),
+        ("DA_Streak", "Tích Chuỗi Nhanh"),
+    ]
+    .map(|(api, name)| CachedAugmentEntry {
+        entry: AugmentDictEntry {
+            api_name: api.into(),
+            name_en: String::new(),
+            name_vi: name.into(),
+            desc_en: String::new(),
+            desc_vi: String::new(),
+            icon: String::new(),
+            tier_type: String::new(),
+        },
+        norm_vi: normalize_for_match(name),
+        norm_en: String::new(),
+    })
+    .into();
+    let read = |raw: &str| match_augment_cached(raw, &dict).map(|(e, _)| e.api_name.as_str());
+    for junk in ["Nhận 21 Vàng", "in Do.", "Nhac Bát Ou", "Người Lạ 01"] {
+        assert_eq!(read(junk), None, "{junk}");
+    }
+    assert_eq!(read("Nhạc Hi Muôn Màu Pentakill:"), Some("DA_Pentakill"));
+    assert_eq!(read("Nhạc Hội Muôn Màu lonic Spark"), Some("DA_IonicSpark"));
+    assert_eq!(read("Pentakill Nhạc Hội Muôn Màu+"), Some("DA_Pentakill"));
+    assert_eq!(read("Nhần Bản"), Some("DA_Replication"));
+    assert_eq!(read("Đò Mua S"), Some("DA_Shopper"));
+    assert_eq!(read("lịch Chuôi Nh"), Some("DA_Streak"));
 }
