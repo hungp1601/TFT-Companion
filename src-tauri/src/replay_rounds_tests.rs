@@ -19,7 +19,7 @@ fn assert_found(rounds: &[ReplayRound]) {
 #[test]
 fn finds_every_round_start() {
     let mut last = 0.0;
-    let rounds = find_rounds(330.0, shown, |p| {
+    let rounds = find_rounds(330.0, &mut [shown, shown], |p| {
         assert!(p >= last && p <= 1.0);
         last = p;
     });
@@ -28,33 +28,42 @@ fn finds_every_round_start() {
 }
 
 #[test]
+fn does_not_read_inside_a_round() {
+    // One round for 20 minutes: 240 steps
+    let reads = AtomicUsize::new(0);
+    let read = |_| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        Some("2-1".to_string())
+    };
+    assert_eq!(find_rounds(1200.0, &mut [read], |_| {}).len(), 1);
+    assert!(reads.into_inner() <= 61);
+}
+
+#[test]
 fn ignores_misread_frames() {
-    let rounds = find_rounds(
-        330.0,
-        |at| match at as i64 {
-            85 => Some("7-2".into()),  // far ahead, then back
-            275 => Some("1-2".into()), // behind
-            290 => Some("9-9".into()), // no such round
-            325 => Some("8-1".into()), // the last frame: nothing after it proves it wrong
-            200..=210 => None,
-            _ => shown(at),
-        },
-        |_| {},
-    );
+    let read = |at: f64| match at as i64 {
+        80 => Some("7-2".into()),  // far ahead, then back
+        280 => Some("1-2".into()), // behind
+        320 => Some("9-9".into()), // no such round
+        325 => Some("8-1".into()), // the last frame: nothing after it proves it wrong
+        200..=210 => None,
+        _ => shown(at),
+    };
+    let rounds = find_rounds(330.0, &mut [read, read], |_| {});
     assert_found(&rounds);
 }
 
 #[test]
 fn a_round_whose_start_is_unreadable_begins_at_its_first_reading() {
-    let rounds = find_rounds(330.0, |at| if (171.0..184.0).contains(&at) { None } else { shown(at) }, |_| {});
+    let rounds = find_rounds(330.0, &mut [|at| if (171.0..184.0).contains(&at) { None } else { shown(at) }], |_| {});
     let start = rounds.iter().find(|r| r.stage == "2-1").unwrap().at_ms;
     assert!((184_000..=184_500).contains(&start), "{start}");
 }
 
 #[test]
 fn a_video_without_a_match_has_no_rounds() {
-    assert!(find_rounds(60.0, |_| None, |_| {}).is_empty());
-    assert!(find_rounds(0.0, |_| None, |_| {}).is_empty());
+    assert!(find_rounds(60.0, &mut [|_| None], |_| {}).is_empty());
+    assert!(find_rounds(0.0, &mut [|_| None], |_| {}).is_empty());
 }
 
 #[test]
