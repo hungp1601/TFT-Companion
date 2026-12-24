@@ -14,7 +14,31 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.5.2 (Latest)
+## What's New in v1.5.3 (Latest)
+
+- **Augment tiers show up sooner (macOS)**: about 0.2 seconds after the names can be read, instead of up to 2 to 3 seconds when the "Choose One" title was missed. Cards also stop closing and reopening while you choose. Measured on one recorded match.
+- **TFT Academy tiers follow the round**: on 2-1, 3-2 and 4-2 the overlay shows the tier for that round, and for the right version of augments that share a name ("+" and "++").
+- **Fixes**:
+  - Switching between MetaTFT and TFT Academy updates the augment cards already on screen.
+  - Blind Box, Strange Duet, Keeping Tempo, Bundle o' Shrooms II and Knowledge Download now use TFT Academy's tier. Sync the data once after updating.
+  - A player's name on the board no longer shows as a fourth "?" card.
+  - Unclear text is no longer matched to an unrelated augment, and Prismatic Tour augments are recognized in either word order.
+  - Augments misread while their cards fade in are no longer saved in the round history.
+
+### Ghi chú phát hành v1.5.3 (VI)
+
+- **Tier lõi hiện nhanh hơn (macOS)**: khoảng 0,2 giây sau khi đọc được tên lõi, thay vì có lúc tới 2–3 giây khi app bỏ sót tiêu đề "Chọn Một". Thẻ cũng không còn tự tắt rồi hiện lại khi bạn đang chọn. Đo trên một trận đã ghi hình.
+- **Tier TFT Academy theo đúng vòng**: ở 2-1, 3-2 và 4-2, overlay hiện tier của vòng đó, và đúng phiên bản với các lõi trùng tên (bản "+" và "++").
+- **Sửa lỗi**:
+  - Đổi giữa MetaTFT và TFT Academy sẽ cập nhật luôn các thẻ lõi đang hiện.
+  - Hộp Mù, Song Ca Kỳ Lạ, Giữ Nhịp, Bó Nấm II và Tải Xuống Tri Thức giờ dùng tier của TFT Academy. Hãy đồng bộ dữ liệu một lần sau khi cập nhật.
+  - Tên người chơi trên bàn đấu không còn hiện thành thẻ "?" thứ tư.
+  - Chữ không rõ không còn bị nhận thành một lõi khác, và nhóm lõi Nhạc Hội Muôn Màu được nhận ra dù tên viết theo thứ tự nào.
+  - Lõi bị đọc nhầm lúc thẻ đang hiện dần không còn bị lưu vào lịch sử vòng đấu.
+
+---
+
+## What's New in v1.5.2
 
 - **Choose who ranks comps, items and augments**: MetaTFT statistics (default) or TFT Academy's tier lists. The picker in the header applies to every ranking, the overlay and team builder scores. Average placement and games always come from MetaTFT.
 - **Team Builder suggests stronger boards**:
