@@ -14,7 +14,25 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.5.0 (Latest)
+## What's New in v1.5.1 (Latest)
+
+- **Finding rounds in a video is about 4 times faster (macOS)**: 12 seconds instead of 51 for a 32-minute match on an Apple M4.
+- **Fixes**:
+  - Rounds tracked on one account no longer show in another account's matches, or in a different match played around the same time.
+  - A recorded video no longer shows in another account's match when the round tracker knows who played it.
+  - Switching accounts while TFT is in its menu no longer files the next match under the previous account.
+
+### Ghi chú phát hành v1.5.1 (VI)
+
+- **Tìm round trong video nhanh hơn khoảng 4 lần (macOS)**: trận 32 phút mất 12 giây thay vì 51 giây trên Apple M4.
+- **Sửa lỗi**:
+  - Round của tài khoản này không còn hiện trong trận của tài khoản khác, hoặc trong một trận khác chơi gần giờ đó.
+  - Video đã ghi không còn hiện trong trận của tài khoản khác khi Round Tracker biết ai đã chơi trận đó.
+  - Đổi tài khoản lúc TFT đang ở menu không còn làm trận tiếp theo bị ghi vào tài khoản cũ.
+
+---
+
+## What's New in v1.5.0
 
 - **Watch your recorded matches inside the app (macOS)**:
   - A recorded match now has a **Video** tab in its details, in your match history. **Settings** still lists every video; picking one opens the match it belongs to.
