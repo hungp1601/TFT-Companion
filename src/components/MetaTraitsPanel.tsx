@@ -232,7 +232,7 @@ export function MetaTraitsPanel() {
             { value: "play", label: t("traits.sortPlay"), icon: <IconUsers size={14} /> },
           ]}
         />
-        <MetaSampleFilter />
+        <MetaSampleFilter section="traits" />
         <button
           type="button"
           className={`hex-filter-pill ${minPlay ? "active" : ""}`}

@@ -2,6 +2,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+use super::sources::{rank_augment_tiers, rank_augments, rank_comps, rank_items};
 use super::{AugmentDictEntry, AugmentTierEntry, MetaComp, MetaItem};
 
 pub fn save_meta_items(conn: &Connection, items: &[MetaItem]) -> Result<(), rusqlite::Error> {
@@ -35,10 +36,9 @@ pub fn load_meta_items(conn: &Connection, limit: usize) -> Result<Vec<MetaItem>,
     let mut stmt = conn.prepare(
         "SELECT item_name, name_en, name_vi, tier, item_type, avg_placement, win_rate, top4_rate, frequency, popular_units_json
          FROM meta_items
-         ORDER BY avg_placement ASC
-         LIMIT ?1",
+         ORDER BY avg_placement ASC",
     )?;
-    let rows = stmt.query_map(params![limit as i64], |row| {
+    let rows = stmt.query_map([], |row| {
         let units_str: String = row.get(9)?;
         Ok(MetaItem {
             item_name: row.get(0)?,
@@ -53,7 +53,10 @@ pub fn load_meta_items(conn: &Connection, limit: usize) -> Result<Vec<MetaItem>,
             popular_units: serde_json::from_str(&units_str).unwrap_or_default(),
         })
     })?;
-    rows.collect()
+    let mut items = rows.collect::<Result<Vec<_>, _>>()?;
+    rank_items(conn, &mut items);
+    items.truncate(limit);
+    Ok(items)
 }
 
 pub fn save_meta_comps(conn: &Connection, comps: &[MetaComp]) -> Result<(), rusqlite::Error> {
@@ -83,11 +86,9 @@ pub fn save_meta_comps(conn: &Connection, comps: &[MetaComp]) -> Result<(), rusq
 pub fn load_meta_comps(conn: &Connection, limit: usize) -> Result<Vec<MetaComp>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT cluster_id, name, tft_set, units_json, traits_json, builds_json, avg_placement, pick_count, levelling
-         FROM meta_comps
-         ORDER BY avg_placement ASC
-         LIMIT ?1",
+         FROM meta_comps",
     )?;
-    let rows = stmt.query_map(params![limit as i64], |row| {
+    let rows = stmt.query_map([], |row| {
         let units_str: String = row.get(3)?;
         let traits_str: String = row.get(4)?;
         let builds_str: String = row.get(5)?;
@@ -101,9 +102,13 @@ pub fn load_meta_comps(conn: &Connection, limit: usize) -> Result<Vec<MetaComp>,
             avg_placement: row.get(6)?,
             pick_count: row.get(7)?,
             levelling: row.get(8)?,
+            rank_avg: None,
         })
     })?;
-    rows.collect()
+    let mut comps = rows.collect::<Result<Vec<_>, _>>()?;
+    rank_comps(conn, &mut comps);
+    comps.truncate(limit);
+    Ok(comps)
 }
 
 pub fn save_augments_dict(conn: &Connection, entries: &[AugmentDictEntry]) -> Result<(), rusqlite::Error> {
@@ -135,20 +140,10 @@ pub struct MetaAugmentRow {
 pub fn load_meta_augments(conn: &Connection) -> Result<Vec<MetaAugmentRow>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT d.api_name, d.name_en, d.name_vi, d.icon, d.tier_type,
-                COALESCE(t.tier, 'B') AS tier,
+                COALESCE(t.tier, '') AS tier,
                 COALESCE(t.category, '') AS category
          FROM augments_dict d
-         LEFT JOIN augment_tiers t ON d.api_name = t.api_name
-         ORDER BY
-           CASE COALESCE(t.tier, 'B')
-             WHEN 'S' THEN 0
-             WHEN 'A' THEN 1
-             WHEN 'B' THEN 2
-             WHEN 'C' THEN 3
-             WHEN 'D' THEN 4
-             ELSE 5
-           END ASC,
-           d.name_en ASC",
+         LEFT JOIN augment_tiers t ON d.api_name = t.api_name",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(MetaAugmentRow {
@@ -161,7 +156,9 @@ pub fn load_meta_augments(conn: &Connection) -> Result<Vec<MetaAugmentRow>, rusq
             category: row.get(6)?,
         })
     })?;
-    rows.collect()
+    let mut augments = rows.collect::<Result<Vec<_>, _>>()?;
+    rank_augments(conn, &mut augments);
+    Ok(augments)
 }
 
 pub fn load_augments_dict(conn: &Connection) -> Result<Vec<AugmentDictEntry>, rusqlite::Error> {
@@ -234,6 +231,7 @@ pub fn load_augment_tiers_map(conn: &Connection) -> Result<HashMap<String, Augme
     for r in rows.flatten() {
         map.insert(r.api_name.clone(), r);
     }
+    rank_augment_tiers(conn, &mut map);
     Ok(map)
 }
 

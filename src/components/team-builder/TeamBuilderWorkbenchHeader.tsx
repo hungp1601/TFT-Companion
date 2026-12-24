@@ -1,6 +1,8 @@
 import type { PointerEventHandler } from "react";
 import { TRAIT_LADDER_MILESTONES } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
+import { StarsHitToggle } from "./StarsHitToggle";
+import { MetaSourcePicker } from "../meta-comps/MetaSourcePicker";
 import type { BuilderMode } from "../../utils/teamBuilderSolver";
 import {
   IconCollab,
@@ -206,6 +208,8 @@ export function TeamBuilderActionBar({
         )}
 
         <div className="tb-rail-solve-row tb-build-actions">
+          <StarsHitToggle level={level} />
+          {overlayMode && <MetaSourcePicker />}
           <button
             type="button"
             className="tb-btn tb-btn-ghost"

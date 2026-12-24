@@ -28,6 +28,7 @@ import { FlexEmblemWorkbench } from "./team-builder/FlexEmblemWorkbench";
 import { TeamBuilderCollabPicker } from "./team-builder/TeamBuilderCollabPicker";
 import { TeamBuilderAdvancedFilters } from "./team-builder/TeamBuilderAdvancedFilters";
 import { TeamBuilderResults } from "./team-builder/TeamBuilderResults";
+import { useScoredDataset } from "./team-builder/useScoringComps";
 import { useTeamBuilderSync } from "./team-builder/useTeamBuilderSync";
 import { useTeamBuilderCapture } from "./team-builder/useTeamBuilderCapture";
 import { solverInputKey, useTeamBuilderSolve } from "./team-builder/useTeamBuilderSolve";
@@ -49,7 +50,8 @@ export function TeamBuilderPanel({
 }) {
   const { t, locale } = useI18n();
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
-  const [dataset, setDataset] = useState<TeamBuilderDataset | null>(null);
+  const [baseDataset, setDataset] = useState<TeamBuilderDataset | null>(null);
+  const { dataset, metaComps, metaSource } = useScoredDataset(baseDataset);
   const [loadError, setLoadError] = useState<string | null>(null);
   const lastSeenClipRef = useRef<string>("");
   const lastSelfCopiedRef = useRef<string>("");
@@ -240,6 +242,7 @@ export function TeamBuilderPanel({
     emblemTraitIds,
     costBounds,
     maxResults: 12,
+    metaSource,
     ...overrides,
   });
 
@@ -529,6 +532,7 @@ export function TeamBuilderPanel({
       {flexActive ? (
         <FlexEmblemWorkbench
           dataset={dataset}
+          metaComps={metaComps}
           overlayMode={overlayMode}
           enabledModes={enabledModes}
           onSwitchMode={handleSwitchWorkspace}

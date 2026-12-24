@@ -98,7 +98,7 @@ export function builderScore(ds: TeamBuilderDataset, unitIds: string[], over: Pa
   const input = builderInput(over);
   const { ctx, traitIndexMap } = createFastEvalCtx(ds, input, unitIds.length, input.costBounds, false);
   const board = unitIds.map((id) =>
-    compileFastUnit(ds.championById[id], traitIndexMap, input, new Set(), new Set())
+    compileFastUnit(ds.championById[id], traitIndexMap, input, new Set(), new Set(), ctx)
   );
   const ev = evaluateBoardFast(board, ctx);
   const team = buildSolvedTeam(

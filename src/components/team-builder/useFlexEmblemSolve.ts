@@ -9,7 +9,6 @@ import {
   type FlexResult,
 } from "../../utils/flexEmblemSolver";
 import type { FlexWorkerRequest, FlexWorkerResponse } from "../../workers/flexEmblem.worker";
-import { invokeCmd, type MetaComp } from "../meta-comps/metaCompsUtils";
 
 const CACHE_LIMIT = 24;
 
@@ -26,8 +25,12 @@ function createWorker(): Worker | null {
  * with results cached per input. Pass `null` until the user asks for a solve; passing it
  * again clears the results. A newer request supersedes the running one inside the worker.
  */
-export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: FlexInput | null) {
-  const [metaComps, setMetaComps] = useState<FlexMetaComp[] | null>(null);
+export function useFlexEmblemSolve(
+  dataset: TeamBuilderDataset | null,
+  /** `null` while loading: solving waits for them so the first open is not solved twice. */
+  metaComps: FlexMetaComp[] | null,
+  input: FlexInput | null
+) {
   const [results, setResults] = useState<FlexResult[] | null>(null);
   const [solving, setSolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,30 +39,6 @@ export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: Fl
   const reqIdRef = useRef(0);
   const cacheRef = useRef(new Map<string, FlexResult[]>());
   const pendingKeyRef = useRef<string | null>(null);
-
-  // Meta comps load once; solving waits for them so the first open is not solved twice.
-  useEffect(() => {
-    if (metaComps !== null) return;
-    let alive = true;
-    invokeCmd<MetaComp[]>("get_meta_comps", { limit: 100 })
-      .then((c) => {
-        if (!alive) return;
-        setMetaComps(
-          (c ?? []).map(({ cluster_id, name, units, avg_placement }) => ({
-            cluster_id,
-            name,
-            units,
-            avg_placement,
-          }))
-        );
-      })
-      .catch(() => {
-        if (alive) setMetaComps([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [metaComps]);
 
   // One worker per dataset + meta snapshot.
   useEffect(() => {
@@ -141,5 +120,5 @@ export function useFlexEmblemSolve(dataset: TeamBuilderDataset | null, input: Fl
 
   // A submitted solve waiting on meta comps is still "solving" for the UI.
   const waiting = input !== null && metaComps === null;
-  return { results, solving: solving || waiting, error, metaComps };
+  return { results, solving: solving || waiting, error };
 }

@@ -1,0 +1,47 @@
+{
+  "default": "metatft",
+  "platforms": [
+    {
+      "id": "metatft",
+      "name": "MetaTFT",
+      "url": "https://www.metatft.com/comps",
+      "logo": "/sources/metatft.png",
+      "enabled": true,
+      "teamBuilder": true,
+      "sections": {
+        "comps": {
+          "enabled": true,
+          "filters": { "tier": true, "playstyle": true, "situational": true, "sort": true, "rank": true, "days": true }
+        },
+        "items": {
+          "enabled": true,
+          "filters": { "type": true, "components": true, "rank": true, "days": true }
+        },
+        "augments": { "enabled": true, "filters": { "tier": true } },
+        "units": { "enabled": true, "filters": { "rank": true, "days": true } },
+        "traits": { "enabled": true, "filters": { "rank": true, "days": true } }
+      }
+    },
+    {
+      "id": "tftacademy",
+      "name": "TFT Academy",
+      "url": "https://tftacademy.com/tierlist/comps",
+      "logo": "/sources/tftacademy.png",
+      "enabled": true,
+      "teamBuilder": true,
+      "sections": {
+        "comps": {
+          "enabled": true,
+          "filters": { "tier": true, "playstyle": true, "situational": true, "sort": true, "rank": false, "days": false }
+        },
+        "items": {
+          "enabled": true,
+          "filters": { "type": true, "components": true, "rank": false, "days": false }
+        },
+        "augments": { "enabled": true, "filters": { "tier": true } },
+        "units": { "enabled": false, "filters": {} },
+        "traits": { "enabled": false, "filters": {} }
+      }
+    }
+  ]
+}

@@ -9,6 +9,7 @@ use super::parsers::{
     parse_metatft_augment_tiers_json, parse_metatft_comps_with_cluster_id,
     parse_metatft_items_json, latest_metatft_patch,
 };
+use super::sources::{fetch_sources, save_sources, sources_missing};
 use super::storage::{save_augment_tiers, save_augments_dict, save_meta_comps, save_meta_items};
 use super::{AugmentDictEntry, MetaComp, MetaSampleFilter, SyncMetaResult};
 
@@ -84,8 +85,9 @@ async fn fetch_item_popular_units(client: &reqwest::Client, item_name: &str, sam
 }
 
 /// Fetch MetaTFT comps_data, MetaTFT items stats, and Riot Data Dragon active-set augment dictionaries (EN + VI),
-/// then persist to SQLite.
-pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMetaResult {
+/// then persist to SQLite. `with_sources` also refreshes the other sites' tier lists, which do not
+/// depend on the rank/day sample.
+pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_sources: bool) -> SyncMetaResult {
     let client = meta_sync_client();
     // Rank floor + day window the user picked in Rankings (MetaTFT's Diamond+, 3 days by default).
     let sample = conn
@@ -150,6 +152,9 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
         Ok(resp) => errors.push(format!("MetaTFT HTTP {}", resp.status())),
         Err(e) => errors.push(format!("MetaTFT request failed: {}", e)),
     }
+
+    // Runs alongside the requests below; its results are saved at the end.
+    let source_lists = with_sources.then(|| fetch_sources(&client, conn, &tft_set));
 
     // Resolve latest Data Dragon patch version (e.g. "16.23.1")
     let dd_version = match ver_res {
@@ -368,6 +373,10 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>) -> SyncMeta
         Err(e) => errors.push(format!("MetaTFT augment tiers network error: {}", e)),
     }
 
+    if let Some(lists) = source_lists {
+        errors.extend(save_sources(conn, lists).await);
+    }
+
     invalidate_meta_cache();
 
     if let Some(patch) = &game_patch {
@@ -422,6 +431,9 @@ pub fn is_meta_cache_stale(conn: &Connection, max_age_mins: i64) -> bool {
             }
             _ => return true,
         }
+    }
+    if sources_missing(conn) {
+        return true;
     }
     // Trigger immediate sync if live MetaTFT curated augment tiers haven't been fetched yet
     let curated_count: i64 = conn

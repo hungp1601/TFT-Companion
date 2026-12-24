@@ -3,6 +3,7 @@ import type { ThemeMode } from "../../hooks/useTheme";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
 import { useI18n } from "../../i18n";
 import { IconGrid, IconMonitor, IconMoon, IconProfile, IconRankings, IconSettings, IconSun } from "../icons";
+import { MetaSourcePicker } from "../meta-comps/MetaSourcePicker";
 import { CoffeeModal } from "./CoffeeModal";
 import { handleTabKeyDown } from "./handleTabKeyDown";
 import type { DashboardTab } from "./appUtils";
@@ -74,6 +75,7 @@ export function DashboardHeader({
       </nav>
 
       <div className="hex-shell-actions">
+        {(activeTab === "rankings" || activeTab === "builder") && <MetaSourcePicker />}
         <div className="hex-theme-switcher" role="group" aria-label={t("header.themeGroup")}>
           {([
             { mode: "system", icon: IconMonitor, label: t("header.themeSystem") },

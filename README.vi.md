@@ -40,7 +40,7 @@ Overlay hiện khi bạn đang ở TFT và ẩn khi chuyển sang ứng dụng k
 
 ## Xếp hạng
 
-Đội hình, trang bị, lõi, tướng và tộc hệ, lấy từ MetaTFT. Chọn rank tối thiểu và 1, 3 hoặc 7 ngày gần nhất; đội hình, trang bị, tướng và tộc hệ đều theo lựa chọn đó.
+Đội hình, trang bị, lõi, tướng và tộc hệ, lấy từ số liệu MetaTFT, hoặc xếp theo tier list của TFT Academy. Ô chọn nguồn trên thanh đầu trang (mặc định MetaTFT) dùng chung cho mọi bảng xếp hạng, overlay và điểm ghép bài. Chọn rank tối thiểu và 1, 3 hoặc 7 ngày gần nhất; đội hình, trang bị, tướng và tộc hệ đều theo lựa chọn đó (không áp dụng cho tier của TFT Academy).
 
 Mở một đội hình để xem bài theo từng cấp, cách xếp, thứ tự ưu tiên trang bị và lõi nên lấy. Trong **Trang bị**, chọn một hoặc hai mảnh để xem ghép được gì.
 
@@ -183,6 +183,8 @@ Xếp hạng meta, hồ sơ và bảng xếp hạng người chơi lấy từ c�
 | Xếp hạng Lõi nâng cấp (Tiers) | `GET https://api-hc.metatft.com/tft-stat-api/augments_tiers` |
 | Tra cứu Hồ sơ & Lịch sử đấu | `GET https://api.metatft.com/public/profile/lookup_by_riotid/{platform}/{gameName}/{tagLine}` |
 | Bảng xếp hạng & mốc LP máy chủ | `GET https://api.metatft.com/tft-leaderboard/v2/{platform}?offset=0&limit=100` |
+
+Tier do người chơi rank cao biên soạn cho đội hình, trang bị và lõi lấy từ TFT Academy: `GET https://tftacademy.com/api/tierlist/{comps,items,augments}?set={set}`.
 
 Tên tiếng Việt, tiếng Anh và icon lấy từ Riot Data Dragon.
 

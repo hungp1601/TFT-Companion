@@ -10,13 +10,14 @@ import { IconActivity, IconGrid, IconLevelUp, IconRankings, IconRefresh, IconUse
 import { usePersistentState } from "../hooks/usePersistentState";
 import { MetaSampleFilter } from "./meta-comps/MetaSampleFilter";
 import { useMetaSample } from "./meta-comps/metaSample";
+import { useOnSourceSwitch, usePlatformFilters } from "./meta-comps/metaSource";
 import { compKey, setPinnedComp, usePinnedCompKey } from "./meta-comps/compPin";
+import { compRankValue, rankedCompTier } from "./meta-comps/compTier";
 import { MetaCompRow } from "./meta-comps/MetaCompRow";
 import {
   buildTeamPlannerCode,
   compName,
   copyTextToClipboard,
-  getCompTier,
   useDDragonAssets,
   useMetaGamePatch,
   type MetaComp,
@@ -49,22 +50,30 @@ export function MetaCompsPanel({
   const { t, tx } = useI18n();
   const { rows: comps, loadState, syncing, refresh, status } = useMetaRows("comps", compact ? 8 : 100);
   const { syncing: sampleSyncing } = useMetaSample();
+  const allowed = usePlatformFilters("comps");
   const assets = useDDragonAssets();
   const gamePatch = useMetaGamePatch();
   const pinnedKey = usePinnedCompKey();
   const [filter, setFilter] = useState(() => (overlayMode ? savedOverlayCompsFilter : ""));
   // Rankings-page filters are remembered across restarts; overlay/compact lists keep their defaults.
   const saveKey = (name: string) => (overlayMode || compact ? null : `rankings.comps.${name}`);
-  const [tierFilter, setTierFilter] = usePersistentState<"ALL" | "S" | "A" | "B" | "C">(
+  const [savedTier, setTierFilter] = usePersistentState<"ALL" | "S" | "A" | "B" | "C">(
     saveKey("tier"), "ALL", (v) => (["ALL", "S", "A", "B", "C"] as unknown[]).includes(v)
   );
-  const [playstyleFilter, setPlaystyleFilter] = usePersistentState<
+  const [savedPlaystyle, setPlaystyleFilter] = usePersistentState<
     "ALL" | "FAST8" | "FAST9" | "REROLL" | "STANDARD"
   >(saveKey("playstyle"), "ALL", (v) => (["ALL", "FAST8", "FAST9", "REROLL", "STANDARD"] as unknown[]).includes(v));
-  const [hideSituational, setHideSituational] = usePersistentState(
+  const [savedHide, setHideSituational] = usePersistentState(
     saveKey("hideSituational"), true, (v) => typeof v === "boolean"
   );
-  const [sortBy, setSortBy] = usePersistentState<"avg" | "games">(saveKey("sort"), "avg", (v) => (["avg", "games"] as unknown[]).includes(v));
+  const [savedSort, setSortBy] = usePersistentState<"avg" | "games">(saveKey("sort"), "avg", (v) => (["avg", "games"] as unknown[]).includes(v));
+  // A filter the platform does not offer must not apply either.
+  const tierFilter = allowed.tier ? savedTier : "ALL";
+  const playstyleFilter = allowed.playstyle ? savedPlaystyle : "ALL";
+  const hideSituational = Boolean(allowed.situational) && savedHide;
+  const sortBy = allowed.sort ? savedSort : "avg";
+  // A tier means something else on the other platform.
+  useOnSourceSwitch(() => setTierFilter("ALL"));
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
@@ -120,7 +129,7 @@ export function MetaCompsPanel({
         key: compKey(c),
         displayName,
         isSituational,
-        tierLetter: getCompTier(c.avg_placement).letter,
+        tierLetter: rankedCompTier(c).letter,
         lvlLower: c.levelling.toLowerCase(),
         searchText: parts.join(" "),
       };
@@ -148,9 +157,10 @@ export function MetaCompsPanel({
         if (a.key === pinnedKey) return -1;
         if (b.key === pinnedKey) return 1;
       }
-      return sortBy === "games"
-        ? b.comp.pick_count - a.comp.pick_count
-        : a.comp.avg_placement - b.comp.avg_placement;
+      if (sortBy === "games") return b.comp.pick_count - a.comp.pick_count;
+      const rankA = compRankValue(a.comp);
+      const rankB = compRankValue(b.comp);
+      return rankA === rankB ? a.comp.avg_placement - b.comp.avg_placement : rankA - rankB;
     });
   }, [indexedComps, filter, tierFilter, playstyleFilter, hideSituational, sortBy, pinnedKey]);
 
@@ -179,59 +189,67 @@ export function MetaCompsPanel({
 
       {(!compact || overlayMode) && comps.length > 0 && (
         <div className="hex-comps-filter-bar">
-          <div className="hex-filter-group" role="group" aria-label={t("comps.tierFilterLabel")}>
-            {(["ALL", "S", "A", "B", "C"] as const).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                className={`hex-filter-pill ${tierFilter === tier ? "active" : ""}`}
-                aria-pressed={tierFilter === tier}
-                onClick={() => setTierFilter(tier)}
-              >
-                {tier === "ALL" ? t("comps.filterAll") : tier}
-              </button>
-            ))}
-          </div>
+          {allowed.tier && (
+            <div className="hex-filter-group" role="group" aria-label={t("comps.tierFilterLabel")}>
+              {(["ALL", "S", "A", "B", "C"] as const).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  className={`hex-filter-pill ${tierFilter === tier ? "active" : ""}`}
+                  aria-pressed={tierFilter === tier}
+                  onClick={() => setTierFilter(tier)}
+                >
+                  {tier === "ALL" ? t("comps.filterAll") : tier}
+                </button>
+              ))}
+            </div>
+          )}
 
-          <IconSelect
-            value={playstyleFilter}
-            onChange={setPlaystyleFilter}
-            ariaLabel={t("comps.playstyleLabel")}
-            options={[
-              { value: "ALL", label: t("comps.playstyleAll"), icon: <IconGrid size={14} /> },
-              { value: "FAST8", label: "Fast 8", icon: <IconLevelUp size={14} /> },
-              { value: "FAST9", label: "Fast 9", icon: <IconLevelUp size={14} /> },
-              { value: "REROLL", label: t("comps.playstyleReroll"), icon: <IconRefresh size={14} /> },
-              { value: "STANDARD", label: tx("Tiêu chuẩn", "Standard"), icon: <IconActivity size={14} /> },
-            ]}
-          />
+          {allowed.playstyle && (
+            <IconSelect
+              value={playstyleFilter}
+              onChange={setPlaystyleFilter}
+              ariaLabel={t("comps.playstyleLabel")}
+              options={[
+                { value: "ALL", label: t("comps.playstyleAll"), icon: <IconGrid size={14} /> },
+                { value: "FAST8", label: "Fast 8", icon: <IconLevelUp size={14} /> },
+                { value: "FAST9", label: "Fast 9", icon: <IconLevelUp size={14} /> },
+                { value: "REROLL", label: t("comps.playstyleReroll"), icon: <IconRefresh size={14} /> },
+                { value: "STANDARD", label: tx("Tiêu chuẩn", "Standard"), icon: <IconActivity size={14} /> },
+              ]}
+            />
+          )}
 
-          <button
-            type="button"
-            title={t("comps.hideSituational")}
-            className={`hex-filter-pill ${hideSituational ? "active" : ""}`}
-            aria-pressed={hideSituational}
-            onClick={() => setHideSituational((v) => !v)}
-          >
-            {t("comps.hideSituational")}
-          </button>
+          {allowed.situational && (
+            <button
+              type="button"
+              title={t("comps.hideSituational")}
+              className={`hex-filter-pill ${hideSituational ? "active" : ""}`}
+              aria-pressed={hideSituational}
+              onClick={() => setHideSituational((v) => !v)}
+            >
+              {t("comps.hideSituational")}
+            </button>
+          )}
 
-          <IconSelect
-            value={sortBy}
-            onChange={setSortBy}
-            ariaLabel={t("comps.sortLabel")}
-            options={[
-              { value: "avg", label: t("comps.sortAvg"), icon: <IconRankings size={14} /> },
-              { value: "games", label: t("comps.sortGames"), icon: <IconUsers size={14} /> },
-            ]}
-          />
+          {allowed.sort && (
+            <IconSelect
+              value={sortBy}
+              onChange={setSortBy}
+              ariaLabel={t("comps.sortLabel")}
+              options={[
+                { value: "avg", label: t("comps.sortAvg"), icon: <IconRankings size={14} /> },
+                { value: "games", label: t("comps.sortGames"), icon: <IconUsers size={14} /> },
+              ]}
+            />
+          )}
 
-          {!overlayMode && <MetaSampleFilter />}
+          {!overlayMode && <MetaSampleFilter section="comps" />}
 
           {(visibleComps.length > 0 || overlayMode) && (filter ||
             tierFilter !== "ALL" ||
             playstyleFilter !== "ALL" ||
-            !hideSituational ||
+            (allowed.situational && !hideSituational) ||
             sortBy !== "avg") && (
             <button
               type="button"

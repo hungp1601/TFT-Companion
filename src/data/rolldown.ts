@@ -15,6 +15,20 @@ export interface RolldownProfile {
   carryMaxCost: number;
 }
 
+/**
+ * Champions above 5 gold (Smeech, Rakan, Sona, Baron) never come from the roll-down: the player
+ * unlocks them with a quest and fields them at 1 star, which is how their stats were made.
+ */
+export function isUnlockOnly(cost: number): boolean {
+  return cost > 5;
+}
+
+/** Level an unlock-only champion needs: its own field, else the "Level 8+" in its quest text. */
+export function unlockLevelOf(levelRequired: unknown, questText: string): number {
+  if (typeof levelRequired === "number") return levelRequired;
+  return Number(/level (\d+)/i.exec(questText)?.[1] ?? 8);
+}
+
 export const ROLLDOWN_PROFILE: Record<number, RolldownProfile> = {
   3: { max3: 0, max4: 0, max5: 0, carryMaxCost: 2 },
   4: { max3: 1, max4: 0, max5: 0, carryMaxCost: 2 },

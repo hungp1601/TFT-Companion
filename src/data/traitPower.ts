@@ -9,6 +9,9 @@
 /** Trait id -> placement gain per breakpoint index (0 = first breakpoint; + = better). */
 export type TraitPowerTable = Record<string, number[]>;
 
+/** Same as in teamBuilderConstants; repeated because this file imports nothing (see above). */
+const TRAIT_ID_KDA = "DA_KDA19";
+
 export const TRAIT_POWER_URL = "https://api-hc.metatft.com/tft-stat-api/traits?queue=1100";
 
 /** Breakpoint samples below this are noise. */
@@ -56,6 +59,10 @@ export function parseTraitPower(json: unknown, setTag = "19"): TraitPowerTable {
     while (arr.length <= idx) arr.push(0);
     arr[idx] = Math.max(-MAX_GAIN, Math.min(MAX_GAIN, gain));
   }
+  // K/DA counts star levels: the same champions place better at every further breakpoint (7 to 10:
+  // +0.4), and the poor average of 10 and 13 only reflects which comps stop there.
+  const kda = out[TRAIT_ID_KDA];
+  if (kda) for (let i = 1; i < kda.length; i++) kda[i] = Math.max(kda[i], kda[i - 1]);
   return out;
 }
 

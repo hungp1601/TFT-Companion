@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { TeamBuilderDataset } from "../../data/teamBuilderData";
 import { useI18n } from "../../i18n";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
@@ -58,6 +58,8 @@ interface FlexEmblemResultsProps {
   /** Filters changed since these results were built. */
   stale?: boolean;
   hasMetaComps: boolean;
+  /** Shown above the boards. */
+  notice?: ReactNode;
   onCopyUnits: (unitIds: string[]) => Promise<boolean>;
 }
 
@@ -67,6 +69,7 @@ export function FlexEmblemResults({
   solving,
   stale = false,
   hasMetaComps,
+  notice,
   onCopyUnits,
 }: FlexEmblemResultsProps) {
   const { t } = useI18n();
@@ -164,6 +167,7 @@ export function FlexEmblemResults({
         </div>
       </div>
 
+      {notice}
       {sorted.length === 0 ? (
         <div className="tb-state-box">
           <p className="tb-subtitle">{t("flex.noResults")}</p>
@@ -269,6 +273,11 @@ export function FlexEmblemResults({
                               {u.unlockable && (
                                 <span className="tb-unit-flag" aria-label={t("flex.unitMustUnlock")}>
                                   🔒
+                                </span>
+                              )}
+                              {r.starIds.includes(id) && (
+                                <span className="tb-unit-stars" role="img" title={t("tb.starUnit")} aria-label={t("tb.starUnit")}>
+                                  3★
                                 </span>
                               )}
                               <EmblemHolderBadge

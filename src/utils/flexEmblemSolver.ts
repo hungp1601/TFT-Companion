@@ -17,29 +17,12 @@ import {
   type FlexResult,
   type FlexMetaComp,
 } from "./team-builder/flexTypes";
+import { hashString, mulberry32 } from "./team-builder/random";
 
 export * from "./team-builder/flexTypes";
 export { FLEX_WEIGHTS } from "./team-builder/flexScoring";
 
 // ── Search ───────────────────────────────────────────────────────────────
-
-/** Small seeded PRNG so the same inputs give the same suggestions. */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hashString(s: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
 
 function gradeOf(score: number): FlexResult["grade"] {
   if (score >= 80) return "S";
@@ -54,14 +37,22 @@ export class FlexAbortError extends Error {
   }
 }
 
+/** Second phase of the search: rounds, boards per round, retries per board, champions removed. */
+const KICK_ROUNDS = 3;
+const KICK_BOARDS = 6;
+const KICKS_PER_BOARD = 4;
+const KICK_SIZE = 3;
+
 function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?: () => boolean): FlexResult[] {
   const { m, level, rules } = c;
   const locked = c.locked.slice(0, level);
   const lockedSet = new Set(locked);
   const free = level - locked.length;
+  const fieldable = (i: number) =>
+    m.unlockOnly[i] ? level >= (m.units[i].unlockLevel ?? level) : m.units[i].cost <= rules.maxCost;
   const eligible: number[] = [];
   for (let i = 0; i < m.units.length; i++) {
-    if (m.units[i].cost <= rules.maxCost && !lockedSet.has(i)) eligible.push(i);
+    if (!lockedSet.has(i) && fieldable(i)) eligible.push(i);
   }
   if (eligible.length < free) return [];
 
@@ -75,39 +66,61 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
   let c3 = 0;
   let c4 = 0;
   let c5 = 0;
+  let unlockOnly = 0;
   const costAdd = (i: number, d: number) => {
     const cost = m.units[i].cost;
     if (cost === 3) c3 += d;
     else if (cost === 4) c4 += d;
-    else if (cost >= 5) c5 += d;
+    else if (cost === 5) c5 += d;
+    else if (cost > 5) unlockOnly += d;
   };
   // Units the player already fields may exceed the level's cost caps.
   let lock3 = 0;
   let lock4 = 0;
   let lock5 = 0;
+  let lockUnlock = 0;
   for (const i of locked) {
     if (m.units[i].cost === 3) lock3++;
     else if (m.units[i].cost === 4) lock4++;
-    else if (m.units[i].cost >= 5) lock5++;
+    else if (m.units[i].cost === 5) lock5++;
+    else if (m.units[i].cost > 5) lockUnlock++;
   }
   const max4 = Math.max(rules.max4, lock4);
   const max5 = Math.max(rules.max5, lock5);
   const max3 = Math.max(rules.max3, lock3);
-  const capsOk = () => c3 <= max3 && c4 <= max4 && c5 <= max5;
+  // One quest at a time is realistic; more only when the player already has them.
+  const maxUnlock = Math.max(1, lockUnlock);
+  const capsOk = () => c3 <= max3 && c4 <= max4 && c5 <= max5 && unlockOnly <= maxUnlock;
 
   const best = new Map<string, { board: number[]; s: Score }>();
-  const starts: number[][] = [...m.seeds.map((s) => s.filter((i) => m.units[i].cost <= rules.maxCost))];
+  const starts: number[][] = [...m.seeds.map((s) => s.filter(fieldable))];
   for (let i = 0; i < (free > 0 ? RANDOM_STARTS : 0); i++) starts.push([]);
   if (starts.length === 0) starts.push([]);
   const steps = 260 + level * 30;
   const traitPool: number[] = [];
 
-  for (const start of starts) {
+  let kicksLeft = free > KICK_SIZE ? KICK_ROUNDS : 0;
+  for (let si = 0; si < starts.length || kicksLeft > 0; si++) {
+    if (si >= starts.length) {
+      // One swap at a time gets stuck: retry from the best boards with a few champions removed.
+      kicksLeft--;
+      const top = Array.from(best.values()).sort((a, b) => b.s.score - a.s.score).slice(0, KICK_BOARDS);
+      for (const { board } of top) {
+        for (let k = 0; k < KICKS_PER_BOARD; k++) {
+          const kept = board.filter((i) => !lockedSet.has(i));
+          for (let r = 0; r < KICK_SIZE; r++) kept.splice(Math.floor(rand() * kept.length), 1);
+          starts.push(kept);
+        }
+      }
+      if (si >= starts.length) break;
+    }
+    const start = starts[si];
     if (shouldAbort?.()) throw new FlexAbortError();
     inBoard.fill(0);
     c3 = 0;
     c4 = 0;
     c5 = 0;
+    unlockOnly = 0;
     const board: number[] = [];
     for (const i of locked) {
       board.push(i);
@@ -115,7 +128,7 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
       costAdd(i, 1);
     }
     // Seed with the meta comp's strongest units the roll-down can 2-star, then fill.
-    const affordable = (i: number) => (m.units[i].cost <= rules.carryMaxCost ? 1 : 0);
+    const affordable = (i: number) => (m.unlockOnly[i] || m.units[i].cost <= rules.carryMaxCost ? 1 : 0);
     const ordered = start
       .slice()
       .sort(
@@ -206,7 +219,7 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
       level,
       unitIds: sorted.map((i) => m.units[i].id),
       carryId: s.carry >= 0 ? m.units[s.carry].id : null,
-      traits: traitLines(board, c),
+      traits: traitLines(board, c, s.starIdx),
       score: Math.round(s.score),
       grade: gradeOf(s.score),
       breakdown: {
@@ -223,6 +236,8 @@ function solveLevel(c: LevelCtx, keep: number, rand: () => number, shouldAbort?:
       emblemsHeld: c.emblemTotal,
       tanks: s.tanks,
       unlocks: s.unlocks,
+      starIds:
+        s.starIdx >= 0 ? board.filter((i) => m.comps[s.starIdx].stars?.[i]).map((i) => m.units[i].id) : [],
       emblemHolders: holdersOf(board, c),
     });
     if (out.length >= keep) break;
@@ -308,7 +323,10 @@ export async function solveFlexEmblems(
       emblemByTrait,
       emblemTraitIdx,
       emblemTotal,
+      emblemHeld: emblemTraitIdx.flatMap((t) => Array<number>(emblemByTrait[t]).fill(t)),
+      holderPicks: [],
       counts: new Int32Array(m.traitIds.length),
+      carriers: new Int32Array(m.traitIds.length),
       seen: new Uint8Array(m.traitIds.length),
       touched: [],
     };
@@ -363,7 +381,10 @@ export function scoreFlexBoard(
     emblemByTrait,
     emblemTraitIdx,
     emblemTotal,
+    emblemHeld: emblemTraitIdx.flatMap((t) => Array<number>(emblemByTrait[t]).fill(t)),
+    holderPicks: [],
     counts: new Int32Array(m.traitIds.length),
+    carriers: new Int32Array(m.traitIds.length),
     seen: new Uint8Array(m.traitIds.length),
     touched: [],
   };

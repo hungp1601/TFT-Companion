@@ -1,3 +1,5 @@
+import { isUnlockOnly, unlockLevelOf } from "./rolldown";
+import type { FlexMetaComp } from "../utils/team-builder/flexTypes";
 import { hexAssetUrl, loadDDragonAssets } from "../components/MetaCompsPanel";
 import { fetchMetatftLookup, metatftIconUrl, stripTags } from "../components/meta-comps/metaCompsUtils";
 import { resolveLocale, tNow } from "../i18n";
@@ -18,6 +20,8 @@ export interface BuilderChampion {
   allTraits: string[]; // All trait apiNames for tooltips
   unlockable: boolean;
   unlockCondition: string;
+  /** Lowest level an unlock-only champion (cost above 5, e.g. Smeech) can be fielded at. */
+  unlockLevel?: number;
   imageUrl: string;
   plannerCode: string; // 3-char lowercase hex
   avgPlace: number | null;
@@ -68,6 +72,8 @@ export interface TeamBuilderDataset {
   emblemFit?: EmblemFitTable;
   /** How strong each trait breakpoint is in practice (see traitPower). Empty when MetaTFT is down. */
   traitPower?: TraitPowerTable;
+  /** Meta comps under the picked tier source; boards close to a strong one score higher. */
+  metaComps?: FlexMetaComp[];
   collabSets: CollabPreset[];
   defaultExcludedIds: string[];
   codeToChampionId: Record<string, string>;
@@ -93,7 +99,7 @@ import { parseTraitPower, TRAIT_POWER_URL, type TraitPowerTable } from "./traitP
 import { emblemFitUrl, matchEmblemItems, parseEmblemHolderFit, type EmblemFitTable } from "./emblemFit";
 
 /** Holder stats for every emblem, fetched in parallel; a failed emblem just has no data. */
-const EMBLEM_FIT_CACHE_KEY = "hexforge.tb.emblemFit.v1";
+const EMBLEM_FIT_CACHE_KEY = "hexforge.tb.emblemFit.v2";
 const EMBLEM_FIT_TTL_MS = 6 * 60 * 60 * 1000;
 
 function readCachedEmblemFit(): EmblemFitTable | undefined {
@@ -136,7 +142,7 @@ async function loadEmblemFit(emblems: BuilderEmblem[]): Promise<EmblemFitTable> 
   return table;
 }
 
-export { ROLLDOWN_PROFILE, rolldownProfile, type RolldownProfile } from "./rolldown";
+export { ROLLDOWN_PROFILE, isUnlockOnly, rolldownProfile, type RolldownProfile } from "./rolldown";
 
 /** 7 niche unlockable champions excluded by default (same baseline as Set 19 flex rules) */
 const DEFAULT_EXCLUDED_RAW = [
@@ -364,7 +370,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
     });
     emblems.sort((a, b) => a.name.localeCompare(b.name, locale));
 
-    // 4. Build playable champions (cost 1..5, excluding 7-cost units Baron/Rakan/Smeech/Sona)
+    // 4. Build playable champions: cost 1..5, and the 7-costs unlocked by a quest (Baron/Rakan/Smeech/Sona)
     const lookupUnitsById: Record<string, any> = {};
     for (const u of lookupRes?.units ?? []) {
       if (u?.apiName) lookupUnitsById[u.apiName] = u;
@@ -378,7 +384,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
     for (const [apiName, ddChamp] of Object.entries(dd.champions)) {
       const lu = lookupUnitsById[apiName];
       const cost = typeof lu?.cost === "number" ? lu.cost : ddChamp.tier ?? 1;
-      if (cost < 1 || cost > 5) continue;
+      if (cost < 1 || (isUnlockOnly(cost) && !(lu?.unlock && lu?.code))) continue;
 
       const allTraits: string[] = Array.isArray(lu?.traitApiNames) ? lu.traitApiNames : [];
       const activeTraits = allTraits.filter((tid) => {
@@ -408,6 +414,7 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
         allTraits,
         unlockable: Boolean(lu?.unlock),
         unlockCondition: cleanUnlockText(lu?.unlock),
+        unlockLevel: isUnlockOnly(cost) ? unlockLevelOf(lu?.unlock?.levelRequired, cleanUnlockText(lu?.unlock)) : undefined,
         imageUrl: imgFile ? hexAssetUrl(dd.version, "tft-champion", imgFile) : "",
         plannerCode,
         avgPlace: stat ? stat.avgPlace : null,
@@ -442,7 +449,9 @@ export function loadTeamBuilderDataset(): Promise<TeamBuilderDataset> {
 
     const collabSets: CollabPreset[] = RAW_COLLAB_SETS.map((preset) => ({
       id: preset.id,
-      unitIds: preset.slugs.map(resolveSlug).filter((x): x is string => Boolean(x)),
+      unitIds: preset.slugs
+        .map(resolveSlug)
+        .filter((x): x is string => x !== null && !isUnlockOnly(championById[x].cost)),
     })).filter((p) => p.unitIds.length >= 3);
 
     const dataset: TeamBuilderDataset = {

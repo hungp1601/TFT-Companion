@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
+import { useOnSourceSwitch, usePlatformFilters } from "./meta-comps/metaSource";
 import { useMetaRows } from "./meta-comps/useMetaRows";
 import { toCachedCdnUrl, useDDragonAssets } from "./meta-comps/metaCompsUtils";
 import { OverlayScroll } from "./OverlayScroll";
@@ -32,7 +33,12 @@ export function MetaAugmentsPanel({
   const { rows: augments, loadState, syncing, refresh, status } = useMetaRows("augments");
   const assets = useDDragonAssets();
   const [search, setSearch] = useState("");
-  const [selectedTier, setSelectedTier] = useState<string>("All");
+  const [pickedTier, setSelectedTier] = useState<string>("All");
+  const allowed = usePlatformFilters("augments");
+  const selectedTier = allowed.tier ? pickedTier : "All";
+  useOnSourceSwitch(() => setSelectedTier("All"));
+  // Not every platform uses all five tiers.
+  const usedTiers = useMemo(() => TIERS.filter((tier) => augments.some((a) => a.tier === tier)), [augments]);
   const drag = useDraggable(overlayMode, { x: 14, y: 52 });
 
   const resetFilters = () => {
@@ -83,9 +89,9 @@ export function MetaAugmentsPanel({
         overlay={overlayMode ? { drag, onClose } : undefined}
       />
 
-      {(augments.length > 0 || overlayMode) && (
+      {allowed.tier && (augments.length > 0 || overlayMode) && (
         <div className="hex-item-type-tabs" role="group" aria-label={t("augments.tierFilterLabel")}>
-          {["All", ...TIERS].map((tierKey) => (
+          {["All", ...usedTiers].map((tierKey) => (
             <button
               key={tierKey}
               type="button"

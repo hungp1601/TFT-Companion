@@ -347,6 +347,11 @@ export function TeamBuilderResults({
                                       🔒
                                     </span>
                                   )}
+                                  {team.starIds.includes(u.id) && (
+                                    <span className="tb-unit-stars" role="img" title={t("tb.starUnit")} aria-label={t("tb.starUnit")}>
+                                      3★
+                                    </span>
+                                  )}
                                   <EmblemHolderBadge
                                     dataset={dataset}
                                     holders={team.emblemHolders.filter((h) => h.unitId === u.id)}

@@ -25,7 +25,7 @@ Turning off: shop highlights and stage tips have switches in **Guide → Levels*
 
 ## 2. Augment and legend statistics
 
-- No augment win rate, pick rate or average placement is computed or displayed. Augments carry qualitative tiers only (curated starter list, user import, or MetaTFT's published tier list).
+- No augment win rate, pick rate or average placement is computed or displayed. Augments carry qualitative tiers only (curated starter list, user import, MetaTFT's or TFT Academy's published tier lists).
 - `get_player_stats` aggregates placements only.
 - Item, unit, trait and comp statistics are shown. They come from MetaTFT's public data.
 
@@ -58,6 +58,7 @@ Turning off: shop highlights and stage tips have switches in **Guide → Levels*
 |---|---|
 | HexForge Worker, which forwards to the Riot API | Riot IDs, PUUIDs and match IDs being looked up |
 | MetaTFT | Riot IDs of looked-up players, and of **all lobby players** when the lobby overlay is open. Statistics requests carry no player data |
+| TFT Academy | Tier list requests, with no player data |
 | Data Dragon, CommunityDragon | Asset requests |
 | GitHub | Update checks |
 
