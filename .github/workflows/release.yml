@@ -10,12 +10,52 @@ permissions:
   contents: write
 
 jobs:
-  # Nothing is published unless the full typecheck and test suite passes on this commit.
+  # Nothing is published unless the full typecheck and test suite passes on this commit. The push to
+  # main already runs it, so wait for that result instead of queueing for a second macOS runner.
+  check-main:
+    name: Look for a passing run on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.find.outputs.passed }}
+    steps:
+      - id: find
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed=false
+          # A run may take a moment to appear when main and the tag are pushed together.
+          for attempt in $(seq 1 80); do
+            state="$(gh api "repos/$REPO/actions/workflows/verify.yml/runs?head_sha=$SHA&branch=main&event=push&per_page=1" \
+              --jq '.workflow_runs[0] | if . == null then "none" elif .status == "completed" then .conclusion else "running" end' || echo error)"
+            echo "Attempt $attempt: $state"
+            case "$state" in
+              success) passed=true; break ;;
+              running) ;;
+              none | error) if [ "$attempt" -ge 4 ]; then break; fi ;;
+              *) break ;;
+            esac
+            sleep 30
+          done
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
+  # Only when main has no passing run for this commit.
   verify:
+    needs: check-main
+    if: needs.check-main.outputs.passed != 'true'
     uses: ./.github/workflows/verify.yml
 
   build-macos:
-    needs: verify
+    needs: [check-main, verify]
+    # `verify` is skipped when main already passed; any other result than these two stops here.
+    if: >-
+      !cancelled() && needs.check-main.result == 'success' &&
+      (needs.check-main.outputs.passed == 'true' || needs.verify.result == 'success')
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -33,7 +73,7 @@ jobs:
           targets: aarch64-apple-darwin
 
       # Tag builds cannot read caches saved by other tags, only ones saved on
-      # main. verify.yml's `warm-release-cache` job keeps this key fresh on main,
+      # main. warm-cache.yml keeps this key fresh on main,
       # so here we only restore; saving from a tag ref would never be reused.
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2

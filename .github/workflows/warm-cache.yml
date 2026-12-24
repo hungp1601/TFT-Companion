@@ -1,0 +1,41 @@
+name: Warm release cache
+
+# Builds the release binary on main so tag builds in release.yml start from a rust-cache hit (tags
+# can only restore caches saved on main). On a schedule rather than on every push, so it does not
+# compete for scarce macOS runners during a release. GitHub drops caches unused for 7 days, hence
+# twice a week.
+on:
+  schedule:
+    - cron: "17 20 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  warm-release-cache:
+    name: Warm release build cache (macOS)
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          shared-key: macos-release-aarch64
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Release build (no bundle, no signing)
+        run: npx tauri build --target aarch64-apple-darwin --no-bundle
