@@ -194,12 +194,12 @@ fn real_screenshot_e2e_augment_and_hud_ocr() {
     use std::sync::Mutex;
 
     let aug_img = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/images/overlay-augments.jpg");
+        .join("tests/fixtures/augment_scan/augments-2-1.jpg");
     if aug_img.exists() {
         let db = Mutex::new(db::init_database(":memory:").expect("init in-memory db"));
         let aug_res = crate::augment_scanner::run_augment_scan(&db, aug_img.to_str(), Some("vi"));
         println!(
-            "[E2E overlay-augments.jpg] AugmentScan: ok={}, is_augment={}, kind={}, header='{}', slots={:?}, elapsed={}ms",
+            "[E2E augments-2-1.jpg] AugmentScan: ok={}, is_augment={}, kind={}, header='{}', slots={:?}, elapsed={}ms",
             aug_res.ok,
             aug_res.is_augment_screen,
             aug_res.kind,
@@ -212,7 +212,7 @@ fn real_screenshot_e2e_augment_and_hud_ocr() {
             aug_res.elapsed_ms
         );
         assert!(aug_res.ok, "Augment scan failed: {:?}", aug_res.error);
-        assert!(aug_res.is_augment_screen, "Expected augment screen on overlay-augments.jpg");
+        assert!(aug_res.is_augment_screen, "Expected augment screen on augments-2-1.jpg");
         assert!(aug_res.slots.len() >= 3, "Expected >=3 augment slots, got {}", aug_res.slots.len());
 
         let hud = crate::augment_scanner::capture_tft_board_ocr_with_mode(
@@ -237,7 +237,7 @@ fn real_screenshot_e2e_augment_and_hud_ocr() {
         let lhp = extract_lobby_hp(&hud.lines, &lobby, "bear1", &HashMap::new());
         let self_hp = lhp.iter().find(|x| x.is_self).map(|x| x.hp);
         println!(
-            "[E2E overlay-augments.jpg] HUD OCR: stage={:?}, self_hp={:?}, gold={:?}, lv={:?}, xp='{}', shop={:?}, lobby_count={}, elapsed={}ms",
+            "[E2E augments-2-1.jpg] HUD OCR: stage={:?}, self_hp={:?}, gold={:?}, lv={:?}, xp='{}', shop={:?}, lobby_count={}, elapsed={}ms",
             stage, self_hp, gold, level, xp, shop, lhp.len(), hud.elapsed_ms
         );
         assert_eq!(self_hp, Some(98));

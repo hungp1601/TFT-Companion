@@ -202,9 +202,9 @@ fn alt_a_cards_close_with_the_selection_and_start_a_fresh_timer() {
 fn real_captures_misread_header_keeps_cards_and_pick_closes_them() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let img = |rel: &str| root.join(rel).to_string_lossy().into_owned();
-    let choice = img("../docs/images/overlay-augments.jpg");
+    let choice = img("tests/fixtures/augment_scan/augments-2-1.jpg");
     let covered = img("tests/fixtures/augment_scan/augments-header-covered.jpg");
-    let board_img = img("../docs/images/overlay-comps.jpg");
+    let board_img = img("tests/fixtures/augment_scan/board-after-pick.jpg");
 
     let scan = |path: &str| -> AugmentScanPayload {
         let out = scan_in_process(Some(path), 0, 0.0, true, None, Some("vi")).expect("scan");
