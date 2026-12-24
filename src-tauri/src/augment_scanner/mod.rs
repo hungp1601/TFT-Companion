@@ -417,7 +417,7 @@ mod fast_path_tests {
 
     fn fixture(name: &str) -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../docs/images")
+            .join("tests/fixtures/augment_scan")
             .join(name)
             .to_string_lossy()
             .into_owned()
@@ -432,7 +432,7 @@ mod fast_path_tests {
         // header: load it first, as the app does at startup.
         // SAFETY: takes no arguments and only blocks this thread.
         unsafe { super::hexforge_warm_up_ocr() };
-        let aug = fixture("overlay-augments.jpg");
+        let aug = fixture("augments-2-1.jpg");
         let first = scan_in_process(Some(&aug), 0, 0.0, true, None, Some("vi")).expect("scan");
         if !first.ok {
             eprintln!("skip: Vision/OCR unavailable: {:?}", first.error);
@@ -454,7 +454,7 @@ mod fast_path_tests {
         }
 
         // Modal gone (a board without the augment header): must not reuse the cached result
-        let board = fixture("overlay-comps.jpg");
+        let board = fixture("board-after-pick.jpg");
         let closed = scan_in_process(Some(&board), 0, 0.0, true, None, Some("vi")).expect("scan");
         assert!(closed.ok);
         assert!(!closed.is_augment_screen, "closed modal must be detected");

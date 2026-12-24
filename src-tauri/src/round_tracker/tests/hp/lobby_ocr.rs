@@ -88,10 +88,7 @@ fn enlarged_self_hp_works_with_two_players_and_ignores_left_augment_text() {
 #[test]
 fn real_screenshot_extracts_enlarged_self_hp_98() {
     let img = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/images/overlay-augments.jpg");
-    if !img.exists() {
-        return;
-    }
+        .join("tests/fixtures/augment_scan/augments-2-1.jpg");
     let payload = crate::augment_scanner::capture_tft_board_ocr_with_mode(img.to_str(), Some("vi"), true);
     assert!(payload.ok, "OCR failed: {:?}", payload.error);
     let lobby = vec![
@@ -104,7 +101,7 @@ fn real_screenshot_extracts_enlarged_self_hp_98() {
     ];
     let snaps = extract_lobby_hp(&payload.lines, &lobby, "bear1", &HashMap::new());
     let self_snap = snaps.iter().find(|s| s.is_self).expect("self_snap missing");
-    assert_eq!(self_snap.hp, 98, "expected enlarged self HP 98 from overlay-augments.jpg");
+    assert_eq!(self_snap.hp, 98, "expected enlarged self HP 98 from augments-2-1.jpg");
 }
 
 #[test]
