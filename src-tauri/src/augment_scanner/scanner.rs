@@ -1,7 +1,7 @@
 use crate::hlog;
 use crate::meta_data::{
     find_related_comps, find_related_units, get_or_load_meta_cache, match_augment_cached,
-    match_item_cached, picked_stage_tier, AugmentDictEntry, MetaCacheSnapshot,
+    match_item_cached, picked_stage_tier, same_title_version, AugmentDictEntry, MetaCacheSnapshot,
 };
 use crate::process_watcher;
 use rusqlite::Connection;
@@ -37,10 +37,11 @@ fn enrich_memo_key(swift_out: &super::SwiftScanOutput, stage: Option<&str>) -> S
     let mut key = format!("{}@{}", swift_out.is_bottom_armory, stage.unwrap_or(""));
     for s in &swift_out.slots {
         key.push_str(&format!(
-            "|{}:{}:{}:{:?}:{:?}",
+            "|{}:{}:{}:{}:{:?}:{:?}",
             s.index,
             s.confidence.to_bits(),
             s.text,
+            s.detail,
             s.anchor_x.map(f64::to_bits),
             s.anchor_y.map(f64::to_bits)
         ));
@@ -48,22 +49,9 @@ fn enrich_memo_key(swift_out: &super::SwiftScanOutput, stage: Option<&str>) -> S
     key
 }
 
-/// The picked source's tier for a card offered on `stage`. Riot gives the 2-1, 3-2 and 4-2 versions
-/// of an augment (`X`, `XPlus`, `XPlusPlus`) one title, so OCR alone may match the wrong version:
-/// when that one is not rated for this stage, a version with the same title that is speaks for it.
+/// The picked source's tier for a card offered on `stage`.
 fn stage_tier(entry: &AugmentDictEntry, stage: &str, cache: &MetaCacheSnapshot) -> Option<String> {
-    let rated = |api: &str| cache.tiers.get(api).and_then(|t| picked_stage_tier(t, stage));
-    if let Some(tier) = rated(&entry.api_name) {
-        return Some(tier.to_string());
-    }
-    let own = cache.dict.iter().find(|c| c.entry.api_name == entry.api_name)?;
-    let same = |a: &str, b: &str| !a.is_empty() && a == b;
-    cache
-        .dict
-        .iter()
-        .filter(|c| same(&c.norm_vi, &own.norm_vi) || same(&c.norm_en, &own.norm_en))
-        .find_map(|c| rated(&c.entry.api_name))
-        .map(str::to_string)
+    cache.tiers.get(&entry.api_name).and_then(|t| picked_stage_tier(t, stage)).map(str::to_string)
 }
 
 /// An augment choice has three cards. A fourth text beside them is a player's name on the board:
@@ -192,7 +180,8 @@ fn run_augment_scan_opts(
         .slots
         .into_iter()
         .map(|slot| {
-            let aug_m = match_augment_cached(&slot.text, &cache.dict);
+            let aug_m = match_augment_cached(&slot.text, &cache.dict)
+                .map(|(entry, score)| (same_title_version(entry, &slot.text, &slot.detail, stage, &cache), score));
             let item_m = match_item_cached(&slot.text, &cache.items);
             (slot, aug_m, item_m)
         })

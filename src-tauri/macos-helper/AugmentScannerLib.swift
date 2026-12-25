@@ -5,6 +5,8 @@ import CoreGraphics
 private struct SlotResult: Codable {
     let index: Int
     let text: String
+    /// What the scan caught of the description under the title.
+    let detail: String
     let confidence: Float
     let anchor_x: Double?
     let anchor_y: Double?
@@ -181,17 +183,21 @@ private func recognizeCardSlotsSinglePass(
     let uiLeft = (imgW - uiW) * 0.5
     let uiTop = (imgH - uiH) * 0.5
 
-    var rawSlots: [(text: String, conf: Float, x: Double, y: Double)] = []
+    var rawSlots: [(text: String, detail: String, conf: Float, x: Double, y: Double)] = []
     for cluster in clusters {
         let ordered = cluster.sorted { $0.midYFromTop < $1.midYFromTop }
         let topLineY = ordered.first?.midYFromTop ?? 0.0
         // Keep only the card title band near the top line; exclude description body lines below
-        let nearTop = ordered.filter { $0.midYFromTop <= topLineY + 0.28 }
+        let titleBand = isBottomArmory ? 0.28 : 0.235
+        let nearTop = ordered.filter { $0.midYFromTop <= topLineY + titleBand }
         let pool = nearTop.isEmpty ? ordered : nearTop
         let maxH = pool.map { $0.height }.max() ?? 0
         let titleItems = pool.filter { $0.height >= maxH * 0.72 }
         let chosen = titleItems.isEmpty ? pool : titleItems
         let text = chosen.map { $0.text }.joined(separator: " ")
+        let titleBottom = chosen.map { $0.midYFromTop }.max() ?? topLineY
+        let detail = ordered.filter { $0.midYFromTop > titleBottom }
+            .map { $0.text }.joined(separator: " ")
         let conf = chosen.reduce(Float(0)) { $0 + $1.conf } / Float(chosen.count)
         let avgMidX = chosen.reduce(0.0) { $0 + $1.midX } / Double(chosen.count)
         let avgMidY = chosen.reduce(0.0) { $0 + $1.midYFromTop } / Double(chosen.count)
@@ -212,7 +218,7 @@ private func recognizeCardSlotsSinglePass(
             // Place augment tier card near the bottom of each augment card
             badgeNormY = min(0.84, max(0.55, titleNormY + 0.195))
         }
-        rawSlots.append((text, conf, normX, badgeNormY))
+        rawSlots.append((text, detail, conf, normX, badgeNormY))
     }
 
     let sharedY = rawSlots.reduce(0.0) { $0 + $1.y } / Double(rawSlots.count)
@@ -220,6 +226,7 @@ private func recognizeCardSlotsSinglePass(
         SlotResult(
             index: idx,
             text: s.text,
+            detail: s.detail,
             confidence: s.conf,
             anchor_x: s.x,
             anchor_y: sharedY
@@ -328,11 +335,12 @@ private final class MatchedHeaderCache: @unchecked Sendable {
 }
 
 /// Augment card-title band: TFT scales the modal vertically with window height across 16:9, 16:10
-/// and 3024x1964, card titles sit ~0.252 below the "Chọn Một" / "Choose One" header.
+/// and 3024x1964, card titles sit ~0.252 below the "Chọn Một" / "Choose One" header. The band also
+/// takes in the first two lines of the description, which tell augments with one title apart.
 private func augmentBandBox(headerFullNormY: Double?, yOffset: Double) -> CropBox {
     let baseHeaderY = headerFullNormY ?? 0.215
     let bandY = max(0.34, min(0.64, baseHeaderY + 0.252 + yOffset))
-    return CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.105)
+    return CropBox(x: 0.14, y: bandY, w: 0.72, h: 0.125)
 }
 
 /// Item Anvil / Artifact Armory title band below the bottom header (full-image coordinates, so it

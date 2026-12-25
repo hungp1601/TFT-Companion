@@ -185,6 +185,20 @@ pub fn rank_augment_tiers(conn: &Connection, tiers: &mut HashMap<String, Augment
     }
 }
 
+/// The rounds each augment is offered on, from every source that rates augments per round: which
+/// ones those are does not depend on the source picked.
+pub fn offered_stages(conn: &Connection) -> HashMap<String, Vec<&'static str>> {
+    let mut out: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for payload in platforms().filter_map(|p| load_payload(conn, &p.id, TierSection::Augments)) {
+        for e in payload.entries {
+            let rated = [("2-1", &e.stage_2_1), ("3-2", &e.stage_3_2), ("4-2", &e.stage_4_2)];
+            let on = rated.into_iter().filter(|(_, tier)| tier.is_some()).map(|(stage, _)| stage);
+            out.entry(e.id.clone()).or_default().extend(on);
+        }
+    }
+    out
+}
+
 /// The picked source's tier for an augment offered on `stage`. `None` when it has none, and for
 /// rows it does not rate: their stage tiers are only the app's starter list.
 pub fn picked_stage_tier<'a>(row: &'a AugmentTierEntry, stage: &str) -> Option<&'a str> {

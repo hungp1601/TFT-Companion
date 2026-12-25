@@ -1,10 +1,11 @@
 use rusqlite::Connection;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use super::storage::{
     load_augment_tiers_map, load_augments_dict, load_meta_comps, load_meta_items,
 };
+use super::sources::offered_stages;
 use super::{AugmentDictEntry, AugmentTierEntry, MetaComp, MetaItem};
 
 pub fn find_related_comps(aug_api_name: &str, aug_name_en: &str, comps: &[MetaComp]) -> Vec<String> {
@@ -135,6 +136,8 @@ pub struct CachedMetaItem {
 pub struct MetaCacheSnapshot {
     pub dict: Vec<CachedAugmentEntry>,
     pub tiers: HashMap<String, AugmentTierEntry>,
+    /// The rounds each augment is offered on, where a source tells.
+    pub offered: HashMap<String, Vec<&'static str>>,
     pub comps: Vec<MetaComp>,
     pub items: Vec<CachedMetaItem>,
 }
@@ -164,14 +167,15 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
 
     let load_gen = META_CACHE_GEN.load(std::sync::atomic::Ordering::SeqCst);
 
-    let (dict_raw, tiers, comps, items_raw) = match db.lock() {
+    let (dict_raw, tiers, offered, comps, items_raw) = match db.lock() {
         Ok(conn) => (
             load_augments_dict(&conn).unwrap_or_default(),
             load_augment_tiers_map(&conn).unwrap_or_default(),
+            offered_stages(&conn),
             load_meta_comps(&conn, 65).unwrap_or_default(),
             load_meta_items(&conn, 250).unwrap_or_default(),
         ),
-        Err(_) => (vec![], HashMap::new(), vec![], vec![]),
+        Err(_) => (vec![], HashMap::new(), HashMap::new(), vec![], vec![]),
     };
 
     let dict = dict_raw
@@ -203,6 +207,7 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
     let snap = Arc::new(MetaCacheSnapshot {
         dict,
         tiers,
+        offered,
         comps,
         items,
     });
@@ -328,6 +333,49 @@ fn best_augment<'a>(
         }
     }
     best.map(|(e, s, _)| (e, s))
+}
+
+/// Some augments share a title, or differ only by the "+" that matching ignores: "Tons of Stats!"
+/// comes in two strengths, "Trade Sector" has a "+" version for later rounds. Of those titled like
+/// `entry`, returns the one that best fits the card.
+pub fn same_title_version<'a>(
+    entry: &'a AugmentDictEntry,
+    title: &str,
+    detail: &str,
+    stage: Option<&str>,
+    cache: &'a MetaCacheSnapshot,
+) -> &'a AugmentDictEntry {
+    let Some(own) = cache.dict.iter().find(|c| c.entry.api_name == entry.api_name) else { return entry };
+    // Titles are compared in the language that was read: only one may be shared
+    let read = normalize_for_match(title);
+    let in_vi = score_augment_title(&read, &own.norm_vi) >= score_augment_title(&read, &own.norm_en);
+    let named = |c: &'a CachedAugmentEntry| if in_vi { (&c.norm_vi, &c.entry.name_vi) } else { (&c.norm_en, &c.entry.name_en) };
+    let mut left: Vec<_> = cache.dict.iter().filter(|c| !named(c).0.is_empty() && named(c).0 == named(own).0).collect();
+    if left.len() < 2 {
+        return entry;
+    }
+
+    fn keep<T: Copy>(left: &mut Vec<T>, fits: impl Fn(T) -> bool) {
+        if left.iter().any(|c| fits(*c)) {
+            left.retain(|c| fits(*c));
+        }
+    }
+    let pluses = |text: &str| text.matches('+').count();
+    // A "+" may be missed on screen, but not made up
+    keep(&mut left, |c| pluses(named(c).1) >= pluses(title));
+    if let Some(stage) = stage {
+        keep(&mut left, |c| cache.offered.get(&c.entry.api_name).is_some_and(|on| on.contains(&stage)));
+    }
+    keep(&mut left, |c| pluses(named(c).1) == pluses(title));
+    // Same title on the same round: only the description tells them apart
+    let detail = normalize_for_match(detail);
+    let shared = |c: &CachedAugmentEntry| {
+        let text = normalize_for_match(if in_vi { &c.entry.desc_vi } else { &c.entry.desc_en });
+        let words: HashSet<&str> = text.split(' ').collect();
+        detail.split(' ').filter(|w| words.contains(w)).count()
+    };
+    let most = left.iter().map(|c| shared(c)).max();
+    left.iter().find(|c| Some(shared(c)) == most).map_or(entry, |c| &c.entry)
 }
 
 fn extract_set_priority(api_name: &str) -> u32 {
