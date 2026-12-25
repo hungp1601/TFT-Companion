@@ -703,6 +703,7 @@
   "replay.scanningHint": "Chỉ cần làm một lần cho mỗi video. Bạn cứ xem trong lúc chờ.",
   "replay.scanError": "Có lỗi với các mốc round.",
   "replay.noTextModel": "macOS chưa bật được bộ đọc chữ nên chưa tìm được round. Thường là do ổ đĩa sắp đầy: dọn bớt vài GB rồi thoát hẳn và mở lại HexForge. Bạn cũng có thể bấm bút chì để tự đặt mốc.",
+  "replay.textReaderStuck": "Bộ đọc chữ của macOS không phản hồi, dù HexForge đã khởi động lại nó. Bấm nút quét lại ở trên để thử lần nữa. Nếu vẫn lỗi, hãy khởi động lại máy.",
   "replay.noRounds": "Không thấy round nào trong video. Bấm bút chì để tự đặt mốc.",
   "replay.versus": "gặp {name}",
   "replay.hpChange": "{hp} máu",

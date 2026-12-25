@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import Vision
 @preconcurrency import ScreenCaptureKit
 
 private struct SlotResult: Codable {
@@ -30,31 +29,19 @@ private func recognizeHeaderWithMidY(in image: CGImage, languages: [String], fas
     var matchedMidYFromTop: Double? = nil
     var firstMidYFromTop: Double? = nil
 
-    let request = VNRecognizeTextRequest { req, _ in
-        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
-        for obs in observations {
-            if let top = obs.topCandidates(1).first {
-                let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    let yFromTop = 1.0 - Double(obs.boundingBox.midY)
-                    if firstMidYFromTop == nil {
-                        firstMidYFromTop = yFromTop
-                    }
-                    if matchedMidYFromTop == nil && looksLikeAugmentHeader(trimmed) {
-                        matchedMidYFromTop = yFromTop
-                    }
-                    recognizedLines.append(trimmed)
-                    totalConf += top.confidence
-                    count += 1
-                }
-            }
+    let lines = (try? Ocr.read(image, TextOptions(languages: languages, fast: fast, correction: !fast))) ?? []
+    for line in lines {
+        let yFromTop = 1.0 - Double(line.box.midY)
+        if firstMidYFromTop == nil {
+            firstMidYFromTop = yFromTop
         }
+        if matchedMidYFromTop == nil && looksLikeAugmentHeader(line.text) {
+            matchedMidYFromTop = yFromTop
+        }
+        recognizedLines.append(line.text)
+        totalConf += line.confidence
+        count += 1
     }
-    request.recognitionLevel = fast ? .fast : .accurate
-    request.usesLanguageCorrection = !fast
-    request.recognitionLanguages = languages
-
-    try? Ocr.read(request, in: image)
 
     let text = recognizedLines.joined(separator: " ")
     let avgConf = count > 0 ? (totalConf / Float(count)) : 0.0
@@ -132,27 +119,6 @@ private func recognizeCardSlotsSinglePass(
         let midX: Double
         let midYFromTop: Double
     }
-    var allObs: [ObsItem] = []
-
-    let request = VNRecognizeTextRequest { req, _ in
-        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
-        for obs in observations {
-            guard let top = obs.topCandidates(1).first else { continue }
-            let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            allObs.append(ObsItem(
-                text: trimmed,
-                conf: top.confidence,
-                height: obs.boundingBox.height,
-                midX: Double(obs.boundingBox.midX),
-                midYFromTop: 1.0 - Double(obs.boundingBox.midY)
-            ))
-        }
-    }
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-    request.recognitionLanguages = languages
-
     let ocrInputImg: CGImage
     if bandImg.width < 1200 {
         let upW = bandImg.width * 2
@@ -176,7 +142,15 @@ private func recognizeCardSlotsSinglePass(
         ocrInputImg = bandImg
     }
 
-    try? Ocr.read(request, in: ocrInputImg)
+    let allObs = ((try? Ocr.read(ocrInputImg, TextOptions(languages: languages))) ?? []).map { line in
+        ObsItem(
+            text: line.text,
+            conf: line.confidence,
+            height: line.box.height,
+            midX: Double(line.box.midX),
+            midYFromTop: 1.0 - Double(line.box.midY)
+        )
+    }
 
     if allObs.isEmpty {
         return []

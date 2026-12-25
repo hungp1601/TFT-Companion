@@ -66,4 +66,4 @@ jobs:
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
 
       - name: Cargo unit & real-screenshot OCR tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --test ocr_helper -- --test-threads=1

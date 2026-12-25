@@ -2,37 +2,88 @@ import Foundation
 import CoreGraphics
 import CoreText
 import ImageIO
-import Vision
 @preconcurrency import ScreenCaptureKit
 
-/// How every text read runs. Vision hands part of its work to the system's shared threads and waits
-/// for it. Scans that ran on those threads themselves, several at once, could take them all: Vision
-/// then waited for good, and nothing on screen was read again until the app restarted. So reads
-/// happen one at a time, scans run on threads of their own, and a read that never ends is cancelled.
+/// How every text read runs: one at a time, in a helper process (see OcrWorker.swift) that is
+/// replaced when a read never ends. Scans run on threads of their own: on the system's shared ones,
+/// several at once could take the threads Vision itself was waiting for.
 enum Ocr {
     static let boardQueue = DispatchQueue(label: "hexforge.board-ocr", qos: .userInitiated)
     static let augmentQueue = DispatchQueue(label: "hexforge.augment-ocr", qos: .userInitiated)
     /// How long a scan's caller waits. A scan still queued by then is skipped: nobody wants it.
     static let scanTimeout: TimeInterval = 8.0
     /// Far above a normal read (well under a second).
-    private static let readTimeout: TimeInterval = 30.0
-    /// macOS compiles the text model on the first read of every new app build: measured at ~29s,
-    /// and over a minute on a busy Neural Engine. Cutting that short only makes it start again.
-    private static let firstReadTimeout: TimeInterval = 180.0
-    /// Guarded by `turn`.
-    private static var modelReady = false
+    private static let readLimit: TimeInterval = 10.0
+    /// A new helper loads the text model again: under a second when macOS has it compiled.
+    private static let reloadLimit: TimeInterval = 30.0
+    /// A helper whose reads fail is replaced, but not more often than this.
+    private static let failedHelperAge: TimeInterval = 30.0
 
     private static let turn = NSLock()
-    private static let watchdog = DispatchQueue(label: "hexforge.ocr-watchdog", qos: .userInitiated)
+    // Guarded by `turn`
+    private static var command: [String] = []
+    private static var report = ""
+    private static var log: (String) -> Void = { _ in }
+    /// macOS compiles the text model on the first read of every new app build: measured at ~29s,
+    /// and over a minute on a busy Neural Engine. Cutting that short only makes it start again.
+    private static var firstReadLimit: TimeInterval = 180.0
+    private static var modelReady = false
+    private static var helper: OcrHelper?
 
-    static func read(_ request: VNRecognizeTextRequest, in image: CGImage) throws {
+    private static let stallLock = NSLock()
+    private static var stalls: Int32 = 0
+    static var stallCount: Int32 { stallLock.withLock { stalls } }
+
+    static func useHelper(command: [String], report: String, firstReadLimit: TimeInterval, log: @escaping (String) -> Void) {
+        turn.withLock {
+            self.command = command
+            self.report = report
+            self.firstReadLimit = firstReadLimit
+            self.log = log
+        }
+    }
+
+    static func read(_ image: CGImage, _ options: TextOptions) throws -> [TextLine] {
         turn.lock()
         defer { turn.unlock() }
-        let giveUp = DispatchWorkItem { request.cancel() }
-        watchdog.asyncAfter(deadline: .now() + (modelReady ? readTimeout : firstReadTimeout), execute: giveUp)
-        defer { giveUp.cancel() }
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        modelReady = true
+        if command.isEmpty { return try readTextHere(in: image, options) }
+
+        let current: OcrHelper
+        if let helper {
+            current = helper
+        } else {
+            current = try OcrHelper(command: command)
+            helper = current
+        }
+        let limit = current.hasRead ? readLimit : modelReady ? min(reloadLimit, firstReadLimit) : firstReadLimit
+        do {
+            let lines = try current.read(image, options, limit: limit)
+            modelReady = true
+            return lines
+        } catch OcrError.timedOut(let limit) {
+            stallLock.withLock { stalls += 1 }
+            // A new helper that is too slow may still be compiling the model: give the next one longer
+            if !current.hasRead { modelReady = false }
+            log("WARN OCR: a \(image.width)x\(image.height) read never ended (\(Int(limit))s), text reader restarted. Its threads: \(report)")
+            current.stop(report: report)
+            helper = nil
+            throw OcrError.timedOut(limit)
+        } catch OcrError.helperGone {
+            log("WARN OCR: the text reader stopped by itself")
+            current.stop(report: nil)
+            helper = nil
+            throw OcrError.helperGone
+        } catch OcrError.badPicture {
+            throw OcrError.badPicture
+        } catch {
+            // Once macOS failed to load the model (a nearly full disk), it keeps failing in that process
+            if Date().timeIntervalSince(current.started) > failedHelperAge {
+                log("WARN OCR: read failed, text reader restarted: \(error.localizedDescription)")
+                current.stop(report: nil)
+                helper = nil
+            }
+            throw error
+        }
     }
 
     /// Read a small drawn text at launch, so the model is compiled before a match needs it.
@@ -50,11 +101,7 @@ enum Ocr {
         ctx.textPosition = CGPoint(x: 20, y: 25)
         CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
         guard let image = ctx.makeImage() else { return }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        request.recognitionLanguages = ["vi-VN", "en-US"]
-        try read(request, in: image)
+        _ = try read(image, TextOptions(languages: ["vi-VN", "en-US"], correction: false))
     }
 
     /// Runs `scan` on `queue`, or returns nil when its caller stopped waiting before its turn came.

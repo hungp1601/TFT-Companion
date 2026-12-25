@@ -10,7 +10,7 @@
     "tauri": "tauri",
     "test": "node --test tests/*.test.ts",
     "test:match": "cargo test --manifest-path src-tauri/Cargo.toml --lib a_whole_match",
-    "verify": "npx tsc --noEmit && npm test && npm run build && cargo check --manifest-path src-tauri/Cargo.toml --all-targets && cargo test --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1"
+    "verify": "npx tsc --noEmit && npm test && npm run build && cargo check --manifest-path src-tauri/Cargo.toml --all-targets && cargo test --manifest-path src-tauri/Cargo.toml --lib --test ocr_helper -- --test-threads=1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

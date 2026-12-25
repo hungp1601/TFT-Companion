@@ -13,6 +13,7 @@ fn compile_macos_scanner_lib() {
 
     let swift_files = [
         "macos-helper/ScannerShared.swift",
+        "macos-helper/OcrWorker.swift",
         "macos-helper/AugmentScannerLib.swift",
         "macos-helper/BoardOcr.swift",
         "macos-helper/ShopOcr.swift",

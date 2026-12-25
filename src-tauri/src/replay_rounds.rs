@@ -20,6 +20,13 @@ const READERS: usize = 2;
 /// The UI explains this one (`replay.noTextModel`).
 #[cfg(target_os = "macos")]
 const NO_TEXT_MODEL: &str = "no-text-model";
+/// So does it this one (`replay.textReaderStuck`).
+#[cfg(target_os = "macos")]
+const TEXT_READER_STUCK: &str = "text-reader-stuck";
+/// Reads that never end before the scan gives up. Each takes 10s or more, and the text reader is
+/// restarted after it, so a second one means that restarting does not help.
+#[cfg(target_os = "macos")]
+const MAX_STALLS: i32 = 2;
 
 struct Sample {
     at: f64,
@@ -239,10 +246,17 @@ pub fn scan_video(path: &std::path::Path, progress: impl FnMut(f64)) -> Result<V
         .map(|_| video::Video::open(path))
         .collect::<Option<Vec<_>>>()
         .ok_or("This file cannot be read as a video")?;
+    let stalls_before = crate::ocr_helper::stalls();
+    let stalls = || crate::ocr_helper::stalls() - stalls_before;
     // Without its text model every read fails. macOS builds the model on first use, which fails on a
-    // nearly full disk, and then keeps failing in this process until the app is restarted.
+    // nearly full disk. A read that hung says nothing about that: look again with the new reader.
     if videos[0].stage_at(0.0).is_none() {
-        return Err(NO_TEXT_MODEL.to_string());
+        if stalls() == 0 {
+            return Err(NO_TEXT_MODEL.to_string());
+        }
+        if videos[0].stage_at(0.0).is_none() {
+            return Err(TEXT_READER_STUCK.to_string());
+        }
     }
     let duration = videos[0].duration;
     let failed = &AtomicUsize::new(0);
@@ -250,6 +264,9 @@ pub fn scan_video(path: &std::path::Path, progress: impl FnMut(f64)) -> Result<V
         .into_iter()
         .map(|video| {
             move |at| {
+                if stalls() >= MAX_STALLS {
+                    return None;
+                }
                 let stage = video.stage_at(at);
                 failed.fetch_add(usize::from(stage.is_none()), Ordering::Relaxed);
                 stage
@@ -257,6 +274,9 @@ pub fn scan_video(path: &std::path::Path, progress: impl FnMut(f64)) -> Result<V
         })
         .collect();
     let rounds = find_rounds(duration, &mut readers, progress);
+    if stalls() >= MAX_STALLS {
+        return Err(TEXT_READER_STUCK.to_string());
+    }
     // The last frames of a cut-off recording may be missing. More than that, and an empty or
     // patchy result would be saved as if the video had been read. A stretch that fails is read at
     // every step, so failures are counted against all steps, also the ones that were skipped.
