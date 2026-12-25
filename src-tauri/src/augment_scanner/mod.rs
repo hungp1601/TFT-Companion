@@ -13,6 +13,9 @@ pub use scanner::{run_augment_scan, spawn_auto_scanner};
 pub(super) struct SwiftSlotResult {
     pub(super) index: usize,
     pub(super) text: String,
+    /// What the scan caught of the description under the title.
+    #[serde(default)]
+    pub(super) detail: String,
     pub(super) confidence: f32,
     #[serde(default)]
     pub(super) anchor_x: Option<f64>,
@@ -478,6 +481,8 @@ mod fast_path_tests {
         }
         assert!(cards.is_augment_screen, "header '{}'", cards.header_text);
         assert_eq!(cards.slots.len(), 3, "{:?}", cards.slots);
+        // Two augments are called "Cộng Mệt Nghỉ!": the numbers in the description tell which one it is
+        assert!(cards.slots[1].detail.contains("44"), "{:?}", cards.slots[1]);
         assert!(!scan("board-after-pick.jpg").is_augment_screen);
     }
 }

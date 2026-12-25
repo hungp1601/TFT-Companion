@@ -335,18 +335,79 @@ fn a_card_shows_the_tier_of_the_round_it_is_offered_on() {
                 })
                 .collect(),
             tiers: crate::meta_data::load_augment_tiers_map(&conn).unwrap(),
+            offered: crate::meta_data::offered_stages(&conn),
             comps: vec![],
             items: vec![],
         }
     };
     let academy = snapshot("tftacademy");
-    let tier = |i: usize, stage: &str, cache: &MetaCacheSnapshot| stage_tier(&entries[i], stage, cache);
+    let tier = |i: usize, stage: &str, cache: &MetaCacheSnapshot| {
+        stage_tier(same_title_version(&entries[i], &entries[i].name_vi, "", Some(stage), cache), stage, cache)
+    };
     assert_eq!(tier(0, "2-1", &academy).as_deref(), Some("S"));
-    // OCR cannot tell the 3-2 version from the 2-1 one: both read "Advanced Loan".
+    // The "+" of the 3-2 version was missed on screen: both read "Advanced Loan".
     assert_eq!(tier(0, "3-2", &academy).as_deref(), Some("C"));
     assert_eq!(tier(0, "4-2", &academy), None);
     assert_eq!(tier(2, "2-1", &academy), None);
     assert_eq!(tier(0, "2-1", &snapshot("metatft")), None);
+}
+
+/// Titles, descriptions and rounds of real augments that share a name.
+#[test]
+fn augments_with_the_same_title_are_told_apart() {
+    use crate::meta_data::{normalize_for_match, CachedAugmentEntry};
+    let all: [(&str, &str, &str, &[&str]); 9] = [
+        ("DA_TradeSectorPlus", "Khu Giao Dịch+", "Nhận 1 lượt đổi Cửa Hàng mỗi vòng đấu. Nhận 8 vàng.", &["3-2"]),
+        ("DA_TradeSector", "Khu Giao Dịch", "Nhận 1 lượt đổi Cửa Hàng mỗi vòng đấu. Nhận 2 vàng.", &["2-1"]),
+        ("DA_VIPAccessPlus", "Hộp Mù", "Nhận 1 Nâng Cấp Vàng ngẫu nhiên, nhưng mất 8 vàng.", &["3-2"]),
+        ("DA_VIPAccess", "Hộp Mù", "Nhận 1 Nâng Cấp Vàng ngẫu nhiên, nhưng mất 5 vàng.", &["2-1"]),
+        ("DA_VIPAccessPlusPlus", "Hộp Mù", "Nhận 1 Nâng Cấp Vàng ngẫu nhiên, nhưng mất 14 vàng.", &["4-2"]),
+        ("DA_TonsOfStatsII", "Cộng Mệt Nghỉ!", "Đội của bạn nhận thêm 88 Máu, 8% Sức Mạnh Công Kích", &["3-2", "4-2"]),
+        ("DA_TonsOfStatsI", "Cộng Mệt Nghỉ!", "Đội của bạn nhận thêm 44 Máu, 4% Sức Mạnh Công Kích", &["3-2", "4-2"]),
+        ("DA_Replication", "Nhân Bản", "Chọn 1 trong 3 trang bị thành phần.", &["2-1", "3-2"]),
+        ("DA_Cloning", "Nhân Bản", "Sau mỗi giao tranh người chơi, nhận 1 bản sao của một tướng", &["2-1"]),
+    ];
+    let cache = MetaCacheSnapshot {
+        dict: all
+            .iter()
+            .map(|(api, name, desc, _)| CachedAugmentEntry {
+                entry: AugmentDictEntry {
+                    api_name: api.to_string(),
+                    name_en: String::new(),
+                    name_vi: name.to_string(),
+                    desc_en: String::new(),
+                    desc_vi: desc.to_string(),
+                    icon: String::new(),
+                    tier_type: String::new(),
+                },
+                norm_vi: normalize_for_match(name),
+                norm_en: String::new(),
+            })
+            .collect(),
+        tiers: Default::default(),
+        offered: all.iter().map(|(api, _, _, on)| (api.to_string(), on.to_vec())).collect(),
+        comps: vec![],
+        items: vec![],
+    };
+    let read = |title: &str, detail: &str, stage: Option<&str>| {
+        let (entry, _) = match_augment_cached(title, &cache.dict).unwrap();
+        same_title_version(entry, title, detail, stage, &cache).api_name.as_str()
+    };
+    // The "+", also when the round is not known
+    assert_eq!(read("Khu Giao Dịch", "", None), "DA_TradeSector");
+    assert_eq!(read("Khu Giao Dịch+", "", None), "DA_TradeSectorPlus");
+    // A missed "+" is made up for by the round
+    assert_eq!(read("Khu Giao Dịch", "", Some("3-2")), "DA_TradeSectorPlus");
+    // The round
+    assert_eq!(read("Hộp Mù", "", Some("2-1")), "DA_VIPAccess");
+    assert_eq!(read("Hộp Mù", "", Some("3-2")), "DA_VIPAccessPlus");
+    assert_eq!(read("Hộp Mù", "", Some("4-2")), "DA_VIPAccessPlusPlus");
+    assert_eq!(read("Nhân Bản", "", Some("3-2")), "DA_Replication");
+    // The description
+    assert_eq!(read("Cộng Mệt Nghỉ!", "Đội của bạn nhận thêm 44 Máu, 4%", Some("4-2")), "DA_TonsOfStatsI");
+    assert_eq!(read("Cộng Mệt Nghỉ!", "Đội của bạn nhận thêm 88 Máu, 8%", Some("4-2")), "DA_TonsOfStatsII");
+    assert_eq!(read("Nhân Bản", "Sau mỗi giao tranh người chơi,", Some("2-1")), "DA_Cloning");
+    assert_eq!(read("Nhân Bản", "Chọn 1 trong 3 trang bị", Some("2-1")), "DA_Replication");
 }
 
 /// 3-2 in a real match: the first scan caught the titles fading in and read "Hộp Mù II" as "Hộp Mù".
