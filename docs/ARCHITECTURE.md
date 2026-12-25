@@ -12,7 +12,7 @@ HexForge Companion is a **Rust + Tauri v2** native desktop application for Teamf
 ## Core Engineering Principles
 
 1. **Zero-Bloat Native macOS Core** — Rust backend + native macOS WebKit; no Overwolf, no Electron.
-2. **In-Process Vision OCR (macOS)** — `AugmentScannerLib.swift` is statically linked via C FFI (`hexforge_scan_augments`), eliminating subprocess spawn latency and using perceptual header hashing to skip unchanged frames.
+2. **Native Vision OCR (macOS)** — `AugmentScannerLib.swift` is statically linked via C FFI (`hexforge_scan_augments`), using perceptual header hashing to skip unchanged frames. Vision itself runs in one long-lived helper, the app started again with `--ocr-helper` (`OcrWorker.swift`): a Vision read can hang for good, so a helper that stops answering is killed and replaced, and its threads are saved to `logs/ocr-stuck.txt`.
 3. **Zero-Latency Local Assets (`hexasset://`)** — Custom async Tauri URI scheme protocol fetches Data Dragon PNGs once and serves them from local disk with immutable caching.
 4. **Offline-First Storage** — SQLite in **WAL mode** (`rusqlite` bundled) + in-memory `RwLock` snapshot cache for sub-millisecond meta lookups.
 5. **Riot Policy Compliance** — Zero live opponent scouting, zero decision dictation, one-click GDPR local data wipe, and legal boilerplate on every view.

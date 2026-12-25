@@ -18,6 +18,7 @@ mod drag_ghost;
 mod hotkey;
 mod match_recorder;
 mod meta_data;
+pub mod ocr_helper;
 mod overlay;
 mod process_watcher;
 mod rate_limit;
@@ -304,7 +305,10 @@ pub fn run() {
             process_watcher::spawn_watcher(handle.clone(), watcher_flag_setup.clone());
 
             #[cfg(target_os = "macos")]
-            augment_scanner::warm_up_ocr();
+            {
+                ocr_helper::enable(std::env::current_exe().ok(), &app_data_dir.join("logs").join("ocr-stuck.txt"));
+                augment_scanner::warm_up_ocr();
+            }
 
             // Start optional background augment auto-scanner
             augment_scanner::spawn_auto_scanner(handle.clone(), watcher_flag_setup.clone());

@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import Vision
 import CoreMedia
 @preconcurrency import ScreenCaptureKit
 
@@ -337,40 +336,8 @@ func runVisionOnCroppedStrip(
     framedForOcr: (height: Int, margin: Int)? = nil,
     out: inout [BoardOcrLine]
 ) throws {
-    var localLines: [BoardOcrLine] = []
     let framed = framedForOcr.flatMap { frameForOcr(cropped, height: $0.height, margin: $0.margin) }
     let area = framed?.area ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-    let request = VNRecognizeTextRequest { req, _ in
-        guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
-        for obs in observations {
-            guard let top = obs.topCandidates(1).first else { continue }
-            let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            // Relative to the strip itself, without the margin around it
-            let raw = obs.boundingBox
-            let bb = CGRect(
-                x: (raw.minX - area.minX) / area.width,
-                y: (raw.minY - area.minY) / area.height,
-                width: raw.width / area.width,
-                height: raw.height / area.height
-            )
-            let localX = Double(bb.origin.x)
-            let localY = 1.0 - Double(bb.origin.y + bb.size.height)
-            localLines.append(BoardOcrLine(
-                text: trimmed,
-                x: box.x + localX * box.w,
-                y: max(0.0, box.y + localY * box.h),
-                w: Double(bb.size.width) * box.w,
-                h: Double(bb.size.height) * box.h,
-                confidence: top.confidence
-            ))
-        }
-    }
-    request.recognitionLevel = fast ? .fast : .accurate
-    request.usesLanguageCorrection = usesLanguageCorrection
-    request.recognitionLanguages = languages
-    request.minimumTextHeight = 0.006
-
     let ocrImg: CGImage
     // Upscale narrow OR short HUD strips (e.g. 1280x720 top stage bar or thin gold/shop band).
     // The tall lobby HP sidebar is included up to a ~1440px wide window: at 1280x720 your own HP
@@ -403,8 +370,21 @@ func runVisionOnCroppedStrip(
         ocrImg = cropped
     }
 
-    try Ocr.read(request, in: ocrImg)
-    out.append(contentsOf: localLines)
+    let options = TextOptions(languages: languages, fast: fast, correction: usesLanguageCorrection, minHeight: 0.006)
+    for line in try Ocr.read(ocrImg, options) {
+        // Relative to the strip itself, without the margin around it
+        let localX = Double((line.box.minX - area.minX) / area.width)
+        let localH = Double(line.box.height / area.height)
+        let localY = 1.0 - Double((line.box.minY - area.minY) / area.height) - localH
+        out.append(BoardOcrLine(
+            text: line.text,
+            x: box.x + localX * box.w,
+            y: max(0.0, box.y + localY * box.h),
+            w: Double(line.box.width / area.width) * box.w,
+            h: localH * box.h,
+            confidence: line.confidence
+        ))
+    }
 }
 
 /// Where the "4-5" stage text sits in the top bar.
@@ -560,33 +540,18 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
 
         let ocrImage = downscaleForOcr(image, maxWidth: 1600)
 
-        let request = VNRecognizeTextRequest { req, _ in
-            guard let observations = req.results as? [VNRecognizedTextObservation] else { return }
-            for obs in observations {
-                guard let top = obs.topCandidates(1).first else { continue }
-                let trimmed = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty { continue }
-                let bb = obs.boundingBox
+        do {
+            for line in try Ocr.read(ocrImage, TextOptions(languages: languages, minHeight: 0.011)) {
                 // Convert Vision bottom-left origin to top-left normalized coordinates
-                let x = Double(bb.origin.x)
-                let y = 1.0 - Double(bb.origin.y + bb.size.height)
                 lines.append(BoardOcrLine(
-                    text: trimmed,
-                    x: x,
-                    y: max(0.0, y),
-                    w: Double(bb.size.width),
-                    h: Double(bb.size.height),
-                    confidence: top.confidence
+                    text: line.text,
+                    x: Double(line.box.minX),
+                    y: max(0.0, 1.0 - Double(line.box.maxY)),
+                    w: Double(line.box.width),
+                    h: Double(line.box.height),
+                    confidence: line.confidence
                 ))
             }
-        }
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = languages
-        request.minimumTextHeight = 0.011
-
-        do {
-            try Ocr.read(request, in: ocrImage)
         } catch {
             let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
             return BoardOcrOutput(

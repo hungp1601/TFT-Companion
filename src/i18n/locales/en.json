@@ -703,6 +703,7 @@
   "replay.scanningHint": "Done once per video. You can keep watching meanwhile.",
   "replay.scanError": "Something went wrong with the round times.",
   "replay.noTextModel": "macOS could not start its text reader, so no rounds were found. A nearly full disk is the usual cause: free a few GB, then quit HexForge and open it again. You can also press the pencil to set the rounds yourself.",
+  "replay.textReaderStuck": "The macOS text reader is not responding, even after HexForge restarted it. Press the rescan button above to try again. If it still fails, restart your Mac.",
   "replay.noRounds": "No rounds found in this video. Use the pencil to set them yourself.",
   "replay.versus": "vs {name}",
   "replay.hpChange": "{hp} HP",

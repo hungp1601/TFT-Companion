@@ -70,7 +70,11 @@ export function ReplayRoundsPanel({ rounds, progress, error, scan, save, results
           <small>{t("replay.scanningHint")}</small>
         </div>
       )}
-      {error && <p className="hex-rounds-error" role="alert">{error === "no-text-model" ? t("replay.noTextModel") : `${t("replay.scanError")} ${error}`}</p>}
+      {error && <p className="hex-rounds-error" role="alert">{
+        error === "no-text-model" ? t("replay.noTextModel")
+          : error === "text-reader-stuck" ? t("replay.textReaderStuck")
+          : `${t("replay.scanError")} ${error}`
+      }</p>}
       {editing && <p className="hex-rounds-hint">{t("replay.editHint", { time: now })}</p>}
       {!scanning && !error && !editing && rounds.length === 0 && (
         <p className="hex-rounds-hint">{t("replay.noRounds")}</p>

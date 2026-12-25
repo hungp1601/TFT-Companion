@@ -77,10 +77,14 @@ fn scanning_again_keeps_the_users_rounds() {
 }
 
 /// Reads a real recording: REPLAY=/path/to/match.mp4 cargo test --lib real_replay -- --ignored --nocapture
+/// Set APP=/path/to/target/debug/hexforge-companion to read text in a helper, as the app does.
 #[test]
 #[ignore = "needs a recorded match"]
 fn real_replay() {
     let path = std::env::var("REPLAY").expect("set REPLAY to a recorded match");
+    if let Some(app) = std::env::var_os("APP") {
+        crate::ocr_helper::enable(Some(app.into()), &std::env::temp_dir().join("ocr-stuck.txt"));
+    }
     let begun = std::time::Instant::now();
     let rounds = scan_video(path.as_ref(), |_| {}).unwrap();
     for r in &rounds {

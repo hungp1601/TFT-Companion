@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import Vision
 import CoreMedia
 @preconcurrency import ScreenCaptureKit
 
