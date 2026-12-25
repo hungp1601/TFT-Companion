@@ -1,6 +1,6 @@
 # HexForge Companion — Riot Games Compliance Notes
 
-Describes what the app does as of v1.5.3 (December 2026), next to the Riot policy area each feature touches. Update it together with the feature.
+Describes what the app does as of v1.5.4 (December 2026), next to the Riot policy area each feature touches. Update it together with the feature.
 
 It is **not** a statement that Riot has approved the app. Section 1 lists the features that need a decision before this document goes into a Production API key application.
 

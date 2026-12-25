@@ -1,7 +1,7 @@
 {
   "name": "hexforge-companion",
   "private": true,
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "TFT desktop companion overlay — HexForge Companion",
   "scripts": {
     "dev": "vite",
