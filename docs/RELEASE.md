@@ -14,7 +14,27 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.5.3 (Latest)
+## What's New in v1.5.4 (Latest)
+
+- **Screen reading recovers by itself (macOS)**: when the macOS text reader stops responding, HexForge restarts it within about 10 seconds. Before, augment tiers, round tracking and the search for rounds in a video stayed stuck until you restarted the app.
+- **Fixes**:
+  - Finding rounds in a recorded match no longer waits at 0% forever. If the text reader cannot be restarted, the video page says so and you can scan again.
+  - Augments that share a name now show the right tier: "Tons of Stats!", "Blind Box", and versions with and without "+". The app uses the "+", the round and the card's description. Matches recorded earlier are not corrected.
+
+The first launch after updating can take about 30 seconds before text is read, while macOS prepares its text reader.
+
+### Ghi chú phát hành v1.5.4 (VI)
+
+- **Tự khôi phục khi đọc màn hình bị treo (macOS)**: khi bộ đọc chữ của macOS không phản hồi, HexForge tự khởi động lại nó sau khoảng 10 giây. Trước đây tier lõi, theo dõi vòng đấu và việc tìm round trong video bị kẹt đến khi bạn mở lại app.
+- **Sửa lỗi**:
+  - Tìm round trong video trận đấu không còn đứng mãi ở 0%. Nếu không khởi động lại được bộ đọc chữ, trang video sẽ báo và bạn có thể quét lại.
+  - Các lõi trùng tên giờ hiện đúng tier: "Cộng Mệt Nghỉ!", "Hộp Mù", "Nhân Bản", và các bản có hoặc không có dấu "+". App dựa vào dấu "+", vòng đấu và mô tả trên thẻ. Các trận đã lưu trước đó không được sửa lại.
+
+Lần mở đầu tiên sau khi cập nhật có thể mất khoảng 30 giây mới đọc được chữ, vì macOS cần chuẩn bị bộ đọc chữ.
+
+---
+
+## What's New in v1.5.3
 
 - **Augment tiers show up sooner (macOS)**: about 0.2 seconds after the names can be read, instead of up to 2 to 3 seconds when the "Choose One" title was missed. Cards also stop closing and reopening while you choose. Measured on one recorded match.
 - **TFT Academy tiers follow the round**: on 2-1, 3-2 and 4-2 the overlay shows the tier for that round, and for the right version of augments that share a name ("+" and "++").
