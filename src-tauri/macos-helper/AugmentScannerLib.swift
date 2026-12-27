@@ -57,19 +57,21 @@ private func looksLikeAugmentHeader(_ text: String) -> Bool {
     }
     let lower = trimmed.lowercased()
     let keywords = [
-        // Augment headers (EN + VI)
+        // Augment headers (EN + VI + KO)
         "choose one", "choose an augment", "select an augment",
         "chọn một", "chon mot", "chọn lõi", "chon loi", "nâng cấp", "nang cap",
-        // Item Anvil / Artifact / Radiant Armory headers (EN + VI)
+        "하나 선택", "증강 선택", "증강을 선택", "증강",
+        // Item Anvil / Artifact / Radiant Armory headers (EN + VI + KO)
         "choose an item", "select an item", "armory", "artifact", "radiant", "anvil",
         "chọn 1", "chon 1", "trang bị", "trang bi", "tạo tác", "tao tac",
-        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren"
+        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren",
+        "아이템 선택", "아이템을 선택", "무기고", "유물", "찬란한", "모루", "완성 아이템", "조합 아이템"
     ]
     return keywords.contains { lower.contains($0) }
 }
 
 /// Loose pre-filter for 2-stage header gating: decides if `.fast` OCR output could possibly be
-/// a Vietnamese/English augment or armory header that warrants `.accurate` confirmation.
+/// a Vietnamese/English/Korean augment or armory header that warrants `.accurate` confirmation.
 private func mightBeAugmentHeader(_ text: String) -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty || trimmed.count > 64 {
@@ -79,7 +81,8 @@ private func mightBeAugmentHeader(_ text: String) -> Bool {
     // Avoid short 3-letter ASCII stems ("ren", "cap", "tao", "mot", "vu") that match opponent names
     let stems = [
         "chọn", "chon", "lõi", "nâng", "cấp", "tạo", "tác", "vật", "vũ", "rèn",
-        "choose", "select", "augment", "armory", "artifact", "radiant", "anvil"
+        "choose", "select", "augment", "armory", "artifact", "radiant", "anvil",
+        "선택", "증강", "무기고", "유물", "찬란", "모루", "아이템"
     ]
     return stems.contains { lower.contains($0) }
 }
@@ -526,7 +529,17 @@ public func hexforge_scan_augments(
     let prevHashStr = prevHashC.map { String(cString: $0) }
     let prevHash = prevHashStr.flatMap { UInt64($0, radix: 16) }
     let langStr = langC.map { String(cString: $0) }
-    let languages = (langStr == "en") ? ["en-US", "vi-VN"] : ["vi-VN", "en-US"]
+    let languages: [String]
+    switch langStr {
+    case "ko":
+        languages = ["ko-KR", "en-US"]
+    case "en":
+        languages = ["en-US", "vi-VN"]
+    case "vi":
+        languages = ["vi-VN", "en-US"]
+    default:
+        languages = ["vi-VN", "en-US", "ko-KR"]
+    }
 
     if let path = imagePath, !path.isEmpty {
         guard let img = loadImageFromFile(path) else {

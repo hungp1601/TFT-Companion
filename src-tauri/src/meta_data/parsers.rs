@@ -432,6 +432,7 @@ pub fn parse_metatft_items_json(raw: &str, comps: &[MetaComp]) -> Result<Vec<Met
             item_name,
             name_en: String::new(),
             name_vi: String::new(),
+            name_ko: String::new(),
             avg_placement,
             win_rate,
             top4_rate,

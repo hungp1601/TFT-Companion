@@ -64,8 +64,10 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
             api_name TEXT PRIMARY KEY,
             name_en TEXT NOT NULL DEFAULT '',
             name_vi TEXT NOT NULL DEFAULT '',
+            name_ko TEXT NOT NULL DEFAULT '',
             desc_en TEXT NOT NULL DEFAULT '',
             desc_vi TEXT NOT NULL DEFAULT '',
+            desc_ko TEXT NOT NULL DEFAULT '',
             icon TEXT NOT NULL DEFAULT '',
             tier_type TEXT NOT NULL DEFAULT 'Unknown',
             updated_at TEXT DEFAULT (datetime('now'))
@@ -113,6 +115,7 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
             item_name TEXT PRIMARY KEY,
             name_en TEXT NOT NULL DEFAULT '',
             name_vi TEXT NOT NULL DEFAULT '',
+            name_ko TEXT NOT NULL DEFAULT '',
             tier TEXT NOT NULL,
             item_type TEXT NOT NULL DEFAULT 'Craftable',
             avg_placement REAL NOT NULL DEFAULT 4.5,
@@ -183,9 +186,12 @@ pub fn init_database(db_path: &str) -> Result<Connection, rusqlite::Error> {
             ON rank_snapshots(puuid, taken_at);
     ")?;
 
-    // Safe migration for existing DBs created before name_en/name_vi or round roll/xp/augment columns
+    // Safe migration for existing DBs created before name_en/name_vi/name_ko or round roll/xp/augment columns
+    let _ = conn.execute("ALTER TABLE augments_dict ADD COLUMN name_ko TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE augments_dict ADD COLUMN desc_ko TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE meta_items ADD COLUMN name_en TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE meta_items ADD COLUMN name_vi TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE meta_items ADD COLUMN name_ko TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN xp_text TEXT NOT NULL DEFAULT ''", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN roll_count INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE match_rounds ADD COLUMN leveled_up INTEGER NOT NULL DEFAULT 0", []);

@@ -94,11 +94,15 @@ export function DashboardHeader({
           aria-label={t("settings.language")}
           className="hex-lang-select"
           value={locale}
-          onChange={(e) => setLocale(e.target.value === "vi" ? "vi" : "en")}
+          onChange={(e) => {
+            const v = e.target.value;
+            setLocale(v === "ko" || v === "vi" ? v : "en");
+          }}
           title={t("settings.language")}
         >
-          <option value="vi" title="Tiếng Việt">VI</option>
+          <option value="ko" title="한국어">KO</option>
           <option value="en" title="English">EN</option>
+          <option value="vi" title="Tiếng Việt">VI</option>
         </select>
       </div>
     </header>

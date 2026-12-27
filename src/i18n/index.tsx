@@ -9,12 +9,14 @@ import {
 } from "react";
 import vi from "./locales/vi.json";
 import en from "./locales/en.json";
+import ko from "./locales/ko.json";
 
-export type Locale = "vi" | "en";
+export type Locale = "ko" | "en" | "vi";
 
 const STORAGE_KEY = "hexforge_locale";
 
 const DICT: Record<Locale, Record<string, string>> = {
+  ko,
   vi,
   en,
 };
@@ -34,8 +36,8 @@ interface I18nContextValue {
   locale: Locale;
   setLocale: (next: Locale) => void;
   t: (key: string, vars?: TranslateVars) => string;
-  /** Inline pair for text not in the locale JSON: Vietnamese first, English second. */
-  tx: (vi: string, en: string) => string;
+  /** Inline translation for text not in the locale JSON. */
+  tx: (vi: string, en: string, ko?: string) => string;
 }
 
 const I18nContext = createContext<I18nContextValue>({
@@ -59,17 +61,20 @@ export function tNow(key: string, vars?: TranslateVars): string {
  * during render of a component that uses `useI18n()` (it re-renders on a language change)
  * and include `locale` in any useMemo deps that capture its result.
  */
-export function txNow(vi: string, en: string): string {
-  return resolveLocale() === "vi" ? vi : en;
+export function txNow(vi: string, en: string, ko?: string): string {
+  const loc = resolveLocale();
+  if (loc === "ko") return ko ?? en;
+  return loc === "vi" ? vi : en;
 }
 
-/** Vietnamese when the OS/WebView prefers it, otherwise English. */
+/** Korean or Vietnamese when the OS/WebView prefers it, otherwise English. */
 export function detectSystemLocale(): Locale {
   try {
     const prefs =
       navigator.languages?.length ? navigator.languages : [navigator.language];
     for (const tag of prefs) {
       const base = tag?.toLowerCase().split(/[-_]/)[0];
+      if (base === "ko") return "ko";
       if (base === "vi") return "vi";
       if (base === "en") return "en";
     }
@@ -83,7 +88,7 @@ export function detectSystemLocale(): Locale {
 export function resolveLocale(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "vi" || saved === "en") return saved;
+    if (saved === "ko" || saved === "vi" || saved === "en") return saved;
   } catch {
     // ignore
   }
@@ -105,7 +110,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // Keep Dashboard and Overlay WebViews in sync when language changes in either window
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && (e.newValue === "vi" || e.newValue === "en")) {
+      if (e.key === STORAGE_KEY && (e.newValue === "ko" || e.newValue === "vi" || e.newValue === "en")) {
         setLocaleState(e.newValue);
       }
     };
@@ -124,7 +129,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
 
   const tx = useCallback(
-    (viText: string, enText: string) => (locale === "vi" ? viText : enText),
+    (viText: string, enText: string, koText?: string) =>
+      locale === "ko" ? (koText ?? enText) : locale === "vi" ? viText : enText,
     [locale]
   );
 

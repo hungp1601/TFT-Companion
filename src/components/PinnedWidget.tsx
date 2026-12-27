@@ -18,8 +18,8 @@ export function PinnedWidget({ data, rankLabel, inGame, onUnpin }: Props) {
   const { t, tx } = useI18n();
   const name = `${data.game_name}#${data.tag_line}`;
   const level = t("comps.detail.level", { n: data.summoner_level });
-  const status = inGame ? tx("Trong trận", "In game") : tx("Phòng chờ", "Lobby");
-  const unpin = tx("Bỏ ghim", "Unpin");
+  const status = inGame ? tx("Trong trận", "In game", "게임 중") : tx("Phòng chờ", "Lobby", "대기 중");
+  const unpin = tx("Bỏ ghim", "Unpin", "고정 해제");
 
   return (
     <div className="hex-pinned-widget hex-hud-interactive">

@@ -10,6 +10,7 @@ export interface RoundAugmentOption {
   api_name: string;
   name_vi: string;
   name_en: string;
+  name_ko?: string;
   icon?: string;
   rarity?: string; // "Silver" | "Gold" | "Prismatic" | "Unknown"
   tier?: string; // "S" | "A" | "B" | "C" | "D" | "?"
@@ -24,6 +25,7 @@ export interface RoundAugmentChoice {
   picked_api_name?: string | null;
   picked_name_vi?: string | null;
   picked_name_en?: string | null;
+  picked_name_ko?: string | null;
   picked_source?: string | null; // "icon" | "click" | "cursor" | "riot_api" | "manual"
 }
 

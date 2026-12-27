@@ -26,6 +26,7 @@ pub(in crate::round_tracker) struct AugmentSlotAnchor {
     pub(in crate::round_tracker) api_name: String,
     pub(in crate::round_tracker) name_vi: String,
     pub(in crate::round_tracker) name_en: String,
+    pub(in crate::round_tracker) name_ko: String,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -137,6 +138,11 @@ pub(in crate::round_tracker) fn merge_augment_offer_slots(
                     slot.name_vi.clone()
                 } else {
                     slot.name_en.clone()
+                },
+                name_ko: if slot.name_ko.is_empty() {
+                    slot.name_en.clone()
+                } else {
+                    slot.name_ko.clone()
                 },
                 icon: slot.icon.clone(),
                 rarity: slot.rarity.clone(),
@@ -296,6 +302,11 @@ pub(in crate::round_tracker) fn update_augment_slot_anchors(
                 s.name_vi.clone()
             } else {
                 s.name_en.clone()
+            },
+            name_ko: if s.name_ko.is_empty() {
+                s.name_en.clone()
+            } else {
+                s.name_ko.clone()
             },
         };
         if let Some(existing) = anchors.iter_mut().find(|a| a.slot_index == slot_idx) {
@@ -495,6 +506,7 @@ pub fn finalize_augment_selection(app: &AppHandle) {
                         pending.choice.picked_api_name = Some(picked.api_name.clone());
                         pending.choice.picked_name_vi = Some(picked.name_vi.clone());
                         pending.choice.picked_name_en = Some(picked.name_en.clone());
+                        pending.choice.picked_name_ko = Some(picked.name_ko.clone());
                         pending.choice.picked_source = Some("click".to_string());
                     }
                     None => {

@@ -162,6 +162,7 @@ fn cached_rows_follow_the_setting_and_ignore_another_sets_list() {
         item_name: "DA_I".into(),
         name_en: String::new(),
         name_vi: String::new(),
+        name_ko: String::new(),
         tier: "S".into(),
         item_type: "Craftable".into(),
         avg_placement: 4.0,

@@ -11,12 +11,13 @@ pub fn save_meta_items(conn: &Connection, items: &[MetaItem]) -> Result<(), rusq
     for it in items {
         tx.execute(
             "INSERT OR REPLACE INTO meta_items
-             (item_name, name_en, name_vi, tier, item_type, avg_placement, win_rate, top4_rate, frequency, popular_units_json, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'))",
+             (item_name, name_en, name_vi, name_ko, tier, item_type, avg_placement, win_rate, top4_rate, frequency, popular_units_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, datetime('now'))",
             params![
                 it.item_name,
                 it.name_en,
                 it.name_vi,
+                it.name_ko,
                 it.tier,
                 it.item_type,
                 it.avg_placement,
@@ -34,22 +35,23 @@ pub fn save_meta_items(conn: &Connection, items: &[MetaItem]) -> Result<(), rusq
 
 pub fn load_meta_items(conn: &Connection, limit: usize) -> Result<Vec<MetaItem>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT item_name, name_en, name_vi, tier, item_type, avg_placement, win_rate, top4_rate, frequency, popular_units_json
+        "SELECT item_name, name_en, name_vi, name_ko, tier, item_type, avg_placement, win_rate, top4_rate, frequency, popular_units_json
          FROM meta_items
          ORDER BY avg_placement ASC",
     )?;
     let rows = stmt.query_map([], |row| {
-        let units_str: String = row.get(9)?;
+        let units_str: String = row.get(10)?;
         Ok(MetaItem {
             item_name: row.get(0)?,
             name_en: row.get(1)?,
             name_vi: row.get(2)?,
-            tier: row.get(3)?,
-            item_type: row.get(4)?,
-            avg_placement: row.get(5)?,
-            win_rate: row.get(6)?,
-            top4_rate: row.get(7)?,
-            frequency: row.get(8)?,
+            name_ko: row.get(3)?,
+            tier: row.get(4)?,
+            item_type: row.get(5)?,
+            avg_placement: row.get(6)?,
+            win_rate: row.get(7)?,
+            top4_rate: row.get(8)?,
+            frequency: row.get(9)?,
             popular_units: serde_json::from_str(&units_str).unwrap_or_default(),
         })
     })?;
@@ -117,9 +119,9 @@ pub fn save_augments_dict(conn: &Connection, entries: &[AugmentDictEntry]) -> Re
     for e in entries {
         tx.execute(
             "INSERT OR REPLACE INTO augments_dict
-             (api_name, name_en, name_vi, desc_en, desc_vi, icon, tier_type, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))",
-            params![e.api_name, e.name_en, e.name_vi, e.desc_en, e.desc_vi, e.icon, e.tier_type],
+             (api_name, name_en, name_vi, name_ko, desc_en, desc_vi, desc_ko, icon, tier_type, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))",
+            params![e.api_name, e.name_en, e.name_vi, e.name_ko, e.desc_en, e.desc_vi, e.desc_ko, e.icon, e.tier_type],
         )?;
     }
     tx.commit()
@@ -130,6 +132,8 @@ pub struct MetaAugmentRow {
     pub api_name: String,
     pub name_en: String,
     pub name_vi: String,
+    #[serde(default)]
+    pub name_ko: String,
     pub icon: String,
     pub rarity: String,
     pub tier: String,
@@ -139,7 +143,7 @@ pub struct MetaAugmentRow {
 /// Load Set 19 augments joined with curated qualitative tiers (`S/A/B/C/D`, no stats).
 pub fn load_meta_augments(conn: &Connection) -> Result<Vec<MetaAugmentRow>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT d.api_name, d.name_en, d.name_vi, d.icon, d.tier_type,
+        "SELECT d.api_name, d.name_en, d.name_vi, d.name_ko, d.icon, d.tier_type,
                 COALESCE(t.tier, '') AS tier,
                 COALESCE(t.category, '') AS category
          FROM augments_dict d
@@ -150,10 +154,11 @@ pub fn load_meta_augments(conn: &Connection) -> Result<Vec<MetaAugmentRow>, rusq
             api_name: row.get(0)?,
             name_en: row.get(1)?,
             name_vi: row.get(2)?,
-            icon: row.get(3)?,
-            rarity: row.get(4)?,
-            tier: row.get(5)?,
-            category: row.get(6)?,
+            name_ko: row.get(3)?,
+            icon: row.get(4)?,
+            rarity: row.get(5)?,
+            tier: row.get(6)?,
+            category: row.get(7)?,
         })
     })?;
     let mut augments = rows.collect::<Result<Vec<_>, _>>()?;
@@ -163,17 +168,19 @@ pub fn load_meta_augments(conn: &Connection) -> Result<Vec<MetaAugmentRow>, rusq
 
 pub fn load_augments_dict(conn: &Connection) -> Result<Vec<AugmentDictEntry>, rusqlite::Error> {
     let mut stmt = conn.prepare(
-        "SELECT api_name, name_en, name_vi, desc_en, desc_vi, icon, tier_type FROM augments_dict",
+        "SELECT api_name, name_en, name_vi, name_ko, desc_en, desc_vi, desc_ko, icon, tier_type FROM augments_dict",
     )?;
     let rows = stmt.query_map([], |row| {
         Ok(AugmentDictEntry {
             api_name: row.get(0)?,
             name_en: row.get(1)?,
             name_vi: row.get(2)?,
-            desc_en: row.get(3)?,
-            desc_vi: row.get(4)?,
-            icon: row.get(5)?,
-            tier_type: row.get(6)?,
+            name_ko: row.get(3)?,
+            desc_en: row.get(4)?,
+            desc_vi: row.get(5)?,
+            desc_ko: row.get(6)?,
+            icon: row.get(7)?,
+            tier_type: row.get(8)?,
         })
     })?;
     rows.collect()

@@ -219,6 +219,11 @@ fn run_augment_scan_opts(
                             item.name_vi.clone()
                         },
                         name_en: item.name_en.clone(),
+                        name_ko: if item.name_ko.is_empty() {
+                            item.name_en.clone()
+                        } else {
+                            item.name_ko.clone()
+                        },
                         icon: String::new(),
                         rarity: item.item_type.clone(),
                         tier: item.tier.clone(),
@@ -262,6 +267,11 @@ fn run_augment_scan_opts(
                         entry.name_vi.clone()
                     },
                     name_en: entry.name_en.clone(),
+                    name_ko: if entry.name_ko.is_empty() {
+                        entry.name_en.clone()
+                    } else {
+                        entry.name_ko.clone()
+                    },
                     icon: entry.icon.clone(),
                     rarity: entry.tier_type.clone(),
                     tier,
@@ -285,7 +295,8 @@ fn run_augment_scan_opts(
                 confidence: slot.confidence,
                 matched_api_name: None,
                 name_vi: slot.text.clone(),
-                name_en: slot.text,
+                name_en: slot.text.clone(),
+                name_ko: slot.text,
                 icon: String::new(),
                 rarity: "Unknown".into(),
                 tier: "?".into(),

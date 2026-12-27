@@ -273,6 +273,7 @@ fn user_actions_split_scouting_spectate_modals_level_and_view_board() {
         api_name: "AugMid".into(),
         name_vi: "Giữa".into(),
         name_en: "AugMid".into(),
+        name_ko: "AugMid".into(),
     }];
     let rect = (0, 0, 1920, 1080);
     assert!(infer_picked_augment_from_cursor(&anchors, (960, 875), rect).is_none()); // y=0.81 View Board

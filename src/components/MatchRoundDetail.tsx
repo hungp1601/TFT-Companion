@@ -95,6 +95,7 @@ export function MatchRoundDetail({
       let pickedApiName = base?.picked_api_name ?? null;
       let pickedNameVi = base?.picked_name_vi ?? null;
       let pickedNameEn = base?.picked_name_en ?? null;
+      let pickedNameKo = base?.picked_name_ko ?? null;
       let pickedSource = base?.picked_source ?? null;
 
       // Reconcile against confirmed Riot API augments: match history is authoritative, over the
@@ -112,6 +113,7 @@ export function MatchRoundDetail({
           pickedApiName = matchedOpt.api_name;
           pickedNameVi = matchedOpt.name_vi || matchedOpt.name_en;
           pickedNameEn = matchedOpt.name_en || matchedOpt.name_vi;
+          pickedNameKo = matchedOpt.name_ko || matchedOpt.name_en || matchedOpt.name_vi;
           pickedSource = "riot_api";
         } else if (positional) {
           // The picked card was never captured by the scanner (e.g. last-second reroll):
@@ -119,6 +121,7 @@ export function MatchRoundDetail({
           pickedApiName = positional;
           pickedNameVi = cleanAugmentToken(positional);
           pickedNameEn = cleanAugmentToken(positional);
+          pickedNameKo = cleanAugmentToken(positional);
           pickedSource = "riot_api";
         }
       }
@@ -134,7 +137,11 @@ export function MatchRoundDetail({
         offered[0]?.rarity ||
         "Unknown";
       const pickedDisplayName =
-        (locale === "en" ? pickedNameEn || pickedNameVi : pickedNameVi || pickedNameEn) ||
+        (locale === "ko"
+          ? pickedNameKo || pickedNameEn || pickedNameVi
+          : locale === "en"
+            ? pickedNameEn || pickedNameVi
+            : pickedNameVi || pickedNameEn) ||
         (pickedApiName ? cleanAugmentToken(pickedApiName) : null);
       const pickedIcon = resolveAugmentIconUrl(
         pickedOpt?.icon,

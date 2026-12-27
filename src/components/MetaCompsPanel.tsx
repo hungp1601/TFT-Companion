@@ -111,7 +111,7 @@ export function MetaCompsPanel({
       const displayName = compName(c, assets);
       const levelling = c.levelling
         .replace(/^lvl (\d+)$/i, (_, n) => t("comps.detail.lvlShort", { n }))
-        .replace(/^standard$/i, tx("Tiêu chuẩn", "Standard"));
+        .replace(/^standard$/i, tx("Tiêu chuẩn", "Standard", "표준"));
       const parts = [displayName, c.name, c.levelling, levelling].map(normalizeViSearch);
       for (const rawT of c.traits) {
         const baseId = rawT.lastIndexOf("_") > 0 ? rawT.slice(0, rawT.lastIndexOf("_")) : rawT;
@@ -138,6 +138,7 @@ export function MetaCompsPanel({
 
   const visibleComps = useMemo(() => {
     const q = normalizeViSearch(filter);
+    const tokens = q ? q.split(" ") : [];
     const filtered = [];
     for (const row of indexedComps) {
       if (hideSituational && row.isSituational && row.key !== pinnedKey) continue;
@@ -148,7 +149,7 @@ export function MetaCompsPanel({
         if (playstyleFilter === "REROLL" && !/lvl\s*[567]/i.test(row.lvlLower)) continue;
         if (playstyleFilter === "STANDARD" && !row.lvlLower.includes("standard")) continue;
       }
-      if (q && !row.searchText.includes(q)) continue;
+      if (tokens.length > 0 && !tokens.every((tok) => row.searchText.includes(tok))) continue;
       filtered.push(row);
     }
 
@@ -215,7 +216,7 @@ export function MetaCompsPanel({
                 { value: "FAST8", label: "Fast 8", icon: <IconLevelUp size={14} /> },
                 { value: "FAST9", label: "Fast 9", icon: <IconLevelUp size={14} /> },
                 { value: "REROLL", label: t("comps.playstyleReroll"), icon: <IconRefresh size={14} /> },
-                { value: "STANDARD", label: tx("Tiêu chuẩn", "Standard"), icon: <IconActivity size={14} /> },
+                { value: "STANDARD", label: tx("Tiêu chuẩn", "Standard", "표준"), icon: <IconActivity size={14} /> },
               ]}
             />
           )}

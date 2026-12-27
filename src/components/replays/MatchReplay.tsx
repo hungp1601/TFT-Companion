@@ -18,7 +18,7 @@ export function MatchReplay({ replays, startWith, tracked }: {
   const { t, locale } = useI18n();
   const [path, setPath] = useState(startWith);
   const shown = replays.find((r) => r.path === path) ?? replays[0];
-  const clock = new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const clock = new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : locale === "vi" ? "vi-VN" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
   return (
     <>
