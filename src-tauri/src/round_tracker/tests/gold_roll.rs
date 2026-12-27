@@ -149,6 +149,7 @@ fn review_fixes_hp_gold_roll_and_augment_edge_cases() {
         api_name: "AugMid".into(),
         name_vi: "Giữa".into(),
         name_en: "AugMid".into(),
+        name_ko: "AugMid".into(),
     }];
     let top_click = infer_picked_augment_from_cursor(&anchors, (960, 360), (0, 0, 1920, 1080));
     assert_eq!(top_click.map(|a| a.api_name.as_str()), Some("AugMid"));

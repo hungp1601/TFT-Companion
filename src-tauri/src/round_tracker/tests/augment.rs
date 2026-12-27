@@ -48,6 +48,7 @@ fn infer_picked_augment_from_cursor_maps_card_band_and_ignores_outside() {
             api_name: "AugA".into(),
             name_vi: "Lõi A".into(),
             name_en: "Aug A".into(),
+            name_ko: "증강 A".into(),
         },
         AugmentSlotAnchor {
             slot_index: 1,
@@ -56,6 +57,7 @@ fn infer_picked_augment_from_cursor_maps_card_band_and_ignores_outside() {
             api_name: "AugB".into(),
             name_vi: "Lõi B".into(),
             name_en: "Aug B".into(),
+            name_ko: "증강 B".into(),
         },
         AugmentSlotAnchor {
             slot_index: 2,
@@ -64,6 +66,7 @@ fn infer_picked_augment_from_cursor_maps_card_band_and_ignores_outside() {
             api_name: "AugC".into(),
             name_vi: "Lõi C".into(),
             name_en: "Aug C".into(),
+            name_ko: "증강 C".into(),
         },
     ];
     let rect = (0, 0, 1920, 1080);
@@ -307,6 +310,7 @@ fn three_anchors() -> Vec<AugmentSlotAnchor> {
             api_name: api.into(),
             name_vi: api.into(),
             name_en: api.into(),
+            name_ko: api.into(),
         })
         .collect()
 }

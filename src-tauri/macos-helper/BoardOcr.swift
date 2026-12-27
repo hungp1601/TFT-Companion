@@ -591,7 +591,15 @@ public func hexforge_capture_board_ocr(
     let startTime = Date()
     let imagePath = imagePathC.map { String(cString: $0) }
     let langStr = langC.map { String(cString: $0) }
-    let languages = (langStr == "en") ? ["en-US", "vi-VN"] : ["vi-VN", "en-US"]
+    let languages: [String]
+    switch langStr {
+    case "ko":
+        languages = ["ko-KR", "en-US"]
+    case "en":
+        languages = ["en-US", "vi-VN"]
+    default:
+        languages = ["vi-VN", "en-US"]
+    }
 
     if let path = imagePath, !path.isEmpty {
         guard let img = loadImageFromFile(path) else {

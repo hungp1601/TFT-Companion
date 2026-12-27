@@ -89,7 +89,7 @@ export function replayStart(name: string): number | null {
 export function replayTitle(name: string, locale: string): string {
   const start = replayStart(name);
   if (start === null) return name.replace(/\.mp4$/i, "");
-  return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", {
+  return new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : locale === "vi" ? "vi-VN" : "en-GB", {
     weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(start);
 }

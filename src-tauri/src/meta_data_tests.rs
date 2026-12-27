@@ -37,8 +37,10 @@ fn test_vietnamese_fuzzy_match() {
             api_name: "TFT_Augment_PandorasItems".into(),
             name_en: "Pandora's Items".into(),
             name_vi: "Hộp Pandora".into(),
+            name_ko: "판도라의 아이템".into(),
             desc_en: String::new(),
             desc_vi: String::new(),
+            desc_ko: String::new(),
             icon: String::new(),
             tier_type: "Silver".into(),
         },
@@ -46,8 +48,10 @@ fn test_vietnamese_fuzzy_match() {
             api_name: "TFT_Augment_JeweledLotus".into(),
             name_en: "Jeweled Lotus".into(),
             name_vi: "Khảm Bảo Thạch".into(),
+            name_ko: "보석 연꽃".into(),
             desc_en: String::new(),
             desc_vi: String::new(),
+            desc_ko: String::new(),
             icon: String::new(),
             tier_type: "Gold".into(),
         },
@@ -59,6 +63,23 @@ fn test_vietnamese_fuzzy_match() {
 
     let (matched_en, _) = match_augment_text("Jeweled Lotuz", &dict).unwrap();
     assert_eq!(matched_en.api_name, "TFT_Augment_JeweledLotus");
+
+    let (matched_ko, score_ko) = match_augment_text("판도라의 아이템", &dict).unwrap();
+    assert_eq!(matched_ko.api_name, "TFT_Augment_PandorasItems");
+    assert!(score_ko >= 0.9);
+
+    let cached: Vec<CachedAugmentEntry> = dict
+        .iter()
+        .cloned()
+        .map(|entry| CachedAugmentEntry {
+            norm_vi: normalize_for_match(&entry.name_vi),
+            norm_en: normalize_for_match(&entry.name_en),
+            norm_ko: normalize_for_match(&entry.name_ko),
+            entry,
+        })
+        .collect();
+    let (cached_ko, _) = match_augment_cached("보석 연꽃", &cached).unwrap();
+    assert_eq!(cached_ko.api_name, "TFT_Augment_JeweledLotus");
 }
 
 #[test]

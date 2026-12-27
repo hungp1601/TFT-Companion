@@ -94,7 +94,7 @@ pub(super) fn clean_trait_token(raw: &str) -> String {
         .to_lowercase()
 }
 
-/// Normalize text for fuzzy matching (lowercase + strip Vietnamese diacritics & punctuation).
+/// Normalize text for fuzzy matching (lowercase + strip Vietnamese diacritics & punctuation, keeping Hangul/alphanumerics).
 pub fn normalize_for_match(input: &str) -> String {
     input
         .to_lowercase()
@@ -107,7 +107,7 @@ pub fn normalize_for_match(input: &str) -> String {
             'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => 'u',
             'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
             'đ' => 'd',
-            c if c.is_ascii_alphanumeric() || c == ' ' => c,
+            c if c.is_alphanumeric() || c == ' ' => c,
             _ => ' ',
         })
         .collect::<String>()
@@ -117,12 +117,13 @@ pub fn normalize_for_match(input: &str) -> String {
 }
 
 /// Pre-normalized dictionary entry cached in RAM to avoid repeated SQLite reads
-/// and repeated Vietnamese diacritic normalization on every OCR scan.
+/// and repeated diacritic normalization on every OCR scan.
 #[derive(Debug, Clone)]
 pub struct CachedAugmentEntry {
     pub entry: AugmentDictEntry,
     pub norm_vi: String,
     pub norm_en: String,
+    pub norm_ko: String,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +131,7 @@ pub struct CachedMetaItem {
     pub item: MetaItem,
     pub norm_vi: String,
     pub norm_en: String,
+    pub norm_ko: String,
 }
 
 #[derive(Debug, Clone)]
@@ -183,10 +185,12 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
         .map(|entry| {
             let norm_vi = normalize_for_match(&entry.name_vi);
             let norm_en = normalize_for_match(&entry.name_en);
+            let norm_ko = normalize_for_match(&entry.name_ko);
             CachedAugmentEntry {
                 entry,
                 norm_vi,
                 norm_en,
+                norm_ko,
             }
         })
         .collect();
@@ -196,10 +200,12 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
         .map(|item| {
             let norm_vi = normalize_for_match(&item.name_vi);
             let norm_en = normalize_for_match(&item.name_en);
+            let norm_ko = normalize_for_match(&item.name_ko);
             CachedMetaItem {
                 item,
                 norm_vi,
                 norm_en,
+                norm_ko,
             }
         })
         .collect();
@@ -274,19 +280,31 @@ fn score_swapped_title(norm_query: &str, norm_cand: &str) -> f64 {
         .fold(0.0, f64::max)
 }
 
+fn has_non_ascii(s: &str) -> bool {
+    !s.is_ascii()
+}
+
+fn is_query_too_short(norm_query: &str) -> bool {
+    if has_non_ascii(norm_query) {
+        norm_query.chars().count() < 2
+    } else {
+        norm_query.len() < 3
+    }
+}
+
 /// Fast fuzzy-match OCR text against cached Set 19 MetaItems (for Item Anvil / Armory overlay).
 pub fn match_item_cached<'a>(
     ocr_text: &str,
     items: &'a [CachedMetaItem],
 ) -> Option<(&'a MetaItem, f64)> {
     let norm_query = normalize_for_match(ocr_text);
-    if norm_query.len() < 3 {
+    if is_query_too_short(&norm_query) {
         return None;
     }
 
     let mut best: Option<(&MetaItem, f64)> = None;
     for cached in items {
-        for norm_cand in [&cached.norm_vi, &cached.norm_en] {
+        for norm_cand in [&cached.norm_vi, &cached.norm_en, &cached.norm_ko] {
             let score = score_normalized_match(&norm_query, norm_cand);
             if score >= 0.78 && best.map(|(_, s)| score > s).unwrap_or(true) {
                 best = Some((&cached.item, score));
@@ -302,7 +320,7 @@ pub fn match_augment_cached<'a>(
     dict: &'a [CachedAugmentEntry],
 ) -> Option<(&'a AugmentDictEntry, f64)> {
     let norm_query = normalize_for_match(ocr_text);
-    if norm_query.len() < 3 {
+    if is_query_too_short(&norm_query) {
         return None;
     }
 
@@ -319,7 +337,7 @@ fn best_augment<'a>(
     for cached in dict {
         // Prioritize Set 19 (`DA_*`, `TFT19_*`) over older sets when titles collide
         let set_prio = extract_set_priority(&cached.entry.api_name);
-        for norm_cand in [&cached.norm_vi, &cached.norm_en] {
+        for norm_cand in [&cached.norm_vi, &cached.norm_en, &cached.norm_ko] {
             let score = score_title(norm_query, norm_cand);
             if score >= MIN_AUGMENT_SCORE {
                 let better = match best {
@@ -348,8 +366,21 @@ pub fn same_title_version<'a>(
     let Some(own) = cache.dict.iter().find(|c| c.entry.api_name == entry.api_name) else { return entry };
     // Titles are compared in the language that was read: only one may be shared
     let read = normalize_for_match(title);
-    let in_vi = score_augment_title(&read, &own.norm_vi) >= score_augment_title(&read, &own.norm_en);
-    let named = |c: &'a CachedAugmentEntry| if in_vi { (&c.norm_vi, &c.entry.name_vi) } else { (&c.norm_en, &c.entry.name_en) };
+    let score_vi = score_augment_title(&read, &own.norm_vi);
+    let score_en = score_augment_title(&read, &own.norm_en);
+    let score_ko = score_augment_title(&read, &own.norm_ko);
+    let lang = if score_ko >= score_vi && score_ko >= score_en && !own.norm_ko.is_empty() {
+        2
+    } else if score_vi >= score_en {
+        0
+    } else {
+        1
+    };
+    let named = |c: &'a CachedAugmentEntry| match lang {
+        2 => (&c.norm_ko, &c.entry.name_ko),
+        0 => (&c.norm_vi, &c.entry.name_vi),
+        _ => (&c.norm_en, &c.entry.name_en),
+    };
     let mut left: Vec<_> = cache.dict.iter().filter(|c| !named(c).0.is_empty() && named(c).0 == named(own).0).collect();
     if left.len() < 2 {
         return entry;
@@ -370,7 +401,11 @@ pub fn same_title_version<'a>(
     // Same title on the same round: only the description tells them apart
     let detail = normalize_for_match(detail);
     let shared = |c: &CachedAugmentEntry| {
-        let text = normalize_for_match(if in_vi { &c.entry.desc_vi } else { &c.entry.desc_en });
+        let text = normalize_for_match(match lang {
+            2 => &c.entry.desc_ko,
+            0 => &c.entry.desc_vi,
+            _ => &c.entry.desc_en,
+        });
         let words: HashSet<&str> = text.split(' ').collect();
         detail.split(' ').filter(|w| words.contains(w)).count()
     };
@@ -410,7 +445,7 @@ pub fn match_augment_text<'a>(
 
     let mut best: Option<(&AugmentDictEntry, f64)> = None;
     for entry in dict {
-        for candidate in [&entry.name_vi, &entry.name_en] {
+        for candidate in [&entry.name_vi, &entry.name_en, &entry.name_ko] {
             if candidate.is_empty() {
                 continue;
             }

@@ -12,6 +12,7 @@ export interface DetectedAugmentSlot {
   matched_api_name: string | null;
   name_vi: string;
   name_en: string;
+  name_ko?: string;
   icon: string;
   rarity: string;
   tier: string;
@@ -70,8 +71,13 @@ function cardLabel(
   if (slot.category === "Combat") return { main: t("augment.combat"), sub };
   if (slot.category === "Item") return { main: t("augment.item"), sub };
   if (slot.category === "Trait") return { main: t("augment.trait"), sub };
-  if (slot.tier === "?" && (slot.name_vi || slot.name_en)) {
-    const name = locale === "vi" ? slot.name_vi || slot.name_en : slot.name_en || slot.name_vi;
+  if (slot.tier === "?" && (slot.name_ko || slot.name_vi || slot.name_en)) {
+    const name =
+      locale === "ko"
+        ? slot.name_ko || slot.name_en || slot.name_vi
+        : locale === "vi"
+          ? slot.name_vi || slot.name_en
+          : slot.name_en || slot.name_vi;
     return { main: name, sub: t("augment.detected") };
   }
   return { main: t("augment.flex"), sub };
