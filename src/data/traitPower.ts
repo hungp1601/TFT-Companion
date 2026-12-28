@@ -59,6 +59,10 @@ export function parseTraitPower(json: unknown, setTag = "19"): TraitPowerTable {
     while (arr.length <= idx) arr.push(0);
     arr[idx] = Math.max(-MAX_GAIN, Math.min(MAX_GAIN, gain));
   }
+  // Boards that end on a first breakpoint are often ones that lost before reaching the next (2 Jazz
+  // at level 8, 3 at level 9), so its average is poor whatever the trait does. Among real boards
+  // one champion apart, opening 2 Jazz places about 0.5 better, not 0.8 worse (2026-12-28).
+  for (const gains of Object.values(out)) gains[0] = Math.max(0, gains[0]);
   // K/DA counts star levels: the same champions place better at every further breakpoint (7 to 10:
   // +0.4), and the poor average of 10 and 13 only reflects which comps stop there.
   const kda = out[TRAIT_ID_KDA];

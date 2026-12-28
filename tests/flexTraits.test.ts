@@ -60,3 +60,25 @@ test("flex: a first breakpoint gets full emblem credit when deeper ones do not w
   assert.equal(scoreFlexBoard(flat, board, 5, withBoss)!.breakdown.emblems, 1);
   assert.ok(scoreFlexBoard(deeperWin, board, 5, withBoss)!.breakdown.emblems < 1);
 });
+
+test("flex: a second emblem past the breakpoint is not counted as used", () => {
+  // Boss breaks at 2 and 4 here.
+  const twoStep = makeDataset([...boss, ...pals, ...guards], { traits: { ...traits, Boss: trait("Boss", [2, 4]) } });
+  const board = ["B1", "P1", "P2", "G1", "G2"]; // 1 Boss: one emblem opens 2, the next only makes 3
+  const score = (n: number) => scoreFlexBoard(twoStep, board, 5, { emblemTraitIds: Array(n).fill("Boss") })!;
+  assert.equal(score(1).emblemsUsed, 1);
+  assert.equal(score(2).emblemsUsed, 1);
+  assert.ok(score(2).breakdown.emblems < score(1).breakdown.emblems);
+  assert.equal(score(3).emblemsUsed, 3); // 4 Boss needs them all
+});
+
+test("flex: an emblem whose trait stays inactive takes nobody's item slot and earns no holder points", () => {
+  const over = { traits, emblemFit: { Prodigy: { P1: 0.6 }, Boss: { P1: 0.5 } } };
+  const data = makeDataset([...boss, ...pals, ...guards], over);
+  const board = ["B1", "P1", "P2", "G1", "G2"]; // no Prodigy unit: one emblem opens nothing
+  const r = scoreFlexBoard(data, board, 5, { emblemTraitIds: ["Prodigy", "Boss"] })!;
+  // The idle emblem no longer takes P1 from the one that works.
+  assert.deepEqual(r.emblemHolders.map((h) => [h.traitId, h.unitId]), [["Boss", "P1"]]);
+  assert.equal(r.breakdown.holderFit, 0.5);
+  assert.equal(r.emblemsUsed, 1);
+});

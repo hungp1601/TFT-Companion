@@ -93,3 +93,12 @@ test("builder: the winning breakpoint ranks and shows higher too", () => {
   assert.ok(wardB.objective > guard.objective, "ranking");
   assert.ok(wardB.total > guard.total, `shown ${wardB.total} vs ${guard.total}`);
 });
+
+test("a first breakpoint is never a loss: boards ending on it are mostly the ones that lost early", () => {
+  const p = parseTraitPower({
+    results: [row("DA_Jazz19_1", 6, 200000), row("DA_Jazz19_2", 2, 200000), row("DA_Guard19_1", 3, 200000), row("DA_Guard19_2", 7, 200000)],
+  });
+  assert.equal(p.DA_Jazz19[0], 0);
+  assert.ok(p.DA_Guard19[0] > 0);
+  assert.ok(p.DA_Guard19[1] < 0, "a later breakpoint can still be a trap");
+});

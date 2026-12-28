@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { builderScore, champ, ids, makeDataset } from "./helpers/builderFixture.ts";
+import { builderScore, champ, ids, makeDataset, trait } from "./helpers/builderFixture.ts";
 import { assignEmblemHolders, matchEmblemItems, parseEmblemHolderFit } from "../src/data/emblemFit.ts";
 
 const { scoreFlexBoard, solveFlexEmblems } = await import("../src/utils/flexEmblemSolver.ts");
@@ -125,6 +125,8 @@ test("two emblems share the holders so both are well placed", () => {
 const galio = champ("Galio", "tank", ["Guard"]);
 const ashe = champ("Ashe", "dame", ["Gunner"]);
 const ds = makeDataset([galio, ashe], {
+  // One emblem activates it: an emblem of an inactive trait gets no holder.
+  traits: { ...makeDataset().traits, Prodigy: trait("Prodigy", [1, 3]) },
   emblemFit: { Prodigy: { Galio: 0.7, Ashe: -0.9 } },
 });
 const PLAIN = ids(4, 4);

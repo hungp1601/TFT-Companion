@@ -53,6 +53,7 @@ export interface FlexResult {
   grade: "S" | "A" | "B" | "C";
   breakdown: FlexBreakdown;
   metaMatch: { name: string; clusterId: string; tier: string; overlap: number } | null;
+  /** Emblems a reached breakpoint needs, out of `emblemsHeld`. */
   emblemsUsed: number;
   emblemsHeld: number;
   tanks: number;
@@ -60,7 +61,7 @@ export interface FlexResult {
   starIds: string[];
   /** Champions on the board that must be unlocked first. */
   unlocks: number;
-  /** Who holds each emblem: the natural holder on the board (see emblemFit). */
+  /** Who holds each emblem of an active trait: the natural holder on the board (see emblemFit). */
   emblemHolders: Array<{ traitId: string; unitId: string; fit: number }>;
 }
 

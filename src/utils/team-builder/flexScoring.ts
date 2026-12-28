@@ -2,6 +2,7 @@ import type { BuilderChampion, TeamBuilderDataset } from "../../data/teamBuilder
 import { pickHolders } from "../../data/emblemFit";
 import { TRAIT_ID_KDA } from "../../data/teamBuilderConstants";
 import { isUnlockOnly, rolldownProfile } from "../../data/rolldown";
+import { wastedEmblems } from "./emblemUse";
 import { compWeight, scoredComps } from "./metaFit";
 import { REROLL_SHARE, starCost, starTierScore, starsReady } from "./reroll";
 import { roleBalancePenalty } from "./roleBalance";
@@ -105,6 +106,8 @@ const TRAIT_DEPTH_STEP = 0.3;
  */
 const EMBLEM_FIRST_TIER = 0.6;
 const FIRST_TIER_EDGE = 0.3;
+/** Credit of an emblem the breakpoint reached does not need: its holder still gains the trait. */
+const EMBLEM_SPARE = 0.3;
 
 /** traitPts per board slot that maps to a full trait score. */
 const TRAIT_PTS_PER_SLOT = 3.4;
@@ -135,7 +138,8 @@ const FULL_COMP_PTS = 3;
 const FULL_COMP_LEVELS = [7, 9];
 
 export const RANDOM_STARTS = 36;
-const MAX_SEED_COMPS = 14;
+/** Strongest comps the search also starts from without holding on to them. */
+export const FREE_SEED_COMPS = 14;
 
 // ── Precomputed, index-based model ───────────────────────────────────────
 
@@ -219,7 +223,6 @@ export function buildModel(
         emblemTraits.size === 0 ||
         c.units.some((id) => traitsOf(dataset.championById[id]).some((t) => emblemTraits.has(t)))
     )
-    .slice(0, MAX_SEED_COMPS)
     .map((c) => c.units.map((id) => unitIndex.get(id)).filter((i): i is number => i !== undefined));
 
   const holderFit = new Map<number, Float32Array>();
@@ -275,6 +278,8 @@ export interface LevelCtx {
   emblemHeld: number[];
   /** Scratch: board position holding each emblem. */
   holderPicks: number[];
+  /** Scratch: 1 per trait active on the board last scored; an emblem of another trait does nothing. */
+  emblemActive: Uint8Array;
   // Scratch buffers reused by every evaluation.
   /** Points per trait: champions, or their stars for K/DA. */
   counts: Int32Array;
@@ -294,8 +299,11 @@ export interface Score {
   carry: number;
   metaIdx: number;
   metaOverlap: number;
+  /** The board is a whole meta comp, or all of it that fits the level. */
+  wholeComp: boolean;
   /** Index of the reroll comp whose carries count as 3-starred (-1: none). */
   starIdx: number;
+  /** Emblems the breakpoints reached need. */
   emblemsUsed: number;
   tanks: number;
   unlocks: number;
@@ -304,8 +312,9 @@ export interface Score {
 }
 
 /**
- * Gives each emblem to the unit that holds it best, one per unit (see pickHolders). Pushes the choices into
- * `out` when given and returns the summed fit.
+ * Gives each emblem to the unit that holds it best, one per unit (see pickHolders). An emblem whose
+ * trait stays inactive gets nobody: it would only take an item slot. Uses the active traits of the
+ * board last scored. Pushes the choices into `out` when given and returns the summed fit.
  */
 function assignHolders(
   board: number[],
@@ -314,7 +323,8 @@ function assignHolders(
 ): number {
   const { holderFit } = c.m;
   const held = c.emblemHeld;
-  const fitAt = (e: number, i: number) => holderFit.get(held[e])?.[board[i]] ?? 0;
+  const fitAt = (e: number, i: number) =>
+    c.emblemActive[held[e]] ? holderFit.get(held[e])?.[board[i]] ?? 0 : Number.NaN;
   const sum = pickHolders(held.length, board.length, fitAt, c.holderPicks);
   if (out) {
     held.forEach((t, e) => {
@@ -472,16 +482,14 @@ export function scoreBoard(board: number[], c: LevelCtx): Score {
       }
     }
     if (wanted > 0) {
-      emblemsUsed += emb;
-      const unitTier = tierIndexOf(bps, fromUnits);
+      c.emblemActive[t] = tierIdx >= 0 ? 1 : 0;
       // A scaling trait's emblem still pays off past the last breakpoint (one more carrier).
-      const lifts = tierIdx > unitTier || (scales && tierIdx === lastTier && emb > 0);
-      if (lifts) {
-        // Only opening the first breakpoint is a weak use of an emblem; any later one counts fully.
-        const credit = tierIdx === 0 && bps.length > 1 && m.deeperWins[t] ? EMBLEM_FIRST_TIER : 1;
-        emblemPts += emb * credit;
-      }
-      else if (tierIdx >= 0) emblemPts += emb * 0.3; // active, but the emblem changes nothing
+      const spare = wastedEmblems(bps, count, emb, scales);
+      emblemsUsed += emb - spare;
+      // Only opening the first breakpoint is a weak use of an emblem; any later one counts fully.
+      const credit = tierIdx === 0 && bps.length > 1 && m.deeperWins[t] ? EMBLEM_FIRST_TIER : 1;
+      emblemPts += (emb - spare) * credit;
+      if (tierIdx >= 0) emblemPts += spare * EMBLEM_SPARE;
       emblemPts -= wanted - emb; // no holder
     }
   }
@@ -591,6 +599,7 @@ export function scoreBoard(board: number[], c: LevelCtx): Score {
     carry,
     metaIdx,
     metaOverlap,
+    wholeComp: fullComp > 0,
     starIdx,
     emblemsUsed,
     tanks,
@@ -603,6 +612,7 @@ export function scoreBoard(board: number[], c: LevelCtx): Score {
 /** The emblem holders of a returned board, for display. */
 export function holdersOf(board: number[], c: LevelCtx): FlexResult["emblemHolders"] {
   const picks: Array<{ t: number; pos: number; fit: number }> = [];
+  scoreBoard(board, c); // marks the active emblem traits
   assignHolders(board, c, picks);
   return picks.map((p) => ({
     traitId: c.m.traitIds[p.t],
