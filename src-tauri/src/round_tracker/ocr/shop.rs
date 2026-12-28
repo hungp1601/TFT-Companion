@@ -1,67 +1,12 @@
 //! Champion names on the shop cards.
 
 use crate::augment_scanner::BoardOcrLine;
+use crate::language::{is_short_name, LANGUAGES};
 
 use super::norm_name;
 
 fn is_ui_modal_shop_noise(norm: &str) -> bool {
-    matches!(
-        norm,
-        "view"
-            | "board"
-            | "viewboard"
-            | "hide"
-            | "show"
-            | "reroll"
-            | "refresh"
-            | "close"
-            | "cancel"
-            | "confirm"
-            | "clear"
-            | "copy"
-            | "paste"
-            | "save"
-            | "settings"
-            | "options"
-            | "surrender"
-            | "exit"
-            | "continue"
-            | "play"
-            | "again"
-            | "playagain"
-            | "victory"
-            | "defeat"
-            | "lock"
-            | "unlock"
-            | "team"
-            | "planner"
-            | "teamplanner"
-            | "xem"
-            | "ban"
-            | "dau"
-            | "xembandau"
-            | "doi"
-            | "lai"
-            | "doilai"
-            | "dong"
-            | "huy"
-            | "luu"
-            | "thoat"
-            | "tiep"
-            | "tuc"
-            | "tieptuc"
-            | "khoa"
-            | "mokhoa"
-            | "cai"
-            | "dat"
-            | "caidat"
-            | "dauhang"
-            | "thang"
-            | "thua"
-            | "chienthang"
-            | "thatbai"
-            | "lammoi"
-    )
+    LANGUAGES.iter().any(|l| l.shop_noise.contains(&norm))
 }
 
 /// One champion name read off a shop card, with its OCR box (top-left origin, 0..1 of the game
@@ -126,7 +71,8 @@ pub(in crate::round_tracker) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Ve
             l.y >= 0.940
                 && l.x >= 0.20
                 && l.x <= 0.88
-                && l.confidence >= 0.45
+                // Vision gives most short names ("진") it reads right only 0.3
+                && (l.confidence >= 0.45 || (l.confidence >= 0.25 && l.text.chars().any(is_short_name)))
                 && l.text.split_whitespace().count() <= 3
         })
         .collect();
@@ -148,11 +94,14 @@ pub(in crate::round_tracker) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Ve
             if name_len >= 3 {
                 n.truncate(name_len);
             }
+            if n.chars().any(is_short_name) {
+                n = n.trim_start_matches(|c: char| c.is_ascii_digit()).to_string();
+            }
             ShopSlot { token: n, x: l.x, y: l.y, w: l.w, h: l.h }
         })
         .filter(|s| {
-            // Characters, not bytes: "э4" is 3 bytes of noise.
-            s.token.chars().count() >= 3
+            // Characters, not bytes: "э4" is 3 bytes of noise. In some scripts a name can be one.
+            (s.token.chars().count() >= 3 || (!s.token.is_empty() && s.token.chars().all(is_short_name)))
                 && !s.token.chars().all(|c| c.is_ascii_digit())
                 && !is_ui_modal_shop_noise(&s.token)
         })

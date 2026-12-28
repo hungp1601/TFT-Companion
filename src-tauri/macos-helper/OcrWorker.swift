@@ -13,6 +13,8 @@ struct TextOptions: Codable {
     var correction = true
     /// Vision's own default when nil.
     var minHeight: Float?
+
+    var model: String { ScreenLanguage.model(vision: languages, quick: fast) }
 }
 
 /// A piece of text. `box` is in Vision's units: 0..1 from the bottom left.
@@ -148,8 +150,8 @@ private struct Channel {
 /// One running helper. Used by one thread at a time.
 final class OcrHelper {
     let started = Date()
-    /// Its first read loads the text model.
-    var hasRead = false
+    /// The text models it has loaded: the first read with each takes long.
+    var hasRead: Set<String> = []
     private let process = Process()
     private let fd: Int32
 
@@ -190,7 +192,7 @@ final class OcrHelper {
         try channel.send(bytes)
         let reply = try channel.receiveMessage(ReadReply.self)
         if let error = reply.error { throw OcrError.failed(error) }
-        hasRead = true
+        hasRead.insert(options.model)
         return reply.lines
     }
 

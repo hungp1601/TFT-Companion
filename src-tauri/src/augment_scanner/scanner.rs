@@ -120,7 +120,7 @@ fn run_augment_scan_opts(
             fast_gate,
             careful_header,
             prev_hash,
-            lang,
+            lang.or(crate::language::scan_language()),
         ) {
             Ok(parsed) => parsed,
             Err(e) => {

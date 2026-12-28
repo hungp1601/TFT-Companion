@@ -27,7 +27,7 @@ enum Ocr {
     /// macOS compiles the text model on the first read of every new app build: measured at ~29s,
     /// and over a minute on a busy Neural Engine. Cutting that short only makes it start again.
     private static var firstReadLimit: TimeInterval = 180.0
-    private static var modelReady = false
+    private static var modelsReady: Set<String> = []
     private static var helper: OcrHelper?
 
     private static let stallLock = NSLock()
@@ -55,15 +55,15 @@ enum Ocr {
             current = try OcrHelper(command: command)
             helper = current
         }
-        let limit = current.hasRead ? readLimit : modelReady ? min(reloadLimit, firstReadLimit) : firstReadLimit
+        let limit = current.hasRead.contains(options.model) ? readLimit : modelsReady.contains(options.model) ? min(reloadLimit, firstReadLimit) : firstReadLimit
         do {
             let lines = try current.read(image, options, limit: limit)
-            modelReady = true
+            modelsReady.insert(options.model)
             return lines
         } catch OcrError.timedOut(let limit) {
             stallLock.withLock { stalls += 1 }
             // A new helper that is too slow may still be compiling the model: give the next one longer
-            if !current.hasRead { modelReady = false }
+            if !current.hasRead.contains(options.model) { modelsReady.remove(options.model) }
             log("WARN OCR: a \(image.width)x\(image.height) read never ended (\(Int(limit))s), text reader restarted. Its threads: \(report)")
             current.stop(report: report)
             helper = nil
@@ -87,7 +87,7 @@ enum Ocr {
     }
 
     /// Read a small drawn text at launch, so the model is compiled before a match needs it.
-    static func warmUp() throws {
+    static func warmUp(_ language: ScreenLanguage) throws {
         let (w, h) = (320, 80)
         guard let ctx = CGContext(
             data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -95,13 +95,13 @@ enum Ocr {
         ) else { return }
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let text = NSAttributedString(string: "Vòng 4-5", attributes: [
+        let text = NSAttributedString(string: language.sample, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 40, nil),
         ])
         ctx.textPosition = CGPoint(x: 20, y: 25)
         CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
         guard let image = ctx.makeImage() else { return }
-        _ = try read(image, TextOptions(languages: ["vi-VN", "en-US"], correction: false))
+        _ = try read(image, TextOptions(languages: language.vision, correction: false))
     }
 
     /// Runs `scan` on `queue`, or returns nil when its caller stopped waiting before its turn came.
@@ -465,6 +465,6 @@ public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
 
 /// Blocks until the text model is ready; returns false when Vision failed.
 @_cdecl("hexforge_warm_up_ocr")
-public func hexforge_warm_up_ocr() -> Bool {
-    autoreleasepool { (try? Ocr.warmUp()) != nil }
+public func hexforge_warm_up_ocr(_ langC: UnsafePointer<CChar>?) -> Bool {
+    autoreleasepool { (try? Ocr.warmUp(.named(langC))) != nil }
 }

@@ -1,4 +1,5 @@
 use crate::hlog;
+use crate::language::LANGUAGES;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -167,67 +168,11 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         _ => "16.23.1".into(),
     };
 
-    // Fetch Data Dragon EN + VI + KO augments AND items in parallel
-    let aug_en_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/en_US/tft-augments.json",
-        dd_version
+    // Fetch Data Dragon augments and items in every language in parallel
+    let (dd_augments, dd_items) = tokio::join!(
+        fetch_ddragon_texts(&client, &dd_version, "tft-augments"),
+        fetch_ddragon_texts(&client, &dd_version, "tft-item"),
     );
-    let aug_vi_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/vi_VN/tft-augments.json",
-        dd_version
-    );
-    let aug_ko_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/ko_KR/tft-augments.json",
-        dd_version
-    );
-    let item_en_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/en_US/tft-item.json",
-        dd_version
-    );
-    let item_vi_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/vi_VN/tft-item.json",
-        dd_version
-    );
-    let item_ko_url = format!(
-        "https://ddragon.leagueoflegends.com/cdn/{}/data/ko_KR/tft-item.json",
-        dd_version
-    );
-    let (en_res, vi_res, ko_res, dd_item_en_res, dd_item_vi_res, dd_item_ko_res) = tokio::join!(
-        client.get(&aug_en_url).send(),
-        client.get(&aug_vi_url).send(),
-        client.get(&aug_ko_url).send(),
-        client.get(&item_en_url).send(),
-        client.get(&item_vi_url).send(),
-        client.get(&item_ko_url).send(),
-    );
-
-    let dd_item_en = match dd_item_en_res {
-        Ok(r) if r.status().is_success() => r
-            .text()
-            .await
-            .ok()
-            .and_then(|t| parse_ddragon_augments(&t, &dd_version).ok())
-            .unwrap_or_default(),
-        _ => HashMap::new(),
-    };
-    let dd_item_vi = match dd_item_vi_res {
-        Ok(r) if r.status().is_success() => r
-            .text()
-            .await
-            .ok()
-            .and_then(|t| parse_ddragon_augments(&t, &dd_version).ok())
-            .unwrap_or_default(),
-        _ => HashMap::new(),
-    };
-    let dd_item_ko = match dd_item_ko_res {
-        Ok(r) if r.status().is_success() => r
-            .text()
-            .await
-            .ok()
-            .and_then(|t| parse_ddragon_augments(&t, &dd_version).ok())
-            .unwrap_or_default(),
-        _ => HashMap::new(),
-    };
 
     // Process MetaTFT items tier list + enrich Artifacts/items missing popular_units via item_detail
     match items_res {
@@ -238,14 +183,11 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
             } {
                 Ok(mut items) => {
                     for it in &mut items {
-                        if let Some((n_en, _, _)) = dd_item_en.get(&it.item_name) {
-                            it.name_en = n_en.clone();
-                        }
-                        if let Some((n_vi, _, _)) = dd_item_vi.get(&it.item_name) {
-                            it.name_vi = n_vi.clone();
-                        }
-                        if let Some((n_ko, _, _)) = dd_item_ko.get(&it.item_name) {
-                            it.name_ko = n_ko.clone();
+                        let item_name = it.item_name.clone();
+                        for (name, texts) in it.names_mut().into_iter().zip(&dd_items) {
+                            if let Some((translated, _, _)) = texts.as_ref().and_then(|t| t.get(&item_name)) {
+                                *name = translated.clone();
+                            }
                         }
                     }
 
@@ -296,111 +238,28 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         Err(e) => errors.push(format!("MetaTFT items request failed: {}", e)),
     }
 
-    let en_map = match en_res {
-        Ok(r) if r.status().is_success() => match r.text().await {
-            Ok(t) => parse_ddragon_augments(&t, &dd_version).unwrap_or_default(),
-            Err(_) => HashMap::new(),
-        },
-        _ => {
-            errors.push(format!("Failed to fetch Data Dragon {} en_US augments", dd_version));
-            HashMap::new()
+    for (language, texts) in LANGUAGES.iter().zip(&dd_augments) {
+        if texts.is_none() {
+            errors.push(format!("Failed to fetch Data Dragon {} {} augments", dd_version, language.ddragon));
         }
-    };
+    }
 
-    let vi_map = match vi_res {
-        Ok(r) if r.status().is_success() => match r.text().await {
-            Ok(t) => parse_ddragon_augments(&t, &dd_version).unwrap_or_default(),
-            Err(_) => HashMap::new(),
-        },
-        _ => {
-            errors.push(format!("Failed to fetch Data Dragon {} vi_VN augments", dd_version));
-            HashMap::new()
-        }
-    };
-
-    let ko_map = match ko_res {
-        Ok(r) if r.status().is_success() => match r.text().await {
-            Ok(t) => parse_ddragon_augments(&t, &dd_version).unwrap_or_default(),
-            Err(_) => HashMap::new(),
-        },
-        _ => {
-            errors.push(format!("Failed to fetch Data Dragon {} ko_KR augments", dd_version));
-            HashMap::new()
-        }
-    };
-
-    if !en_map.is_empty() || !vi_map.is_empty() || !ko_map.is_empty() {
+    if dd_augments.iter().flatten().any(|texts| !texts.is_empty()) {
         let mut merged: HashMap<String, AugmentDictEntry> = HashMap::new();
-        for (api_name, (name_en, icon, desc_en)) in en_map {
-            let tier_type = infer_augment_rarity(&api_name, &icon);
-            merged.insert(
-                api_name.clone(),
-                AugmentDictEntry {
-                    api_name,
-                    name_en,
-                    name_vi: String::new(),
-                    name_ko: String::new(),
-                    desc_en,
-                    desc_vi: String::new(),
-                    desc_ko: String::new(),
-                    icon,
-                    tier_type,
-                },
-            );
-        }
-        for (api_name, (name_vi, icon, desc_vi)) in vi_map {
-            merged
-                .entry(api_name.clone())
-                .and_modify(|e| {
-                    e.name_vi = name_vi.clone();
-                    if !desc_vi.is_empty() {
-                        e.desc_vi = desc_vi.clone();
-                    }
-                    if e.icon.is_empty() {
-                        e.icon = icon.clone();
-                    }
-                })
-                .or_insert_with(|| {
-                    let tier_type = infer_augment_rarity(&api_name, &icon);
-                    AugmentDictEntry {
-                        api_name,
-                        name_en: String::new(),
-                        name_vi,
-                        name_ko: String::new(),
-                        desc_en: String::new(),
-                        desc_vi,
-                        desc_ko: String::new(),
-                        icon,
-                        tier_type,
-                    }
+        for (lang, texts) in dd_augments.into_iter().enumerate() {
+            for (api_name, (name, icon, desc)) in texts.unwrap_or_default() {
+                let entry = merged.entry(api_name).or_insert_with_key(|api_name| AugmentDictEntry {
+                    api_name: api_name.clone(),
+                    tier_type: infer_augment_rarity(api_name, &icon),
+                    ..Default::default()
                 });
-        }
-        for (api_name, (name_ko, icon, desc_ko)) in ko_map {
-            merged
-                .entry(api_name.clone())
-                .and_modify(|e| {
-                    e.name_ko = name_ko.clone();
-                    if !desc_ko.is_empty() {
-                        e.desc_ko = desc_ko.clone();
-                    }
-                    if e.icon.is_empty() {
-                        e.icon = icon.clone();
-                    }
-                })
-                .or_insert_with(|| {
-                    let tier_type = infer_augment_rarity(&api_name, &icon);
-                    AugmentDictEntry {
-                        api_name,
-                        name_en: String::new(),
-                        name_vi: String::new(),
-                        name_ko,
-                        desc_en: String::new(),
-                        desc_vi: String::new(),
-                        desc_ko,
-                        icon,
-                        tier_type,
-                    }
-                });
+                if entry.icon.is_empty() {
+                    entry.icon = icon;
+                }
+                let texts = &mut entry.texts_mut()[lang];
+                *texts.0 = name;
+                *texts.1 = desc;
+            }
         }
 
         let entries: Vec<AugmentDictEntry> = merged.into_values().collect();
@@ -522,4 +381,37 @@ pub fn is_meta_cache_stale(conn: &Connection, max_age_mins: i64) -> bool {
         return true;
     }
     false
+}
+
+/// Name, icon and description by api name.
+type DdragonTexts = HashMap<String, (String, String, String)>;
+
+/// One Data Dragon file in every language, in the order of `LANGUAGES`; None where it did not come.
+async fn fetch_ddragon_texts(client: &reqwest::Client, version: &str, file: &str) -> Vec<Option<DdragonTexts>> {
+    let mut requests = tokio::task::JoinSet::new();
+    for (i, language) in LANGUAGES.iter().enumerate() {
+        let request = client.get(format!(
+            "https://ddragon.leagueoflegends.com/cdn/{version}/data/{}/{file}.json",
+            language.ddragon
+        ));
+        let version = version.to_string();
+        requests.spawn(async move {
+            let response = request.send().await.ok().filter(|r| r.status().is_success());
+            let texts = match response {
+                Some(r) => {
+                    let body = r.text().await.unwrap_or_default();
+                    Some(parse_ddragon_augments(&body, &version).unwrap_or_default())
+                }
+                None => None,
+            };
+            (i, texts)
+        });
+    }
+    let mut all = vec![None; LANGUAGES.len()];
+    while let Some(done) = requests.join_next().await {
+        if let Ok((i, texts)) = done {
+            all[i] = texts;
+        }
+    }
+    all
 }

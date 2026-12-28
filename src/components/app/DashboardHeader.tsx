@@ -1,7 +1,8 @@
 import { isTeamBuilderEnabled } from "../../config/features";
 import type { ThemeMode } from "../../hooks/useTheme";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
-import { useI18n } from "../../i18n";
+import { LANGUAGES, LOCALES, useI18n } from "../../i18n";
+import { IconSelect } from "../IconSelect";
 import { IconGrid, IconMonitor, IconMoon, IconProfile, IconRankings, IconSettings, IconSun } from "../icons";
 import { MetaSourcePicker } from "../meta-comps/MetaSourcePicker";
 import { CoffeeModal } from "./CoffeeModal";
@@ -90,20 +91,17 @@ export function DashboardHeader({
           ))}
         </div>
         <CoffeeModal />
-        <select
-          aria-label={t("settings.language")}
-          className="hex-lang-select"
+        <IconSelect
           value={locale}
-          onChange={(e) => {
-            const v = e.target.value;
-            setLocale(v === "ko" || v === "vi" ? v : "en");
-          }}
-          title={t("settings.language")}
-        >
-          <option value="ko" title="한국어">KO</option>
-          <option value="en" title="English">EN</option>
-          <option value="vi" title="Tiếng Việt">VI</option>
-        </select>
+          onChange={setLocale}
+          ariaLabel={t("settings.language")}
+          options={LOCALES.map((code) => ({
+            value: code,
+            label: LANGUAGES[code].name,
+            shortLabel: LANGUAGES[code].label,
+            icon: <span className="hex-flag" aria-hidden="true">{LANGUAGES[code].flag}</span>,
+          }))}
+        />
       </div>
     </header>
   );

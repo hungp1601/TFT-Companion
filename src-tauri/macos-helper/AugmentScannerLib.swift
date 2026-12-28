@@ -24,14 +24,14 @@ private struct ScanOutput: Codable {
     let elapsed_ms: Int
 }
 
-private func recognizeHeaderWithMidY(in image: CGImage, languages: [String], fast: Bool) -> (String, Float, Double?) {
+private func recognizeHeaderWithMidY(in image: CGImage, language: ScreenLanguage, fast: Bool) -> (String, Float, Double?) {
     var recognizedLines: [String] = []
     var totalConf: Float = 0
     var count: Int = 0
     var matchedMidYFromTop: Double? = nil
     var firstMidYFromTop: Double? = nil
 
-    let lines = (try? Ocr.read(image, TextOptions(languages: languages, fast: fast, correction: !fast))) ?? []
+    let lines = (try? Ocr.read(image, TextOptions(languages: language.vision, fast: fast, correction: !fast))) ?? []
     for line in lines {
         let yFromTop = 1.0 - Double(line.box.midY)
         if firstMidYFromTop == nil {
@@ -55,51 +55,33 @@ private func looksLikeAugmentHeader(_ text: String) -> Bool {
     if trimmed.isEmpty || trimmed.count > 48 {
         return false
     }
-    let lower = trimmed.lowercased()
-    let keywords = [
-        // Augment headers (EN + VI + KO)
-        "choose one", "choose an augment", "select an augment",
-        "chọn một", "chon mot", "chọn lõi", "chon loi", "nâng cấp", "nang cap",
-        "하나 선택", "증강 선택", "증강을 선택", "증강",
-        // Item Anvil / Artifact / Radiant Armory headers (EN + VI + KO)
-        "choose an item", "select an item", "armory", "artifact", "radiant", "anvil",
-        "chọn 1", "chon 1", "trang bị", "trang bi", "tạo tác", "tao tac",
-        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren",
-        "아이템 선택", "아이템을 선택", "무기고", "유물", "찬란한", "모루", "완성 아이템", "조합 아이템"
-    ]
-    return keywords.contains { lower.contains($0) }
+    return ScreenLanguage.isHeader(trimmed)
 }
 
 /// Loose pre-filter for 2-stage header gating: decides if `.fast` OCR output could possibly be
-/// a Vietnamese/English/Korean augment or armory header that warrants `.accurate` confirmation.
+/// an augment or armory header that warrants `.accurate` confirmation.
 private func mightBeAugmentHeader(_ text: String) -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty || trimmed.count > 64 {
         return false
     }
-    let lower = trimmed.lowercased()
-    // Avoid short 3-letter ASCII stems ("ren", "cap", "tao", "mot", "vu") that match opponent names
-    let stems = [
-        "chọn", "chon", "lõi", "nâng", "cấp", "tạo", "tác", "vật", "vũ", "rèn",
-        "choose", "select", "augment", "armory", "artifact", "radiant", "anvil",
-        "선택", "증강", "무기고", "유물", "찬란", "모루", "아이템"
-    ]
-    return stems.contains { lower.contains($0) }
+    return ScreenLanguage.mayBeHeader(trimmed)
 }
 
 /// Two-stage header recognition: uses `.fast` OCR first during background polling (~6-10ms),
 /// escalating to `.accurate` only when `.fast` sees header-like text that needs diacritic confirmation.
-private func recognizeHeaderGated(in image: CGImage, languages: [String], fastGate: Bool) -> (String, Float, Double?, Bool) {
+/// It garbles letters it does not know ("증강 선택" comes out as "X7FA-IEH"): then any text at all counts.
+private func recognizeHeaderGated(in image: CGImage, language: ScreenLanguage, fastGate: Bool) -> (String, Float, Double?, Bool) {
     if !fastGate {
-        let (txt, conf, midY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
+        let (txt, conf, midY) = recognizeHeaderWithMidY(in: image, language: language, fast: false)
         return (txt, conf, midY, looksLikeAugmentHeader(txt))
     }
-    let (fastTxt, fastConf, fastMidY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: true)
+    let (fastTxt, fastConf, fastMidY) = recognizeHeaderWithMidY(in: image, language: language, fast: true)
     if looksLikeAugmentHeader(fastTxt) {
         return (fastTxt, fastConf, fastMidY, true)
     }
-    if mightBeAugmentHeader(fastTxt) {
-        let (accTxt, accConf, accMidY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
+    if mightBeAugmentHeader(fastTxt) || (!language.quickMode && !fastTxt.isEmpty) {
+        let (accTxt, accConf, accMidY) = recognizeHeaderWithMidY(in: image, language: language, fast: false)
         return (accTxt, accConf, accMidY, looksLikeAugmentHeader(accTxt))
     }
     return (fastTxt, fastConf, fastMidY, false)
@@ -112,10 +94,11 @@ private func recognizeCardSlotsSinglePass(
     in bandImg: CGImage,
     fullImage: CGImage,
     bandBox: CropBox,
-    languages: [String],
+    language: ScreenLanguage,
     isBottomArmory: Bool,
     useFullNormalized: Bool = false,
-    armoryBadgeNormY: Double? = nil
+    armoryBadgeNormY: Double? = nil,
+    enlarge: Bool = true
 ) -> [SlotResult] {
     struct ObsItem {
         let text: String
@@ -125,7 +108,7 @@ private func recognizeCardSlotsSinglePass(
         let midYFromTop: Double
     }
     let ocrInputImg: CGImage
-    if bandImg.width < 1200 {
+    if enlarge && bandImg.width < 1200 {
         let upW = bandImg.width * 2
         let upH = bandImg.height * 2
         if let ctx = CGContext(
@@ -147,7 +130,7 @@ private func recognizeCardSlotsSinglePass(
         ocrInputImg = bandImg
     }
 
-    let allObs = ((try? Ocr.read(ocrInputImg, TextOptions(languages: languages))) ?? []).map { line in
+    let allObs = ((try? Ocr.read(ocrInputImg, TextOptions(languages: language.vision))) ?? []).map { line in
         ObsItem(
             text: line.text,
             conf: line.confidence,
@@ -234,6 +217,70 @@ private func recognizeCardSlotsSinglePass(
             anchor_x: s.x,
             anchor_y: sharedY
         )
+    }
+}
+
+/// Vision skips two-letter titles ("초월") in the wide band but reads them in a crop of one
+/// card: look again at each third of the band that gave nothing.
+private func addMissedCards(to found: [SlotResult], image: CGImage, bandBox: CropBox, language: ScreenLanguage) -> [SlotResult] {
+    let width = bandBox.w / 3
+    var cards = found
+    for i in 0..<3 {
+        let box = CropBox(x: bandBox.x + Double(i) * width, y: bandBox.y, w: width, h: bandBox.h)
+        // A number from the damage list beside the cards is no title
+        if found.contains(where: { $0.text.contains(where: \.isLetter) && (box.x..<box.x + width).contains($0.anchor_x ?? 0) }) { continue }
+        guard let cardImg = cropFullNormalized(image, box: box) else { continue }
+        cards += recognizeCardSlotsSinglePass(
+            in: cardImg,
+            fullImage: image,
+            bandBox: box,
+            language: language,
+            isBottomArmory: false,
+            useFullNormalized: true
+        ).prefix(1)
+    }
+    let anchorY = found[0].anchor_y
+    return cards.sorted { ($0.anchor_x ?? 0) < ($1.anchor_x ?? 0) }.enumerated().map { (idx, s) in
+        SlotResult(index: idx, text: s.text, detail: s.detail, confidence: s.confidence, anchor_x: s.anchor_x, anchor_y: anchorY)
+    }
+}
+
+/// The same for the item choice ("곡궁"). Its cards stand evenly spaced around the middle of the
+/// screen, so the ones found tell where the others can be. These small titles read best at their own
+/// size, now and then only enlarged.
+private func addMissedItems(to found: [SlotResult], image: CGImage, bandBox: CropBox, badgeY: Double, language: ScreenLanguage) -> [SlotResult] {
+    let spacing = 0.125 * (16.0 / 9.0) * Double(image.height) / Double(max(1, image.width))
+    let places = found.compactMap { $0.anchor_x }.map { ($0 - 0.5) / spacing }
+    // Up to five cards: an odd number has one in the middle, an even number a gap. Go by most of
+    // the titles, as a stray number can stand anywhere.
+    let onCards = { (cards: [Double]) in places.filter { p in cards.contains { abs($0 - p) < 0.15 } }.count }
+    let (odd, even) = ([-2.0, -1, 0, 1, 2], [-1.5, -0.5, 0.5, 1.5])
+    guard onCards(odd) != onCards(even) else { return found }
+    let expected = onCards(odd) > onCards(even) ? odd : even
+    var cards = found
+    for place in expected where !places.contains(where: { abs($0 - place) < 0.5 }) {
+        let width = spacing * 0.92
+        let box = CropBox(x: 0.5 + place * spacing - width / 2, y: bandBox.y, w: width, h: bandBox.h)
+        guard box.x >= 0, box.x + width <= 1, let cardImg = cropFullNormalized(image, box: box) else { continue }
+        for enlarge in [false, true] {
+            let card = recognizeCardSlotsSinglePass(
+                in: cardImg,
+                fullImage: image,
+                bandBox: box,
+                language: language,
+                isBottomArmory: true,
+                useFullNormalized: true,
+                armoryBadgeNormY: badgeY,
+                enlarge: enlarge
+            ).first
+            if let card {
+                cards.append(card)
+                break
+            }
+        }
+    }
+    return cards.sorted { ($0.anchor_x ?? 0) < ($1.anchor_x ?? 0) }.enumerated().map { (idx, s) in
+        SlotResult(index: idx, text: s.text, detail: s.detail, confidence: s.confidence, anchor_x: s.anchor_x, anchor_y: s.anchor_y)
     }
 }
 
@@ -356,7 +403,7 @@ private func armoryBandGeometry(armoryHeaderY: Double?) -> (CropBox, Double) {
     return (CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH), badgeY)
 }
 
-private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String], fastGate: Bool, carefulHeader: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
+private func scanCGImage(_ image: CGImage, yOffset: Double, language: ScreenLanguage, fastGate: Bool, carefulHeader: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
     let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
     let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
 
@@ -386,14 +433,14 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     // 1. Check top Augment header using 2-stage gate (.fast first in background, .accurate confirmation if needed)
     if !headerMatched, let hImg = topHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipTop(topHash)) {
-        var (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, languages: languages, fastGate: fastGate)
+        var (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: hImg, language: language, fastGate: fastGate)
         var readBox = topHeaderBox
         // `.fast` misses about a third of real "Chọn Một" headers, which showed the cards late and
         // closed them mid-choice. When an offer is due, look again closely, just around the header.
         if !matched && fastGate && carefulHeader {
             let closeBox = CropBox(x: 0.38, y: max(0.02, 0.12 + yOffset), w: 0.24, h: 0.14)
             if let closeImg = cropUiCentered(image, box: closeBox) {
-                let close = recognizeHeaderWithMidY(in: closeImg, languages: languages, fast: false)
+                let close = recognizeHeaderWithMidY(in: closeImg, language: language, fast: false)
                 if looksLikeAugmentHeader(close.0) {
                     (txt, midYInCrop, matched, readBox) = (close.0, close.2, true, closeBox)
                 }
@@ -416,7 +463,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
 
     // 2. If no top Augment header, check bottom Item Anvil / Artifact Armory header ("Chọn Một" at y ≈ 0.72..0.80)
     if !headerMatched, let aImg = armoryHeaderImg, !(allowRegionSkip && HeaderRegionSkipCache.shared.shouldSkipArmory(armoryHash)) {
-        let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: aImg, languages: languages, fastGate: fastGate)
+        let (txt, _, midYInCrop, matched) = recognizeHeaderGated(in: aImg, language: language, fastGate: fastGate)
         HeaderRegionSkipCache.shared.recordArmory(armoryHash, matched: matched)
         if matched {
             headerText = txt
@@ -455,15 +502,18 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: true) {
                 slots = cachedSlots
             } else {
-                let parsed = recognizeCardSlotsSinglePass(
+                var parsed = recognizeCardSlotsSinglePass(
                     in: bandImg,
                     fullImage: image,
                     bandBox: bandBox,
-                    languages: languages,
+                    language: language,
                     isBottomArmory: true,
                     useFullNormalized: true,
                     armoryBadgeNormY: badgeY
                 )
+                if headerMatched && language.shortNames != nil {
+                    parsed = addMissedItems(to: parsed, image: image, bandBox: bandBox, badgeY: badgeY, language: language)
+                }
                 if !parsed.isEmpty {
                     CardBandCache.shared.store(bandHash, isArmory: true, slots: parsed)
                 }
@@ -479,14 +529,17 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: false) {
                 slots = cachedSlots
             } else {
-                let parsed = recognizeCardSlotsSinglePass(
+                var parsed = recognizeCardSlotsSinglePass(
                     in: bandImg,
                     fullImage: image,
                     bandBox: bandBox,
-                    languages: languages,
+                    language: language,
                     isBottomArmory: false,
                     useFullNormalized: true
                 )
+                if headerMatched && language.shortNames != nil && !parsed.isEmpty {
+                    parsed = addMissedCards(to: parsed, image: image, bandBox: bandBox, language: language)
+                }
                 if !parsed.isEmpty {
                     CardBandCache.shared.store(bandHash, isArmory: false, slots: parsed)
                 }
@@ -528,24 +581,13 @@ public func hexforge_scan_augments(
     let imagePath = imagePathC.map { String(cString: $0) }
     let prevHashStr = prevHashC.map { String(cString: $0) }
     let prevHash = prevHashStr.flatMap { UInt64($0, radix: 16) }
-    let langStr = langC.map { String(cString: $0) }
-    let languages: [String]
-    switch langStr {
-    case "ko":
-        languages = ["ko-KR", "en-US"]
-    case "en":
-        languages = ["en-US", "vi-VN"]
-    case "vi":
-        languages = ["vi-VN", "en-US"]
-    default:
-        languages = ["vi-VN", "en-US", "ko-KR"]
-    }
+    let language = ScreenLanguage.named(langC)
 
     if let path = imagePath, !path.isEmpty {
         guard let img = loadImageFromFile(path) else {
             return encodeOutput(ScanOutput(ok: false, error: "Could not load image at \(path)", is_augment_screen: false, is_bottom_armory: false, skipped_unchanged: false, header_hash: "", header_text: "", slots: [], elapsed_ms: 0))
         }
-        return encodeOutput(scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime))
+        return encodeOutput(scanCGImage(img, yOffset: yOffset, language: language, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime))
     }
 
     if #available(macOS 14.0, *) {
@@ -563,7 +605,7 @@ public func hexforge_scan_augments(
                 let frameAge: TimeInterval = prevHash == nil ? 0.06 : 0.12
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate, maxFrameAge: frameAge, allowDisplayFallback: !fastGate)
                 guard let scanned = await Ocr.run(on: Ocr.augmentQueue, since: startTime, {
-                    scanCGImage(img, yOffset: yOffset, languages: languages, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime)
+                    scanCGImage(img, yOffset: yOffset, language: language, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime)
                 }) else { return }
                 res = scanned
             } catch {

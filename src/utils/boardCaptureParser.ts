@@ -2,6 +2,7 @@ import {
   TeamBuilderDataset,
   decodeTeamPlannerCode,
 } from "../data/teamBuilderData";
+import { LANGUAGES, LOCALES } from "../i18n/languages";
 import { normalizeViSearch } from "./vietnameseSearch";
 
 export interface BoardOcrLine {
@@ -129,9 +130,8 @@ function matchChampionInLine(lineNorm: string, matchers: ChampMatcher[]): string
 function extractLevelFromLines(lines: BoardOcrLine[]): number | null {
   for (const line of lines) {
     const t = line.text.trim();
-    const m = t.match(/(?:cấp|cap|lv\.?|lvl\.?|level)\s*(\d{1,2})/i);
-    if (m) {
-      const lv = Number(m[1]);
+    for (const code of LOCALES) {
+      const lv = Number(t.match(LANGUAGES[code].level)?.[1]);
       if (lv >= 3 && lv <= 10) return lv;
     }
   }

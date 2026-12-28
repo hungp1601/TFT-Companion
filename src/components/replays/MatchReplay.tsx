@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { useI18n } from "../../i18n";
+import { LANGUAGES, useI18n } from "../../i18n";
 import { IconClose } from "../icons";
 import type { MatchRoundRecord } from "../round-detail/roundDetailUtils";
 import { replayStart, replayTitle, type ReplayFile } from "./replayUtils";
@@ -18,7 +18,7 @@ export function MatchReplay({ replays, startWith, tracked }: {
   const { t, locale } = useI18n();
   const [path, setPath] = useState(startWith);
   const shown = replays.find((r) => r.path === path) ?? replays[0];
-  const clock = new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : locale === "vi" ? "vi-VN" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const clock = new Intl.DateTimeFormat(LANGUAGES[locale].dates, { hour: "2-digit", minute: "2-digit" });
 
   return (
     <>

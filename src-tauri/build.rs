@@ -12,6 +12,7 @@ fn compile_macos_scanner_lib() {
     use std::process::Command;
 
     let swift_files = [
+        "macos-helper/Languages.swift",
         "macos-helper/ScannerShared.swift",
         "macos-helper/OcrWorker.swift",
         "macos-helper/AugmentScannerLib.swift",

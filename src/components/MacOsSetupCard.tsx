@@ -3,7 +3,7 @@ import type { AugmentScanPayload } from "./AugmentTierOverlay";
 import { IconMonitor } from "./icons";
 import { HudTipsSample, INGAME_GUIDE_KEY, previewHudTips, SHOP_MARKERS_KEY, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "./app/HudTips";
 import { usePreference } from "../hooks/usePreference";
-import { useI18n } from "../i18n";
+import { localizedName, useI18n } from "../i18n";
 import { ReplayList } from "./replays/ReplayList";
 import type { ReplayFile } from "./replays/replayUtils";
 
@@ -30,7 +30,7 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
 }
 
 export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: ReplayFile) => Promise<void> }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [ingameGuide, toggleIngameGuide] = usePreference(INGAME_GUIDE_KEY);
   const [stageTips, toggleStageTips] = usePreference(STAGE_TIPS_KEY);
   const [shopMarkers, toggleShopMarkers] = usePreference(SHOP_MARKERS_KEY);
@@ -276,7 +276,7 @@ export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: Repl
                 <div>
                   <b>OCR ({scanResult.elapsed_ms}ms):</b>{" "}
                   {scanResult.slots
-                    .map((s) => `[${s.tier}] ${s.name_ko || s.name_vi || s.raw_text || "—"}`)
+                    .map((s) => `[${s.tier}] ${localizedName(s, locale) || s.raw_text || "—"}`)
                     .join("  |  ")}
                 </div>
               ) : (
