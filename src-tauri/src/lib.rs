@@ -307,7 +307,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 ocr_helper::enable(std::env::current_exe().ok(), &app_data_dir.join("logs").join("ocr-stuck.txt"));
-                augment_scanner::warm_up_ocr();
+                augment_scanner::warm_up_ocr(false);
             }
 
             // Start optional background augment auto-scanner

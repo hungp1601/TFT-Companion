@@ -2,7 +2,7 @@
 
 use crate::augment_scanner::BoardOcrLine;
 
-use super::norm_name;
+use super::{is_hangul, norm_name};
 
 fn is_ui_modal_shop_noise(norm: &str) -> bool {
     matches!(
@@ -61,6 +61,16 @@ fn is_ui_modal_shop_noise(norm: &str) -> bool {
             | "chienthang"
             | "thatbai"
             | "lammoi"
+            // Korean: buy XP, refresh, lock, sell, shop, gold, choose one
+            | "구매"
+            | "경험치"
+            | "경험치구매"
+            | "새로고침"
+            | "잠금"
+            | "판매"
+            | "상점"
+            | "골드"
+            | "하나선택"
     )
 }
 
@@ -126,7 +136,8 @@ pub(in crate::round_tracker) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Ve
             l.y >= 0.940
                 && l.x >= 0.20
                 && l.x <= 0.88
-                && l.confidence >= 0.45
+                // Vision gives most Korean names it reads right only 0.3
+                && (l.confidence >= 0.45 || (l.confidence >= 0.25 && l.text.chars().any(is_hangul)))
                 && l.text.split_whitespace().count() <= 3
         })
         .collect();
@@ -148,11 +159,14 @@ pub(in crate::round_tracker) fn extract_shop_slots(lines: &[BoardOcrLine]) -> Ve
             if name_len >= 3 {
                 n.truncate(name_len);
             }
+            if n.chars().any(is_hangul) {
+                n = n.trim_start_matches(|c: char| c.is_ascii_digit()).to_string();
+            }
             ShopSlot { token: n, x: l.x, y: l.y, w: l.w, h: l.h }
         })
         .filter(|s| {
-            // Characters, not bytes: "э4" is 3 bytes of noise.
-            s.token.chars().count() >= 3
+            // Characters, not bytes: "э4" is 3 bytes of noise. A Korean name can be one syllable.
+            (s.token.chars().count() >= 3 || (!s.token.is_empty() && s.token.chars().all(is_hangul)))
                 && !s.token.chars().all(|c| c.is_ascii_digit())
                 && !is_ui_modal_shop_noise(&s.token)
         })

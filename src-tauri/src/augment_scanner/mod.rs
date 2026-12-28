@@ -159,22 +159,28 @@ extern "C" {
         fast: bool,
         burst: bool,
     ) -> *mut std::ffi::c_char;
-    fn hexforge_capture_shop_ocr(window_id: u32) -> *mut std::ffi::c_char;
+    fn hexforge_capture_shop_ocr(window_id: u32, korean: bool) -> *mut std::ffi::c_char;
     fn hexforge_stop_shop_stream();
-    fn hexforge_warm_up_ocr() -> bool;
+    fn hexforge_warm_up_ocr(korean: bool) -> bool;
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
 }
 
 /// Get macOS to load its text model now: the first read of a new app build takes ~30s, which
 /// would otherwise blind the overlay at the start of the first match after an update.
 #[cfg(target_os = "macos")]
-pub fn warm_up_ocr() {
-    std::thread::spawn(|| {
+pub fn warm_up_ocr(korean: bool) {
+    std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        // SAFETY: takes no arguments and only blocks this thread.
-        let ok = unsafe { hexforge_warm_up_ocr() };
-        crate::hlog!("OCR: text model ready={} in {:.1}s", ok, started.elapsed().as_secs_f32());
+        // SAFETY: takes no pointers and only blocks this thread.
+        let ok = unsafe { hexforge_warm_up_ocr(korean) };
+        crate::hlog!("OCR: text model ready={} korean={} in {:.1}s", ok, korean, started.elapsed().as_secs_f32());
     });
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn load_korean_text_model() {
+    // SAFETY: takes no pointers and only blocks this thread.
+    unsafe { hexforge_warm_up_ocr(true) };
 }
 
 /// Release the live shop strip stream that `capture_tft_shop_ocr` started.
@@ -205,7 +211,7 @@ pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
         let Some(window_id) = process_watcher::get_tft_game_window_id() else {
             return failed("No TFT game window".into());
         };
-        let ptr = unsafe { hexforge_capture_shop_ocr(window_id) };
+        let ptr = unsafe { hexforge_capture_shop_ocr(window_id, ui_ocr_lang().is_some()) };
         if ptr.is_null() {
             return failed("Shop OCR returned null".into());
         }
@@ -242,7 +248,15 @@ pub fn capture_tft_board_ocr_with_mode(
 static KOREAN_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_ui_locale(locale: &str) {
-    KOREAN_UI.store(locale == "ko", std::sync::atomic::Ordering::Relaxed);
+    let korean = locale == "ko";
+    let was_korean = KOREAN_UI.swap(korean, std::sync::atomic::Ordering::Relaxed);
+    // Korean text has a model of its own: load it now rather than in the middle of a match
+    #[cfg(all(target_os = "macos", not(test)))]
+    if korean && !was_korean {
+        warm_up_ocr(true);
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    let _ = was_korean;
 }
 
 /// The language to read the screen in when the caller names none. Only Korean needs asking for:
@@ -452,7 +466,7 @@ mod fast_path_tests {
         // A new build's first read waits ~30s for macOS to load the text model and can miss the
         // header: load it first, as the app does at startup.
         // SAFETY: takes no arguments and only blocks this thread.
-        unsafe { super::hexforge_warm_up_ocr() };
+        unsafe { super::hexforge_warm_up_ocr(false) };
         let aug = fixture("augments-2-1.jpg");
         let first = scan_in_process(Some(&aug), 0, 0.0, true, false, None, Some("vi")).expect("scan");
         if !first.ok {
@@ -485,7 +499,7 @@ mod fast_path_tests {
     #[test]
     fn a_header_the_quick_read_misses_is_found_when_an_offer_is_due() {
         // SAFETY: takes no arguments and only blocks this thread.
-        unsafe { super::hexforge_warm_up_ocr() };
+        unsafe { super::hexforge_warm_up_ocr(false) };
         let scan = |name: &str| {
             scan_in_process(Some(&fixture(name)), 0, 0.0, true, true, None, Some("vi")).expect("scan")
         };
@@ -504,8 +518,7 @@ mod fast_path_tests {
     /// A drawn Korean screen: the quick read cannot see its header, and "초월" is only read up close.
     #[test]
     fn korean_cards_are_read_when_the_app_is_in_korean() {
-        // SAFETY: takes no arguments and only blocks this thread.
-        unsafe { super::hexforge_warm_up_ocr() };
+        super::load_korean_text_model();
         super::set_ui_locale("ko");
         let lang = super::ui_ocr_lang();
         super::set_ui_locale("vi");
@@ -520,5 +533,15 @@ mod fast_path_tests {
         assert!(cards.is_augment_screen, "header '{}'", cards.header_text);
         let titles: Vec<_> = cards.slots.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(titles, ["초월", "미학의 기다림", "판도라의 아이템"]);
+
+        // The item choice: "곡궁" is only read up close
+        let items = scan_in_process(Some(&fixture("items-ko-drawn.png")), 0, 0.0, true, false, None, lang).expect("scan");
+        assert!(items.is_bottom_armory, "header '{}'", items.header_text);
+        let titles: Vec<_> = items.slots.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(titles, ["음전자 망토", "B.F. 대검", "연습용 장갑", "곡궁"]);
+
+        // Combat notices that name augments and items are no choice
+        let notice = scan_in_process(Some(&fixture("notice-ko-drawn.png")), 0, 0.0, true, true, None, lang).expect("scan");
+        assert!(!notice.is_augment_screen, "header '{}'", notice.header_text);
     }
 }

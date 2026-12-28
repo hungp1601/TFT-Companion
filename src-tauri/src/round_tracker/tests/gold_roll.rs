@@ -377,3 +377,41 @@ fn sanitize_self_gold_never_confirms_a_still_coin_or_streak_glue() {
     assert_eq!(sanitize_self_gold(&mut st, "5-1", 1_000, Some(108)), Some(70));
     assert_eq!(sanitize_self_gold(&mut st, "5-1", 1_700, Some(108)), Some(108));
 }
+
+#[test]
+fn korean_shop_names_are_kept_and_told_apart() {
+    let mut mel = line("멜", 0.67, 0.970);
+    mel.confidence = 0.3;
+    let lines = [
+        line("안무가", 0.27, 0.944),
+        line("아리 4", 0.255, 0.970),
+        line("1 세트", 0.36, 0.970),
+        line("레나타 글라스크", 0.46, 0.970),
+        mel,
+        line("새로고침", 0.21, 0.970),
+        line("3", 0.55, 0.970),
+        line("C", 0.23, 0.970),
+    ];
+    assert_eq!(extract_shop_tokens(&lines), vec!["레나타글라스크", "멜", "세트", "아리"]);
+
+    // One syllable apart is another champion; a long name misread by one syllable is the same one
+    let old = shop(&["세나", "케인", "나서스", "진", "레나타글라스크"]);
+    assert_eq!(count_truly_new_tokens(&shop(&["세트", "케일", "카서스", "멜", "레나타글라스그"]), &old), 4);
+    let new = shop(&["세트", "케일", "카서스", "멜", "바드"]);
+    assert!(detect_real_roll(&new, &old, &[], true, 5000, 0, false));
+}
+
+/// A drawn shop: "멜" is only read up close, the empty card and the traits give no name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_korean_shop_is_read_whole() {
+    crate::augment_scanner::load_korean_text_model();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/augment_scan/shop-ko-drawn.png");
+    let hud = crate::augment_scanner::capture_tft_board_ocr_with_mode(Some(path), Some("ko"), true);
+    if !hud.ok {
+        eprintln!("skip: Vision/OCR unavailable: {:?}", hud.error);
+        return;
+    }
+    let names: Vec<_> = extract_shop_slots(&hud.lines).into_iter().map(|s| s.token).collect();
+    assert_eq!(names, ["아리", "바드", "멜", "레나타글라스크"], "{:?}", hud.lines);
+}

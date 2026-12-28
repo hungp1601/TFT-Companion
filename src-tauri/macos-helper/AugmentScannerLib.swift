@@ -57,17 +57,19 @@ private func looksLikeAugmentHeader(_ text: String) -> Bool {
     }
     let lower = trimmed.lowercased()
     let keywords = [
-        // Augment headers (EN + VI + KO)
+        // Augment headers (EN + VI)
         "choose one", "choose an augment", "select an augment",
         "chọn một", "chon mot", "chọn lõi", "chon loi", "nâng cấp", "nang cap",
-        "하나 선택", "증강 선택", "증강을 선택", "증강",
-        // Item Anvil / Artifact / Radiant Armory headers (EN + VI + KO)
+        // Item Anvil / Artifact / Radiant Armory headers (EN + VI)
         "choose an item", "select an item", "armory", "artifact", "radiant", "anvil",
         "chọn 1", "chon 1", "trang bị", "trang bi", "tạo tác", "tao tac",
-        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren",
-        "아이템 선택", "아이템을 선택", "무기고", "유물", "찬란한", "모루", "완성 아이템", "조합 아이템"
+        "vật phẩm", "vat pham", "vũ khí", "vu khi", "lò rèn", "lo ren", "búa rèn", "bua ren"
     ]
-    return keywords.contains { lower.contains($0) }
+    // Korean headers all say "선택" (choose). A bare "증강" or "아이템" is also in combat notices and
+    // item tooltips that show in the same place. Spaces are left out: Vision drops some of them.
+    let koreanHeaders = ["하나선택", "하나를선택", "증강선택", "증강을선택", "아이템선택", "아이템을선택", "유물선택", "유물을선택"]
+    let unspaced = lower.filter { !$0.isWhitespace }
+    return keywords.contains { lower.contains($0) } || koreanHeaders.contains { unspaced.contains($0) }
 }
 
 /// Loose pre-filter for 2-stage header gating: decides if `.fast` OCR output could possibly be
@@ -82,12 +84,12 @@ private func mightBeAugmentHeader(_ text: String) -> Bool {
     let stems = [
         "chọn", "chon", "lõi", "nâng", "cấp", "tạo", "tác", "vật", "vũ", "rèn",
         "choose", "select", "augment", "armory", "artifact", "radiant", "anvil",
-        "선택", "증강", "무기고", "유물", "찬란", "모루", "아이템"
+        "선택"
     ]
     return stems.contains { lower.contains($0) }
 }
 
-private func readsKorean(_ languages: [String]) -> Bool {
+func readsKorean(_ languages: [String]) -> Bool {
     languages.first == "ko-KR"
 }
 
@@ -120,7 +122,8 @@ private func recognizeCardSlotsSinglePass(
     languages: [String],
     isBottomArmory: Bool,
     useFullNormalized: Bool = false,
-    armoryBadgeNormY: Double? = nil
+    armoryBadgeNormY: Double? = nil,
+    enlarge: Bool = true
 ) -> [SlotResult] {
     struct ObsItem {
         let text: String
@@ -130,7 +133,7 @@ private func recognizeCardSlotsSinglePass(
         let midYFromTop: Double
     }
     let ocrInputImg: CGImage
-    if bandImg.width < 1200 {
+    if enlarge && bandImg.width < 1200 {
         let upW = bandImg.width * 2
         let upH = bandImg.height * 2
         if let ctx = CGContext(
@@ -249,7 +252,8 @@ private func addMissedCards(to found: [SlotResult], image: CGImage, bandBox: Cro
     var cards = found
     for i in 0..<3 {
         let box = CropBox(x: bandBox.x + Double(i) * width, y: bandBox.y, w: width, h: bandBox.h)
-        if found.contains(where: { (box.x..<box.x + width).contains($0.anchor_x ?? 0) }) { continue }
+        // A number from the damage list beside the cards is no title
+        if found.contains(where: { $0.text.contains(where: \.isLetter) && (box.x..<box.x + width).contains($0.anchor_x ?? 0) }) { continue }
         guard let cardImg = cropFullNormalized(image, box: box) else { continue }
         cards += recognizeCardSlotsSinglePass(
             in: cardImg,
@@ -263,6 +267,45 @@ private func addMissedCards(to found: [SlotResult], image: CGImage, bandBox: Cro
     let anchorY = found[0].anchor_y
     return cards.sorted { ($0.anchor_x ?? 0) < ($1.anchor_x ?? 0) }.enumerated().map { (idx, s) in
         SlotResult(index: idx, text: s.text, detail: s.detail, confidence: s.confidence, anchor_x: s.anchor_x, anchor_y: anchorY)
+    }
+}
+
+/// The same for the item choice ("곡궁"). Its cards stand evenly spaced around the middle of the
+/// screen, so the ones found tell where the others can be. These small titles read best at their own
+/// size, now and then only enlarged.
+private func addMissedItems(to found: [SlotResult], image: CGImage, bandBox: CropBox, badgeY: Double, languages: [String]) -> [SlotResult] {
+    let spacing = 0.125 * (16.0 / 9.0) * Double(image.height) / Double(max(1, image.width))
+    let places = found.compactMap { $0.anchor_x }.map { ($0 - 0.5) / spacing }
+    // Up to five cards: an odd number has one in the middle, an even number a gap. Go by most of
+    // the titles, as a stray number can stand anywhere.
+    let onCards = { (cards: [Double]) in places.filter { p in cards.contains { abs($0 - p) < 0.15 } }.count }
+    let (odd, even) = ([-2.0, -1, 0, 1, 2], [-1.5, -0.5, 0.5, 1.5])
+    guard onCards(odd) != onCards(even) else { return found }
+    let expected = onCards(odd) > onCards(even) ? odd : even
+    var cards = found
+    for place in expected where !places.contains(where: { abs($0 - place) < 0.5 }) {
+        let width = spacing * 0.92
+        let box = CropBox(x: 0.5 + place * spacing - width / 2, y: bandBox.y, w: width, h: bandBox.h)
+        guard box.x >= 0, box.x + width <= 1, let cardImg = cropFullNormalized(image, box: box) else { continue }
+        for enlarge in [false, true] {
+            let card = recognizeCardSlotsSinglePass(
+                in: cardImg,
+                fullImage: image,
+                bandBox: box,
+                languages: languages,
+                isBottomArmory: true,
+                useFullNormalized: true,
+                armoryBadgeNormY: badgeY,
+                enlarge: enlarge
+            ).first
+            if let card {
+                cards.append(card)
+                break
+            }
+        }
+    }
+    return cards.sorted { ($0.anchor_x ?? 0) < ($1.anchor_x ?? 0) }.enumerated().map { (idx, s) in
+        SlotResult(index: idx, text: s.text, detail: s.detail, confidence: s.confidence, anchor_x: s.anchor_x, anchor_y: s.anchor_y)
     }
 }
 
@@ -484,7 +527,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: true) {
                 slots = cachedSlots
             } else {
-                let parsed = recognizeCardSlotsSinglePass(
+                var parsed = recognizeCardSlotsSinglePass(
                     in: bandImg,
                     fullImage: image,
                     bandBox: bandBox,
@@ -493,6 +536,9 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
                     useFullNormalized: true,
                     armoryBadgeNormY: badgeY
                 )
+                if headerMatched && readsKorean(languages) {
+                    parsed = addMissedItems(to: parsed, image: image, bandBox: bandBox, badgeY: badgeY, languages: languages)
+                }
                 if !parsed.isEmpty {
                     CardBandCache.shared.store(bandHash, isArmory: true, slots: parsed)
                 }
@@ -516,7 +562,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
                     isBottomArmory: false,
                     useFullNormalized: true
                 )
-                if headerMatched && readsKorean(languages) && (1...2).contains(parsed.count) {
+                if headerMatched && readsKorean(languages) && !parsed.isEmpty {
                     parsed = addMissedCards(to: parsed, image: image, bandBox: bandBox, languages: languages)
                 }
                 if !parsed.isEmpty {
