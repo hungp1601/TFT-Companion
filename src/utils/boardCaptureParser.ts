@@ -129,7 +129,8 @@ function matchChampionInLine(lineNorm: string, matchers: ChampMatcher[]): string
 function extractLevelFromLines(lines: BoardOcrLine[]): number | null {
   for (const line of lines) {
     const t = line.text.trim();
-    const m = t.match(/(?:cấp|cap|lv\.?|lvl\.?|level)\s*(\d{1,2})/i);
+    // Korean puts the number first: "4레벨"
+    const m = t.match(/(?:cấp|cap|lv\.?|lvl\.?|level)\s*(\d{1,2})/i) ?? t.match(/(\d{1,2})\s*레벨/);
     if (m) {
       const lv = Number(m[1]);
       if (lv >= 3 && lv <= 10) return lv;

@@ -238,6 +238,19 @@ pub fn capture_tft_board_ocr_with_mode(
     capture_tft_board_ocr_with_opts(image_path, lang, fast, false)
 }
 
+/// Whether the app is shown in Korean. The background scans have no window to ask.
+static KOREAN_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_ui_locale(locale: &str) {
+    KOREAN_UI.store(locale == "ko", std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The language to read the screen in when the caller names none. Only Korean needs asking for:
+/// the default reads Vietnamese and English.
+pub(super) fn ui_ocr_lang() -> Option<&'static str> {
+    KOREAN_UI.load(std::sync::atomic::Ordering::Relaxed).then_some("ko")
+}
+
 pub fn capture_tft_board_ocr_with_opts(
     image_path: Option<&str>,
     lang: Option<&str>,
@@ -260,7 +273,7 @@ pub fn capture_tft_board_ocr_with_opts(
             0
         };
         let c_img = image_path.and_then(|s| CString::new(s).ok());
-        let c_lang = lang.and_then(|s| CString::new(s).ok());
+        let c_lang = lang.or(ui_ocr_lang()).and_then(|s| CString::new(s).ok());
 
         let ptr = unsafe {
             hexforge_capture_board_ocr(
@@ -486,5 +499,26 @@ mod fast_path_tests {
         // Two augments are called "Cộng Mệt Nghỉ!": the numbers in the description tell which one it is
         assert!(cards.slots[1].detail.contains("44"), "{:?}", cards.slots[1]);
         assert!(!scan("board-after-pick.jpg").is_augment_screen);
+    }
+
+    /// A drawn Korean screen: the quick read cannot see its header, and "초월" is only read up close.
+    #[test]
+    fn korean_cards_are_read_when_the_app_is_in_korean() {
+        // SAFETY: takes no arguments and only blocks this thread.
+        unsafe { super::hexforge_warm_up_ocr() };
+        super::set_ui_locale("ko");
+        let lang = super::ui_ocr_lang();
+        super::set_ui_locale("vi");
+        assert_eq!(lang, Some("ko"));
+        assert_eq!(super::ui_ocr_lang(), None);
+
+        let cards = scan_in_process(Some(&fixture("augments-ko-drawn.png")), 0, 0.0, true, false, None, lang).expect("scan");
+        if !cards.ok {
+            eprintln!("skip: Vision/OCR unavailable: {:?}", cards.error);
+            return;
+        }
+        assert!(cards.is_augment_screen, "header '{}'", cards.header_text);
+        let titles: Vec<_> = cards.slots.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(titles, ["초월", "미학의 기다림", "판도라의 아이템"]);
     }
 }

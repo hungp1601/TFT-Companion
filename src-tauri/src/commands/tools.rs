@@ -114,6 +114,12 @@ pub fn get_meta_augments(
     crate::meta_data::load_meta_augments(&conn).map_err(|e| e.to_string())
 }
 
+/// Tell the screen readers which language the app is shown in.
+#[tauri::command]
+pub fn set_ui_locale(locale: String) {
+    crate::augment_scanner::set_ui_locale(&locale);
+}
+
 /// Trigger an immediate Vision OCR scan of the TFT augment selection screen (or a test image).
 #[tauri::command]
 pub async fn scan_augments_now(

@@ -432,6 +432,7 @@ pub fn run() {
             commands::get_meta_comps,
             commands::get_meta_items,
             commands::get_meta_augments,
+            commands::set_ui_locale,
             commands::scan_augments_now,
             commands::check_macos_permissions,
             commands::request_macos_screen_permission,

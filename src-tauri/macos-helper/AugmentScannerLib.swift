@@ -87,8 +87,13 @@ private func mightBeAugmentHeader(_ text: String) -> Bool {
     return stems.contains { lower.contains($0) }
 }
 
+private func readsKorean(_ languages: [String]) -> Bool {
+    languages.first == "ko-KR"
+}
+
 /// Two-stage header recognition: uses `.fast` OCR first during background polling (~6-10ms),
 /// escalating to `.accurate` only when `.fast` sees header-like text that needs diacritic confirmation.
+/// `.fast` cannot read Hangul ("증강 선택" comes out as "X7FA-IEH"), so for Korean any text at all counts.
 private func recognizeHeaderGated(in image: CGImage, languages: [String], fastGate: Bool) -> (String, Float, Double?, Bool) {
     if !fastGate {
         let (txt, conf, midY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
@@ -98,7 +103,7 @@ private func recognizeHeaderGated(in image: CGImage, languages: [String], fastGa
     if looksLikeAugmentHeader(fastTxt) {
         return (fastTxt, fastConf, fastMidY, true)
     }
-    if mightBeAugmentHeader(fastTxt) {
+    if mightBeAugmentHeader(fastTxt) || (readsKorean(languages) && !fastTxt.isEmpty) {
         let (accTxt, accConf, accMidY) = recognizeHeaderWithMidY(in: image, languages: languages, fast: false)
         return (accTxt, accConf, accMidY, looksLikeAugmentHeader(accTxt))
     }
@@ -234,6 +239,30 @@ private func recognizeCardSlotsSinglePass(
             anchor_x: s.x,
             anchor_y: sharedY
         )
+    }
+}
+
+/// Vision skips two-letter Korean titles ("초월") in the wide band but reads them in a crop of one
+/// card: look again at each third of the band that gave nothing.
+private func addMissedCards(to found: [SlotResult], image: CGImage, bandBox: CropBox, languages: [String]) -> [SlotResult] {
+    let width = bandBox.w / 3
+    var cards = found
+    for i in 0..<3 {
+        let box = CropBox(x: bandBox.x + Double(i) * width, y: bandBox.y, w: width, h: bandBox.h)
+        if found.contains(where: { (box.x..<box.x + width).contains($0.anchor_x ?? 0) }) { continue }
+        guard let cardImg = cropFullNormalized(image, box: box) else { continue }
+        cards += recognizeCardSlotsSinglePass(
+            in: cardImg,
+            fullImage: image,
+            bandBox: box,
+            languages: languages,
+            isBottomArmory: false,
+            useFullNormalized: true
+        ).prefix(1)
+    }
+    let anchorY = found[0].anchor_y
+    return cards.sorted { ($0.anchor_x ?? 0) < ($1.anchor_x ?? 0) }.enumerated().map { (idx, s) in
+        SlotResult(index: idx, text: s.text, detail: s.detail, confidence: s.confidence, anchor_x: s.anchor_x, anchor_y: anchorY)
     }
 }
 
@@ -479,7 +508,7 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
             if fastGate, let cachedSlots = CardBandCache.shared.lookup(bandHash, isArmory: false) {
                 slots = cachedSlots
             } else {
-                let parsed = recognizeCardSlotsSinglePass(
+                var parsed = recognizeCardSlotsSinglePass(
                     in: bandImg,
                     fullImage: image,
                     bandBox: bandBox,
@@ -487,6 +516,9 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, languages: [String],
                     isBottomArmory: false,
                     useFullNormalized: true
                 )
+                if headerMatched && readsKorean(languages) && (1...2).contains(parsed.count) {
+                    parsed = addMissedCards(to: parsed, image: image, bandBox: bandBox, languages: languages)
+                }
                 if !parsed.isEmpty {
                     CardBandCache.shared.store(bandHash, isArmory: false, slots: parsed)
                 }
@@ -535,10 +567,9 @@ public func hexforge_scan_augments(
         languages = ["ko-KR", "en-US"]
     case "en":
         languages = ["en-US", "vi-VN"]
-    case "vi":
-        languages = ["vi-VN", "en-US"]
     default:
-        languages = ["vi-VN", "en-US", "ko-KR"]
+        // No "ko-KR" here: Vision reads no Hangul unless Korean comes first
+        languages = ["vi-VN", "en-US"]
     }
 
     if let path = imagePath, !path.isEmpty {

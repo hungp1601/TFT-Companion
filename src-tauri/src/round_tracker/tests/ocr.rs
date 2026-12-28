@@ -296,6 +296,12 @@ fn merged_level_and_xp_line_parses_cleanly() {
 
     let max_lv = vec![line("Level 10", 0.14, 0.82)];
     assert_eq!(extract_level(&max_lv), Some(10));
+
+    let ko_merged = vec![line("4레벨 2/10", 0.158, 0.828)];
+    assert_eq!(extract_level(&ko_merged), Some(4));
+    assert_eq!(extract_xp(&ko_merged), "2/10");
+    assert_eq!(extract_level(&[line("10레벨", 0.158, 0.828)]), Some(10));
+    assert_eq!(extract_level(&[line("레벨", 0.158, 0.828)]), None);
 }
 
 #[test]
