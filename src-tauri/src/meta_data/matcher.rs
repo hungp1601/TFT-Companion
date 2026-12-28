@@ -2,6 +2,8 @@ use rusqlite::Connection;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
+use crate::language;
+
 use super::storage::{
     load_augment_tiers_map, load_augments_dict, load_meta_comps, load_meta_items,
 };
@@ -121,17 +123,27 @@ pub fn normalize_for_match(input: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct CachedAugmentEntry {
     pub entry: AugmentDictEntry,
-    pub norm_vi: String,
-    pub norm_en: String,
-    pub norm_ko: String,
+    /// The names, ready to compare, in the order of `LANGUAGES`.
+    pub norms: [String; language::COUNT],
 }
 
 #[derive(Debug, Clone)]
 pub struct CachedMetaItem {
     pub item: MetaItem,
-    pub norm_vi: String,
-    pub norm_en: String,
-    pub norm_ko: String,
+    /// The names, ready to compare, in the order of `LANGUAGES`.
+    pub norms: [String; language::COUNT],
+}
+
+impl From<AugmentDictEntry> for CachedAugmentEntry {
+    fn from(entry: AugmentDictEntry) -> Self {
+        Self { norms: entry.names().map(normalize_for_match), entry }
+    }
+}
+
+impl From<MetaItem> for CachedMetaItem {
+    fn from(item: MetaItem) -> Self {
+        Self { norms: item.names().map(normalize_for_match), item }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -180,35 +192,8 @@ pub fn get_or_load_meta_cache(db: &std::sync::Mutex<Connection>) -> Arc<MetaCach
         Err(_) => (vec![], HashMap::new(), HashMap::new(), vec![], vec![]),
     };
 
-    let dict = dict_raw
-        .into_iter()
-        .map(|entry| {
-            let norm_vi = normalize_for_match(&entry.name_vi);
-            let norm_en = normalize_for_match(&entry.name_en);
-            let norm_ko = normalize_for_match(&entry.name_ko);
-            CachedAugmentEntry {
-                entry,
-                norm_vi,
-                norm_en,
-                norm_ko,
-            }
-        })
-        .collect();
-
-    let items = items_raw
-        .into_iter()
-        .map(|item| {
-            let norm_vi = normalize_for_match(&item.name_vi);
-            let norm_en = normalize_for_match(&item.name_en);
-            let norm_ko = normalize_for_match(&item.name_ko);
-            CachedMetaItem {
-                item,
-                norm_vi,
-                norm_en,
-                norm_ko,
-            }
-        })
-        .collect();
+    let dict = dict_raw.into_iter().map(Into::into).collect();
+    let items = items_raw.into_iter().map(Into::into).collect();
 
     let snap = Arc::new(MetaCacheSnapshot {
         dict,
@@ -304,7 +289,7 @@ pub fn match_item_cached<'a>(
 
     let mut best: Option<(&MetaItem, f64)> = None;
     for cached in items {
-        for norm_cand in [&cached.norm_vi, &cached.norm_en, &cached.norm_ko] {
+        for norm_cand in &cached.norms {
             let score = score_normalized_match(&norm_query, norm_cand);
             if score >= 0.78 && best.map(|(_, s)| score > s).unwrap_or(true) {
                 best = Some((&cached.item, score));
@@ -337,7 +322,7 @@ fn best_augment<'a>(
     for cached in dict {
         // Prioritize Set 19 (`DA_*`, `TFT19_*`) over older sets when titles collide
         let set_prio = extract_set_priority(&cached.entry.api_name);
-        for norm_cand in [&cached.norm_vi, &cached.norm_en, &cached.norm_ko] {
+        for norm_cand in &cached.norms {
             let score = score_title(norm_query, norm_cand);
             if score >= MIN_AUGMENT_SCORE {
                 let better = match best {
@@ -366,21 +351,14 @@ pub fn same_title_version<'a>(
     let Some(own) = cache.dict.iter().find(|c| c.entry.api_name == entry.api_name) else { return entry };
     // Titles are compared in the language that was read: only one may be shared
     let read = normalize_for_match(title);
-    let score_vi = score_augment_title(&read, &own.norm_vi);
-    let score_en = score_augment_title(&read, &own.norm_en);
-    let score_ko = score_augment_title(&read, &own.norm_ko);
-    let lang = if score_ko >= score_vi && score_ko >= score_en && !own.norm_ko.is_empty() {
-        2
-    } else if score_vi >= score_en {
-        0
-    } else {
-        1
+    let scores = own.norms.each_ref().map(|name| score_augment_title(&read, name));
+    let Some(lang) = (0..language::COUNT)
+        .filter(|&i| !own.norms[i].is_empty())
+        .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+    else {
+        return entry;
     };
-    let named = |c: &'a CachedAugmentEntry| match lang {
-        2 => (&c.norm_ko, &c.entry.name_ko),
-        0 => (&c.norm_vi, &c.entry.name_vi),
-        _ => (&c.norm_en, &c.entry.name_en),
-    };
+    let named = |c: &'a CachedAugmentEntry| (&c.norms[lang], c.entry.names()[lang]);
     let mut left: Vec<_> = cache.dict.iter().filter(|c| !named(c).0.is_empty() && named(c).0 == named(own).0).collect();
     if left.len() < 2 {
         return entry;
@@ -401,11 +379,7 @@ pub fn same_title_version<'a>(
     // Same title on the same round: only the description tells them apart
     let detail = normalize_for_match(detail);
     let shared = |c: &CachedAugmentEntry| {
-        let text = normalize_for_match(match lang {
-            2 => &c.entry.desc_ko,
-            0 => &c.entry.desc_vi,
-            _ => &c.entry.desc_en,
-        });
+        let text = normalize_for_match(c.entry.descs()[lang]);
         let words: HashSet<&str> = text.split(' ').collect();
         detail.split(' ').filter(|w| words.contains(w)).count()
     };
@@ -445,7 +419,7 @@ pub fn match_augment_text<'a>(
 
     let mut best: Option<(&AugmentDictEntry, f64)> = None;
     for entry in dict {
-        for candidate in [&entry.name_vi, &entry.name_en, &entry.name_ko] {
+        for candidate in entry.names() {
             if candidate.is_empty() {
                 continue;
             }

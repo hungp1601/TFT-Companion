@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GameTooltip } from "../GameTooltip";
 import { loadDDragonAssets } from "../meta-comps/metaCompsUtils";
 import { META_TIER_COLORS } from "../../styles/colorTokens";
-import { useI18n } from "../../i18n";
+import { localizedName, useI18n } from "../../i18n";
 import {
   cleanAugmentToken,
   IconArrowDown,
@@ -163,7 +163,7 @@ export function MatchRoundAugmentPanel({
   const pickedTooltip = {
     title: augment.pickedDisplayName ?? "",
     subtitle:
-      (locale === "ko" || locale === "vi") && augment.pickedNameEn && augment.pickedNameEn !== augment.pickedDisplayName
+      locale !== "en" && augment.pickedNameEn && augment.pickedNameEn !== augment.pickedDisplayName
         ? augment.pickedNameEn
         : undefined,
     icon: augment.pickedIcon,
@@ -208,12 +208,7 @@ export function MatchRoundAugmentPanel({
                     Boolean(augment.pickedApiName) &&
                     augment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
                   const displayName =
-                    (locale === "ko"
-                      ? opt.name_ko || opt.name_en || opt.name_vi
-                      : locale === "en"
-                        ? opt.name_en || opt.name_vi
-                        : opt.name_vi || opt.name_en) ||
-                    cleanAugmentToken(opt.api_name);
+                    localizedName(opt, locale) || cleanAugmentToken(opt.api_name);
                   const srcNote = isPicked ? sourceLabelVi(augment.pickedSource) : "";
                   const optIconUrl = resolveAugmentIconUrl(
                     opt.icon,
@@ -233,7 +228,7 @@ export function MatchRoundAugmentPanel({
                         data={{
                           title: displayName,
                           subtitle:
-                            (locale === "ko" || locale === "vi") && opt.name_en && opt.name_en !== displayName
+                            locale !== "en" && opt.name_en && opt.name_en !== displayName
                               ? opt.name_en
                               : undefined,
                           badge: opt.tier && opt.tier !== "?" ? `Tier ${opt.tier}` : undefined,

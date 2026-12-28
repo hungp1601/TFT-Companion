@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { resolveLocale, tNow, useI18n } from "../../i18n";
+import { LANGUAGES, resolveLocale, tNow, useI18n, type Locale } from "../../i18n";
 import { isTauri } from "../../utils/tauri";
 import { mergeCurveRows, renderTftText as renderTftTextBase, type RenderTftTextOptions } from "./tftText";
 
@@ -182,7 +182,7 @@ export function useMetaGamePatch(): string | undefined {
 
 // Module-level cache so Set 19 DDragon assets are fetched only once per session
 let cachedAssetsPromise: Promise<DDragonAssets> | null = null;
-let cachedAssetsLocale: "ko" | "vi" | "en" | null = null;
+let cachedAssetsLocale: Locale | null = null;
 
 function cleanRole(raw?: string): string {
   if (!raw) return "";
@@ -242,11 +242,6 @@ export function metatftIconUrl(folder: string, icon?: string | null): string | n
   return `https://cdn.metatft.com/file/metatft/${folder}/${icon.toLowerCase()}.png`;
 }
 
-/** Same locale the I18nProvider uses; descriptions follow it. */
-function readStoredLocale(): "ko" | "vi" | "en" {
-  return resolveLocale();
-}
-
 function statLabel(icon: string): string {
   const key = icon.split(",")[0].trim().replace(/^icon\./i, "").toLowerCase();
   const text = tNow(`stat.${key}`);
@@ -292,13 +287,15 @@ const TRAIT_BREAKPOINT_OVERRIDES: Record<
   },
 };
 
+type MetatftLanguage = Lowercase<(typeof LANGUAGES)[Locale]["ddragon"]>;
+
 /**
  * MetaTFT trait effects sometimes carry broken rows (maxUnits below minUnits, e.g. True Damage
  * "5-4" ×3, Pentakill / Heartsteel "7-6") that duplicate breakpoints and shift tier indices.
  * Drops those, keeps one row per breakpoint, and applies TRAIT_BREAKPOINT_OVERRIDES.
  * Mutates and returns the lookup so every consumer sees the same clean data.
  */
-export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" | "ko_kr" = "vi_vn"): any {
+export function sanitizeLookupTraits(lookup: any, lang: MetatftLanguage = "vi_vn"): any {
   const localeKey = lang === "vi_vn" ? "vi" : "en";
   for (const tr of lookup?.traits ?? []) {
     if (!tr || !Array.isArray(tr.effects)) continue;
@@ -330,7 +327,7 @@ export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" | "ko_
   return lookup;
 }
 
-export function fetchMetatftLookup(lang: "en_us" | "vi_vn" | "ko_kr"): Promise<any> {
+export function fetchMetatftLookup(lang: MetatftLanguage): Promise<any> {
   const pending = lookupInFlight.get(lang);
   if (pending) return pending;
   const req = fetch(`https://data.metatft.com/lookups/TFTSet19_latest_${lang}.json`)
@@ -345,7 +342,8 @@ export function fetchMetatftLookup(lang: "en_us" | "vi_vn" | "ko_kr"): Promise<a
 }
 
 function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
-  const locale = readStoredLocale();
+  // The one the I18nProvider uses
+  const locale = resolveLocale();
   if (cachedAssetsPromise && cachedAssetsLocale === locale) return cachedAssetsPromise;
   cachedAssetsLocale = locale;
   cachedAssetsPromise = (async () => {
@@ -359,8 +357,8 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       // Fallback to 16.23.1
     }
 
-    const ddLocale = locale === "ko" ? "ko_KR" : locale === "en" ? "en_US" : "vi_VN";
-    const metaLocale = locale === "ko" ? "ko_kr" : locale === "en" ? "en_us" : "vi_vn";
+    const ddLocale = LANGUAGES[locale].ddragon;
+    const metaLocale = ddLocale.toLowerCase() as MetatftLanguage;
     const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/${ddLocale}`;
     const [champRes, itemRes, traitRes, tacticianRes, lookupRes, augRes] = await Promise.all([
       fetch(`${base}/tft-champion.json`).then((r) => r.json()).catch(() => ({ data: {} })),

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { choiceMatch } from "./meta-comps/guideUtils";
 import { cleanToken, hexAssetUrl, useDDragonAssets, type MetaComp } from "./meta-comps/metaCompsUtils";
 import { IconPin } from "./icons";
-import { useI18n, type Locale } from "../i18n";
+import { localizedName, useI18n, type Locale } from "../i18n";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 
 export interface DetectedAugmentSlot {
@@ -71,15 +71,8 @@ function cardLabel(
   if (slot.category === "Combat") return { main: t("augment.combat"), sub };
   if (slot.category === "Item") return { main: t("augment.item"), sub };
   if (slot.category === "Trait") return { main: t("augment.trait"), sub };
-  if (slot.tier === "?" && (slot.name_ko || slot.name_vi || slot.name_en)) {
-    const name =
-      locale === "ko"
-        ? slot.name_ko || slot.name_en || slot.name_vi
-        : locale === "vi"
-          ? slot.name_vi || slot.name_en
-          : slot.name_en || slot.name_vi;
-    return { main: name, sub: t("augment.detected") };
-  }
+  const name = localizedName(slot, locale);
+  if (slot.tier === "?" && name) return { main: name, sub: t("augment.detected") };
   return { main: t("augment.flex"), sub };
 }
 

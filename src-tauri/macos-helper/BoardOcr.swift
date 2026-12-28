@@ -394,7 +394,7 @@ private func looksLikeStage(_ text: String) -> Bool {
     text.range(of: "[1-8]-[1-7]", options: .regularExpression) != nil
 }
 
-private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool, burst: Bool, useCache: Bool, cacheContext: String, startTime: Date) -> BoardOcrOutput {
+private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast: Bool, burst: Bool, useCache: Bool, cacheContext: String, startTime: Date) -> BoardOcrOutput {
     return autoreleasepool {
         var lines: [BoardOcrLine] = []
 
@@ -410,13 +410,13 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                 // 0: Top stage badge & opponent banner (short 0.35s throttle so stage flips sync with shop & augment offers)
                 (CropBox(x: 0.24, y: 0.00, w: 0.52, h: 0.14), false, ["en-US"], 0.35),
                 // 1: Bottom-left level & XP
-                (CropBox(x: 0.06, y: 0.78, w: 0.30, h: 0.12), false, languages, 1.2),
+                (CropBox(x: 0.06, y: 0.78, w: 0.30, h: 0.12), false, language.vision, 1.2),
                 // 2: Bottom-center gold badge (tight crop for crisp 32x16 fingerprint on an enlarged margin, instant during roll-downs)
                 (CropBox(x: 0.39, y: 0.79, w: 0.15, h: 0.09), false, ["en-US"], 0.0),
                 // 3: Bottom shop champion names (generous margin; Rust filters bottom shop row)
-                (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), false, readsKorean(languages) ? languages : ["en-US"], 0.0),
+                (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), false, language.shopVision, 0.0),
                 // 4: Right lobby HP sidebar (include vi-VN + en-US for Vietnamese player names)
-                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, languages, 1.2),
+                (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, language.vision, 1.2),
             ]
             let now = Date()
             var stripResults = Array(repeating: [BoardOcrLine](), count: hudStrips.count)
@@ -459,8 +459,8 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                             framedForOcr: idx == goldStripIdx ? (height: 256, margin: 60) : nil,
                             out: &stripOut
                         )
-                        if idx == shopStripIdx, readsKorean(languages) {
-                            stripOut = try addMissedShopNames(to: stripOut, strip: strip, languages: languages)
+                        if idx == shopStripIdx, language.shortNames != nil {
+                            stripOut = try addMissedShopNames(to: stripOut, strip: strip, language: language)
                         }
                         // Vision often skips the small stage text in this wide, mostly scenery
                         // strip: read the badge on its own before giving up on the stage.
@@ -544,7 +544,7 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
         let ocrImage = downscaleForOcr(image, maxWidth: 1600)
 
         do {
-            for line in try Ocr.read(ocrImage, TextOptions(languages: languages, minHeight: 0.011)) {
+            for line in try Ocr.read(ocrImage, TextOptions(languages: language.vision, minHeight: 0.011)) {
                 // Convert Vision bottom-left origin to top-left normalized coordinates
                 lines.append(BoardOcrLine(
                     text: line.text,
@@ -593,16 +593,7 @@ public func hexforge_capture_board_ocr(
 ) -> UnsafeMutablePointer<CChar>? {
     let startTime = Date()
     let imagePath = imagePathC.map { String(cString: $0) }
-    let langStr = langC.map { String(cString: $0) }
-    let languages: [String]
-    switch langStr {
-    case "ko":
-        languages = ["ko-KR", "en-US"]
-    case "en":
-        languages = ["en-US", "vi-VN"]
-    default:
-        languages = ["vi-VN", "en-US"]
-    }
+    let language = ScreenLanguage.named(langC)
 
     if let path = imagePath, !path.isEmpty {
         guard let img = loadImageFromFile(path) else {
@@ -616,7 +607,7 @@ public func hexforge_capture_board_ocr(
                 elapsed_ms: 0
             ))
         }
-        return encodeBoardOcrOutput(scanBoardOcrImage(img, languages: languages, fast: fast, burst: burst, useCache: false, cacheContext: "", startTime: startTime))
+        return encodeBoardOcrOutput(scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: false, cacheContext: "", startTime: startTime))
     }
 
     if #available(macOS 14.0, *) {
@@ -626,14 +617,14 @@ public func hexforge_capture_board_ocr(
             var output: BoardOcrOutput?
         }
         let box = Box()
-        let cacheContext = "\(windowId)|\(languages.joined(separator: ","))"
+        let cacheContext = "\(windowId)|\(language.code)"
         Task.detached(priority: .userInitiated) {
             let res: BoardOcrOutput
             do {
                 let frameAge: TimeInterval = burst ? 0.20 : 0.75
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fast, maxFrameAge: frameAge, allowDisplayFallback: !fast)
                 guard let scanned = await Ocr.run(on: Ocr.boardQueue, since: startTime, {
-                    scanBoardOcrImage(img, languages: languages, fast: fast, burst: burst, useCache: true, cacheContext: cacheContext, startTime: startTime)
+                    scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: true, cacheContext: cacheContext, startTime: startTime)
                 }) else { return }
                 res = scanned
             } catch {

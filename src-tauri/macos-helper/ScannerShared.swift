@@ -87,7 +87,7 @@ enum Ocr {
     }
 
     /// Read a small drawn text at launch, so the model is compiled before a match needs it.
-    static func warmUp(korean: Bool) throws {
+    static func warmUp(_ language: ScreenLanguage) throws {
         let (w, h) = (320, 80)
         guard let ctx = CGContext(
             data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -95,13 +95,13 @@ enum Ocr {
         ) else { return }
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let text = NSAttributedString(string: korean ? "하나 선택" : "Vòng 4-5", attributes: [
+        let text = NSAttributedString(string: language.sample, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 40, nil),
         ])
         ctx.textPosition = CGPoint(x: 20, y: 25)
         CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
         guard let image = ctx.makeImage() else { return }
-        _ = try read(image, TextOptions(languages: korean ? ["ko-KR", "en-US"] : ["vi-VN", "en-US"], correction: false))
+        _ = try read(image, TextOptions(languages: language.vision, correction: false))
     }
 
     /// Runs `scan` on `queue`, or returns nil when its caller stopped waiting before its turn came.
@@ -465,6 +465,6 @@ public func hexforge_free_string(_ ptr: UnsafeMutablePointer<CChar>?) {
 
 /// Blocks until the text model is ready; returns false when Vision failed.
 @_cdecl("hexforge_warm_up_ocr")
-public func hexforge_warm_up_ocr(_ korean: Bool) -> Bool {
-    autoreleasepool { (try? Ocr.warmUp(korean: korean)) != nil }
+public func hexforge_warm_up_ocr(_ langC: UnsafePointer<CChar>?) -> Bool {
+    autoreleasepool { (try? Ocr.warmUp(.named(langC))) != nil }
 }

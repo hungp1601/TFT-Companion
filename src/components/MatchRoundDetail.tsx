@@ -7,7 +7,7 @@ import {
 import { type ChartMode, MatchRoundChart } from "./round-detail/MatchRoundChart";
 import { MatchRoundDamagePanel } from "./round-detail/MatchRoundDamagePanel";
 import { IconChevronLeft, IconChevronRight } from "./icons";
-import { useI18n } from "../i18n";
+import { localizedName, useI18n, type LocalizedNames } from "../i18n";
 import {
   augmentMatchKey,
   cleanAugmentToken,
@@ -93,9 +93,11 @@ export function MatchRoundDetail({
       const offered = base?.offered ?? [];
 
       let pickedApiName = base?.picked_api_name ?? null;
-      let pickedNameVi = base?.picked_name_vi ?? null;
-      let pickedNameEn = base?.picked_name_en ?? null;
-      let pickedNameKo = base?.picked_name_ko ?? null;
+      let pickedNames: LocalizedNames = {
+        name_vi: base?.picked_name_vi,
+        name_en: base?.picked_name_en,
+        name_ko: base?.picked_name_ko,
+      };
       let pickedSource = base?.picked_source ?? null;
 
       // Reconcile against confirmed Riot API augments: match history is authoritative, over the
@@ -111,17 +113,13 @@ export function MatchRoundDetail({
           offered.find((opt) => [...confirmedKeys].some((k) => sameAugment(opt, k)));
         if (matchedOpt) {
           pickedApiName = matchedOpt.api_name;
-          pickedNameVi = matchedOpt.name_vi || matchedOpt.name_en;
-          pickedNameEn = matchedOpt.name_en || matchedOpt.name_vi;
-          pickedNameKo = matchedOpt.name_ko || matchedOpt.name_en || matchedOpt.name_vi;
+          pickedNames = matchedOpt;
           pickedSource = "riot_api";
         } else if (positional) {
           // The picked card was never captured by the scanner (e.g. last-second reroll):
           // still show the real pick from match history.
           pickedApiName = positional;
-          pickedNameVi = cleanAugmentToken(positional);
-          pickedNameEn = cleanAugmentToken(positional);
-          pickedNameKo = cleanAugmentToken(positional);
+          pickedNames = { name_en: cleanAugmentToken(positional) };
           pickedSource = "riot_api";
         }
       }
@@ -137,12 +135,10 @@ export function MatchRoundDetail({
         offered[0]?.rarity ||
         "Unknown";
       const pickedDisplayName =
-        (locale === "ko"
-          ? pickedNameKo || pickedNameEn || pickedNameVi
-          : locale === "en"
-            ? pickedNameEn || pickedNameVi
-            : pickedNameVi || pickedNameEn) ||
+        localizedName(pickedNames, locale) ||
         (pickedApiName ? cleanAugmentToken(pickedApiName) : null);
+      const pickedNameVi = localizedName(pickedNames, "vi") || null;
+      const pickedNameEn = localizedName(pickedNames, "en") || null;
       const pickedIcon = resolveAugmentIconUrl(
         pickedOpt?.icon,
         pickedApiName,

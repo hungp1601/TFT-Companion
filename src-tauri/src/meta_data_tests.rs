@@ -68,16 +68,7 @@ fn test_vietnamese_fuzzy_match() {
     assert_eq!(matched_ko.api_name, "TFT_Augment_PandorasItems");
     assert!(score_ko >= 0.9);
 
-    let cached: Vec<CachedAugmentEntry> = dict
-        .iter()
-        .cloned()
-        .map(|entry| CachedAugmentEntry {
-            norm_vi: normalize_for_match(&entry.name_vi),
-            norm_en: normalize_for_match(&entry.name_en),
-            norm_ko: normalize_for_match(&entry.name_ko),
-            entry,
-        })
-        .collect();
+    let cached: Vec<CachedAugmentEntry> = dict.iter().cloned().map(Into::into).collect();
     let (cached_ko, _) = match_augment_cached("보석 연꽃", &cached).unwrap();
     assert_eq!(cached_ko.api_name, "TFT_Augment_JeweledLotus");
 }

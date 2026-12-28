@@ -1,7 +1,7 @@
 import { isTeamBuilderEnabled } from "../../config/features";
 import type { ThemeMode } from "../../hooks/useTheme";
 import type { TftConnectionState } from "../../hooks/useTftWatcher";
-import { useI18n } from "../../i18n";
+import { isLocale, LANGUAGES, LOCALES, useI18n } from "../../i18n";
 import { IconGrid, IconMonitor, IconMoon, IconProfile, IconRankings, IconSettings, IconSun } from "../icons";
 import { MetaSourcePicker } from "../meta-comps/MetaSourcePicker";
 import { CoffeeModal } from "./CoffeeModal";
@@ -95,14 +95,13 @@ export function DashboardHeader({
           className="hex-lang-select"
           value={locale}
           onChange={(e) => {
-            const v = e.target.value;
-            setLocale(v === "ko" || v === "vi" ? v : "en");
+            if (isLocale(e.target.value)) setLocale(e.target.value);
           }}
           title={t("settings.language")}
         >
-          <option value="ko" title="한국어">KO</option>
-          <option value="en" title="English">EN</option>
-          <option value="vi" title="Tiếng Việt">VI</option>
+          {LOCALES.map((code) => (
+            <option key={code} value={code} title={LANGUAGES[code].name}>{LANGUAGES[code].label}</option>
+          ))}
         </select>
       </div>
     </header>

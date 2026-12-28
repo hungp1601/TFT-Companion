@@ -331,12 +331,7 @@ fn a_card_shows_the_tier_of_the_round_it_is_offered_on() {
         MetaCacheSnapshot {
             dict: entries
                 .iter()
-                .map(|e| crate::meta_data::CachedAugmentEntry {
-                    entry: e.clone(),
-                    norm_vi: crate::meta_data::normalize_for_match(&e.name_vi),
-                    norm_en: crate::meta_data::normalize_for_match(&e.name_en),
-                    norm_ko: crate::meta_data::normalize_for_match(&e.name_ko),
-                })
+                .map(|e| e.clone().into())
                 .collect(),
             tiers: crate::meta_data::load_augment_tiers_map(&conn).unwrap(),
             offered: crate::meta_data::offered_stages(&conn),
@@ -359,7 +354,7 @@ fn a_card_shows_the_tier_of_the_round_it_is_offered_on() {
 /// Titles, descriptions and rounds of real augments that share a name.
 #[test]
 fn augments_with_the_same_title_are_told_apart() {
-    use crate::meta_data::{normalize_for_match, CachedAugmentEntry};
+    use crate::meta_data::CachedAugmentEntry;
     let all: [(&str, &str, &str, &[&str]); 9] = [
         ("DA_TradeSectorPlus", "Khu Giao Dịch+", "Nhận 1 lượt đổi Cửa Hàng mỗi vòng đấu. Nhận 8 vàng.", &["3-2"]),
         ("DA_TradeSector", "Khu Giao Dịch", "Nhận 1 lượt đổi Cửa Hàng mỗi vòng đấu. Nhận 2 vàng.", &["2-1"]),
@@ -374,8 +369,7 @@ fn augments_with_the_same_title_are_told_apart() {
     let cache = MetaCacheSnapshot {
         dict: all
             .iter()
-            .map(|(api, name, desc, _)| CachedAugmentEntry {
-                entry: AugmentDictEntry {
+            .map(|(api, name, desc, _)| CachedAugmentEntry::from(AugmentDictEntry {
                     api_name: api.to_string(),
                     name_en: String::new(),
                     name_vi: name.to_string(),
@@ -385,11 +379,7 @@ fn augments_with_the_same_title_are_told_apart() {
                     desc_ko: String::new(),
                     icon: String::new(),
                     tier_type: String::new(),
-                },
-                norm_vi: normalize_for_match(name),
-                norm_en: String::new(),
-                norm_ko: String::new(),
-            })
+            }))
             .collect(),
         tiers: Default::default(),
         offered: all.iter().map(|(api, _, _, on)| (api.to_string(), on.to_vec())).collect(),
@@ -456,7 +446,7 @@ fn a_player_name_beside_three_cards_is_not_a_fourth_card() {
 /// Raw titles from real matches.
 #[test]
 fn augment_titles_match_by_the_whole_name() {
-    use crate::meta_data::{normalize_for_match, CachedAugmentEntry};
+    use crate::meta_data::CachedAugmentEntry;
     let dict: Vec<_> = [
         ("DA_Replication", "Nhân Bản"),
         ("DA_SoloShield", "Khiên Đơn Đấu"),
@@ -466,8 +456,7 @@ fn augment_titles_match_by_the_whole_name() {
         ("DA_Shopper", "Tín Đồ Mua Sắm"),
         ("DA_Streak", "Tích Chuỗi Nhanh"),
     ]
-    .map(|(api, name)| CachedAugmentEntry {
-        entry: AugmentDictEntry {
+    .map(|(api, name)| CachedAugmentEntry::from(AugmentDictEntry {
             api_name: api.into(),
             name_en: String::new(),
             name_vi: name.into(),
@@ -477,11 +466,7 @@ fn augment_titles_match_by_the_whole_name() {
             desc_ko: String::new(),
             icon: String::new(),
             tier_type: String::new(),
-        },
-        norm_vi: normalize_for_match(name),
-        norm_en: String::new(),
-        norm_ko: String::new(),
-    })
+    }))
     .into();
     let read = |raw: &str| match_augment_cached(raw, &dict).map(|(e, _)| e.api_name.as_str());
     for junk in ["Nhận 21 Vàng", "in Do.", "Nhac Bát Ou", "Người Lạ 01"] {

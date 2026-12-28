@@ -14,8 +14,7 @@ struct TextOptions: Codable {
     /// Vision's own default when nil.
     var minHeight: Float?
 
-    /// Korean text has a model of its own, which macOS compiles and loads apart from the other one.
-    var model: String { !fast && readsKorean(languages) ? "korean" : "latin" }
+    var model: String { ScreenLanguage.model(vision: languages, quick: fast) }
 }
 
 /// A piece of text. `box` is in Vision's units: 0..1 from the bottom left.

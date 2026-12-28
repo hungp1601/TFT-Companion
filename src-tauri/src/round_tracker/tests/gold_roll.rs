@@ -405,7 +405,7 @@ fn korean_shop_names_are_kept_and_told_apart() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_korean_shop_is_read_whole() {
-    crate::augment_scanner::load_korean_text_model();
+    crate::augment_scanner::load_text_model(Some("ko"));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/augment_scan/shop-ko-drawn.png");
     let hud = crate::augment_scanner::capture_tft_board_ocr_with_mode(Some(path), Some("ko"), true);
     if !hud.ok {

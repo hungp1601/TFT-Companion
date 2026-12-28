@@ -26,7 +26,7 @@ flowchart TB
     subgraph Frontend["React 18 + TypeScript Frontend (76.6 KB gzip)"]
         Dash["Dashboard Window\n(Comps • Items • Augments • Profile • Settings)"]
         Ovl["Transparent Overlay Window\n(Floating Pill • Drawers • AugmentTierOverlay • PinnedWidget)"]
-        I18n["i18n Context (VI / EN)\ncross-window localStorage sync"]
+        I18n["i18n Context (VI / EN / KO)\ncross-window localStorage sync"]
         Hooks["Hooks: useTftWatcher • useAppUpdater • useDraggable • useApi"]
     end
 
@@ -107,7 +107,26 @@ flowchart TB
 | `hooks/useTftWatcher.tsx` | Reads the current attachment state and updates the dashboard indicator from watcher events |
 | `hooks/useAppUpdater.tsx` | Checks GitHub Releases via `tauri-plugin-updater` for silent/one-click updates |
 | `hooks/useDraggable.ts` | Smooth pointer dragging for the floating overlay pill |
-| `i18n/index.tsx` | Vietnamese (`vi.json`) & English (`en.json`) localization synced across both WebViews |
+| `i18n/index.tsx` | Texts of the app (`locales/*.json`) synced across both WebViews |
+| `i18n/languages.ts` | Table of the languages: names, date format, Data Dragon folder, which augment/item name to show |
+
+---
+
+## Adding a Language
+
+What differs between languages sits in three tables, one for each part of the app. The rest of the code asks them. A test fails when they do not list the same languages.
+
+| Table | Holds |
+|-------|-------|
+| `src/i18n/languages.ts` | Label, date format, Data Dragon folder, order of names to show, how the level is written |
+| `src-tauri/src/language.rs` | Data Dragon folder, level words, words near the shop that are no champion, whether scans must be told to read it |
+| `src-tauri/macos-helper/Languages.swift` | Vision languages, titles of the augment and item choices, whether names can be one or two characters |
+
+1. Add a row to each table, and raise `COUNT` in `language.rs`.
+2. Add `src/i18n/locales/<code>.json` with every key of `en.json`, and list it in `DICT` in `i18n/index.tsx`.
+3. Add the `name_<code>` and `desc_<code>` fields and columns: the structs in `meta_data/mod.rs`, the tables in `db/mod.rs` and the queries in `meta_data/storage.rs`. The compiler points at the other places that fill in names.
+4. Texts written in the code as `tx("…", "…", "…")` show in English until they get one for the new language (`pickText` in `i18n/index.tsx`).
+5. Get real screenshots of an augment choice, an item choice and the shop, and check what Vision reads. Set `quickMode` to false when its quick mode garbles the letters. Add drawn pictures like `*-ko-drawn.png` as tests, not screenshots of other people.
 
 ---
 
