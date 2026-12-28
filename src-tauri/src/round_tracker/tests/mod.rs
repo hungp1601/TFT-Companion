@@ -44,6 +44,7 @@ pub(super) fn mock_slot(index: usize, api: &str, name_vi: &str, rarity: &str, ti
         matched_api_name: Some(api.to_string()),
         name_vi: name_vi.to_string(),
         name_en: api.to_string(),
+        name_ko: api.to_string(),
         icon: String::new(),
         rarity: rarity.to_string(),
         tier: tier.to_string(),

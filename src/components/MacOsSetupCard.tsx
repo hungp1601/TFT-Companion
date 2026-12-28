@@ -276,7 +276,7 @@ export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: Repl
                 <div>
                   <b>OCR ({scanResult.elapsed_ms}ms):</b>{" "}
                   {scanResult.slots
-                    .map((s) => `[${s.tier}] ${s.name_vi || s.raw_text || "—"}`)
+                    .map((s) => `[${s.tier}] ${s.name_ko || s.name_vi || s.raw_text || "—"}`)
                     .join("  |  ")}
                 </div>
               ) : (

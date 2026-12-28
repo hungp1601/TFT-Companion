@@ -19,6 +19,7 @@ export interface MetaItem {
   item_name: string;
   name_en?: string;
   name_vi?: string;
+  name_ko?: string;
   tier: string;
   item_type: string;
   avg_placement: number;
@@ -90,6 +91,7 @@ export function MetaItemsPanel({
       .map((it) => {
         const parts = [
           normalizeViSearch(assets?.items[it.item_name]?.name ?? ""),
+          normalizeViSearch(it.name_ko ?? ""),
           normalizeViSearch(it.name_vi ?? ""),
           normalizeViSearch(it.name_en ?? ""),
           normalizeViSearch(it.item_name),
@@ -198,7 +200,10 @@ export function MetaItemsPanel({
             <tbody>
               {filtered.slice(0, overlayMode ? 40 : 120).map((it) => {
                 const iAsset = assets?.items[it.item_name];
-                const displayName = iAsset?.name || (locale === "vi" ? it.name_vi : it.name_en) || cleanItemToken(it.item_name);
+                const displayName =
+                  iAsset?.name ||
+                  (locale === "ko" ? it.name_ko || it.name_en : locale === "vi" ? it.name_vi : it.name_en) ||
+                  cleanItemToken(it.item_name);
                 const iconUrl =
                   assets && iAsset?.image?.full
                     ? hexAssetUrl(assets.version, "tft-item", iAsset.image.full)
@@ -302,7 +307,7 @@ export function MetaItemsPanel({
                                   badgeColor: borderColor,
                                   icon: portraitUrl,
                                   tags: meta?.traits,
-                                  description: tx(`Tướng phù hợp với ${displayName}`, `Best holder for ${displayName}`),
+                                  description: tx(`Tướng phù hợp với ${displayName}`, `Best holder for ${displayName}`, `${displayName} 추천 챔피언`),
                                   ability: assets?.abilities[uId],
                                 }}
                               >

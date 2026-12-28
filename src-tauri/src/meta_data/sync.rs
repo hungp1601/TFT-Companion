@@ -167,13 +167,17 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         _ => "16.23.1".into(),
     };
 
-    // Fetch Data Dragon EN + VI augments AND items in parallel (~270KB total)
+    // Fetch Data Dragon EN + VI + KO augments AND items in parallel
     let aug_en_url = format!(
         "https://ddragon.leagueoflegends.com/cdn/{}/data/en_US/tft-augments.json",
         dd_version
     );
     let aug_vi_url = format!(
         "https://ddragon.leagueoflegends.com/cdn/{}/data/vi_VN/tft-augments.json",
+        dd_version
+    );
+    let aug_ko_url = format!(
+        "https://ddragon.leagueoflegends.com/cdn/{}/data/ko_KR/tft-augments.json",
         dd_version
     );
     let item_en_url = format!(
@@ -184,11 +188,17 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         "https://ddragon.leagueoflegends.com/cdn/{}/data/vi_VN/tft-item.json",
         dd_version
     );
-    let (en_res, vi_res, dd_item_en_res, dd_item_vi_res) = tokio::join!(
+    let item_ko_url = format!(
+        "https://ddragon.leagueoflegends.com/cdn/{}/data/ko_KR/tft-item.json",
+        dd_version
+    );
+    let (en_res, vi_res, ko_res, dd_item_en_res, dd_item_vi_res, dd_item_ko_res) = tokio::join!(
         client.get(&aug_en_url).send(),
         client.get(&aug_vi_url).send(),
+        client.get(&aug_ko_url).send(),
         client.get(&item_en_url).send(),
         client.get(&item_vi_url).send(),
+        client.get(&item_ko_url).send(),
     );
 
     let dd_item_en = match dd_item_en_res {
@@ -201,6 +211,15 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         _ => HashMap::new(),
     };
     let dd_item_vi = match dd_item_vi_res {
+        Ok(r) if r.status().is_success() => r
+            .text()
+            .await
+            .ok()
+            .and_then(|t| parse_ddragon_augments(&t, &dd_version).ok())
+            .unwrap_or_default(),
+        _ => HashMap::new(),
+    };
+    let dd_item_ko = match dd_item_ko_res {
         Ok(r) if r.status().is_success() => r
             .text()
             .await
@@ -224,6 +243,9 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
                         }
                         if let Some((n_vi, _, _)) = dd_item_vi.get(&it.item_name) {
                             it.name_vi = n_vi.clone();
+                        }
+                        if let Some((n_ko, _, _)) = dd_item_ko.get(&it.item_name) {
+                            it.name_ko = n_ko.clone();
                         }
                     }
 
@@ -296,7 +318,18 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
         }
     };
 
-    if !en_map.is_empty() || !vi_map.is_empty() {
+    let ko_map = match ko_res {
+        Ok(r) if r.status().is_success() => match r.text().await {
+            Ok(t) => parse_ddragon_augments(&t, &dd_version).unwrap_or_default(),
+            Err(_) => HashMap::new(),
+        },
+        _ => {
+            errors.push(format!("Failed to fetch Data Dragon {} ko_KR augments", dd_version));
+            HashMap::new()
+        }
+    };
+
+    if !en_map.is_empty() || !vi_map.is_empty() || !ko_map.is_empty() {
         let mut merged: HashMap<String, AugmentDictEntry> = HashMap::new();
         for (api_name, (name_en, icon, desc_en)) in en_map {
             let tier_type = infer_augment_rarity(&api_name, &icon);
@@ -306,8 +339,10 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
                     api_name,
                     name_en,
                     name_vi: String::new(),
+                    name_ko: String::new(),
                     desc_en,
                     desc_vi: String::new(),
+                    desc_ko: String::new(),
                     icon,
                     tier_type,
                 },
@@ -331,8 +366,37 @@ pub async fn sync_all_meta_data(conn: &std::sync::Mutex<Connection>, with_source
                         api_name,
                         name_en: String::new(),
                         name_vi,
+                        name_ko: String::new(),
                         desc_en: String::new(),
                         desc_vi,
+                        desc_ko: String::new(),
+                        icon,
+                        tier_type,
+                    }
+                });
+        }
+        for (api_name, (name_ko, icon, desc_ko)) in ko_map {
+            merged
+                .entry(api_name.clone())
+                .and_modify(|e| {
+                    e.name_ko = name_ko.clone();
+                    if !desc_ko.is_empty() {
+                        e.desc_ko = desc_ko.clone();
+                    }
+                    if e.icon.is_empty() {
+                        e.icon = icon.clone();
+                    }
+                })
+                .or_insert_with(|| {
+                    let tier_type = infer_augment_rarity(&api_name, &icon);
+                    AugmentDictEntry {
+                        api_name,
+                        name_en: String::new(),
+                        name_vi: String::new(),
+                        name_ko,
+                        desc_en: String::new(),
+                        desc_vi: String::new(),
+                        desc_ko,
                         icon,
                         tier_type,
                     }

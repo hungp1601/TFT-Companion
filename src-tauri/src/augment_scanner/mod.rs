@@ -47,6 +47,8 @@ pub struct DetectedAugmentSlot {
     pub matched_api_name: Option<String>,
     pub name_vi: String,
     pub name_en: String,
+    #[serde(default)]
+    pub name_ko: String,
     pub icon: String,
     pub rarity: String,
     pub tier: String, // "S" | "A" | "B" | "C" | "D" | "?"

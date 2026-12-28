@@ -20,8 +20,12 @@ pub struct AugmentDictEntry {
     pub api_name: String,
     pub name_en: String,
     pub name_vi: String,
+    #[serde(default)]
+    pub name_ko: String,
     pub desc_en: String,
     pub desc_vi: String,
+    #[serde(default)]
+    pub desc_ko: String,
     pub icon: String,
     pub tier_type: String, // "Silver" | "Gold" | "Prismatic" | "Unknown"
 }
@@ -75,6 +79,8 @@ pub struct MetaItem {
     pub name_en: String,
     #[serde(default)]
     pub name_vi: String,
+    #[serde(default)]
+    pub name_ko: String,
     pub tier: String,      // "S" | "A" | "B" | "C" | "D"
     pub item_type: String, // "Emblem" | "Radiant" | "Artifact" | "Craftable"
     pub avg_placement: f64,

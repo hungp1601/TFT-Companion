@@ -163,7 +163,7 @@ export function MatchRoundAugmentPanel({
   const pickedTooltip = {
     title: augment.pickedDisplayName ?? "",
     subtitle:
-      locale === "vi" && augment.pickedNameEn && augment.pickedNameEn !== augment.pickedDisplayName
+      (locale === "ko" || locale === "vi") && augment.pickedNameEn && augment.pickedNameEn !== augment.pickedDisplayName
         ? augment.pickedNameEn
         : undefined,
     icon: augment.pickedIcon,
@@ -208,7 +208,11 @@ export function MatchRoundAugmentPanel({
                     Boolean(augment.pickedApiName) &&
                     augment.pickedApiName!.toLowerCase() === opt.api_name.toLowerCase();
                   const displayName =
-                    (locale === "en" ? opt.name_en || opt.name_vi : opt.name_vi || opt.name_en) ||
+                    (locale === "ko"
+                      ? opt.name_ko || opt.name_en || opt.name_vi
+                      : locale === "en"
+                        ? opt.name_en || opt.name_vi
+                        : opt.name_vi || opt.name_en) ||
                     cleanAugmentToken(opt.api_name);
                   const srcNote = isPicked ? sourceLabelVi(augment.pickedSource) : "";
                   const optIconUrl = resolveAugmentIconUrl(
@@ -229,7 +233,7 @@ export function MatchRoundAugmentPanel({
                         data={{
                           title: displayName,
                           subtitle:
-                            locale === "vi" && opt.name_en && opt.name_en !== displayName
+                            (locale === "ko" || locale === "vi") && opt.name_en && opt.name_en !== displayName
                               ? opt.name_en
                               : undefined,
                           badge: opt.tier && opt.tier !== "?" ? `Tier ${opt.tier}` : undefined,

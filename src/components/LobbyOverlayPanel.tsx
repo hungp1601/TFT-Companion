@@ -121,7 +121,7 @@ export function LobbyOverlayPanel({
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedId(null), 1500);
   };
-  const unranked = tx("Chưa xếp hạng", "Unranked");
+  const unranked = tx("Chưa xếp hạng", "Unranked", "언랭크");
   const drag = useDraggable(true, { x: 14, y: 52 });
   const [data, setData] = useState<LobbyScoutResult | null>(() => cachedLobbyResult);
   const [loading, setLoading] = useState(() => !cachedLobbyResult);
@@ -293,8 +293,8 @@ export function LobbyOverlayPanel({
                 <th scope="col" title={t("lobby.colPlayer")}>{t("lobby.colPlayer")}</th>
                 <LobbyColumn label={t("lobby.colRank")} compact="Rank" />
                 <LobbyColumn label={t("lobby.colTop4Win")} compact="Top 4" />
-                <LobbyColumn label={t("lobby.colAvg")} compact={tx("TB", "Avg")} />
-                <LobbyColumn label={t("lobby.colPrevSeason")} compact={tx("Mùa trước", "Previous")} />
+                <LobbyColumn label={t("lobby.colAvg")} compact={tx("TB", "Avg", "평균")} />
+                <LobbyColumn label={t("lobby.colPrevSeason")} compact={tx("Mùa trước", "Previous", "이전 시즌")} />
               </tr>
             </thead>
             <tbody>

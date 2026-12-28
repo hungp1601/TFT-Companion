@@ -16,6 +16,8 @@ pub struct RoundAugmentOption {
     pub name_vi: String,
     pub name_en: String,
     #[serde(default)]
+    pub name_ko: String,
+    #[serde(default)]
     pub icon: String,
     #[serde(default)]
     pub rarity: String, // "Silver" | "Gold" | "Prismatic" | "Unknown"
@@ -40,6 +42,8 @@ pub struct RoundAugmentChoice {
     pub picked_name_vi: Option<String>,
     #[serde(default)]
     pub picked_name_en: Option<String>,
+    #[serde(default)]
+    pub picked_name_ko: Option<String>,
     #[serde(default)]
     pub picked_source: Option<String>, // "icon" | "click" | "cursor" | "riot_api" | "manual"
 }

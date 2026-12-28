@@ -14,6 +14,7 @@ export interface MetaAugmentRow {
   api_name: string;
   name_en: string;
   name_vi: string;
+  name_ko?: string;
   icon: string;
   rarity: string;
   tier: string; // "S" | "A" | "B" | "C" | "D"
@@ -49,7 +50,7 @@ export function MetaAugmentsPanel({
   const indexedAugments = useMemo(() => {
     return augments.map((a) => ({
       aug: a,
-      searchText: `${normalizeViSearch(a.name_vi)} ${normalizeViSearch(a.name_en)} ${normalizeViSearch(a.api_name)}`,
+      searchText: `${normalizeViSearch(a.name_ko ?? "")} ${normalizeViSearch(a.name_vi)} ${normalizeViSearch(a.name_en)} ${normalizeViSearch(a.api_name)}`,
     }));
   }, [augments]);
 
@@ -129,9 +130,13 @@ export function MetaAugmentsPanel({
                 <div className="hex-augment-tier-grid">
                   {group.items.map((aug) => {
                     const primaryName =
-                      locale === "vi" ? aug.name_vi || aug.name_en : aug.name_en || aug.name_vi;
+                      locale === "ko"
+                        ? aug.name_ko || aug.name_en || aug.name_vi
+                        : locale === "vi"
+                          ? aug.name_vi || aug.name_en
+                          : aug.name_en || aug.name_vi;
                     const secondaryName =
-                      locale === "vi" ? aug.name_en : aug.name_vi;
+                      locale === "en" ? aug.name_ko || aug.name_vi : aug.name_en;
                     const iconUrl = toCachedCdnUrl(aug.icon);
 
                     return (

@@ -32,7 +32,7 @@ export function MetaPanelHeader({
   const { t, tx } = useI18n();
   const title = t(`${section}.title`);
   const placeholder = t(`${section}.searchPlaceholder`);
-  const meta = version ? tx("Phiên bản ", "Patch ") + version : count;
+  const meta = version ? tx("Phiên bản ", "Patch ", "패치 ") + version : count;
   const action = syncing ? t("action.syncing") : t(section === "comps" ? "action.syncMeta" : "action.refresh");
   const input = (
     <input

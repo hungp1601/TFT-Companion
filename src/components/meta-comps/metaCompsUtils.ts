@@ -182,7 +182,7 @@ export function useMetaGamePatch(): string | undefined {
 
 // Module-level cache so Set 19 DDragon assets are fetched only once per session
 let cachedAssetsPromise: Promise<DDragonAssets> | null = null;
-let cachedAssetsLocale: "vi" | "en" | null = null;
+let cachedAssetsLocale: "ko" | "vi" | "en" | null = null;
 
 function cleanRole(raw?: string): string {
   if (!raw) return "";
@@ -243,7 +243,7 @@ export function metatftIconUrl(folder: string, icon?: string | null): string | n
 }
 
 /** Same locale the I18nProvider uses; descriptions follow it. */
-function readStoredLocale(): "vi" | "en" {
+function readStoredLocale(): "ko" | "vi" | "en" {
   return resolveLocale();
 }
 
@@ -298,8 +298,8 @@ const TRAIT_BREAKPOINT_OVERRIDES: Record<
  * Drops those, keeps one row per breakpoint, and applies TRAIT_BREAKPOINT_OVERRIDES.
  * Mutates and returns the lookup so every consumer sees the same clean data.
  */
-export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" = "vi_vn"): any {
-  const localeKey = lang === "en_us" ? "en" : "vi";
+export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" | "ko_kr" = "vi_vn"): any {
+  const localeKey = lang === "vi_vn" ? "vi" : "en";
   for (const tr of lookup?.traits ?? []) {
     if (!tr || !Array.isArray(tr.effects)) continue;
     const override = TRAIT_BREAKPOINT_OVERRIDES[String(tr.apiName ?? "")];
@@ -330,7 +330,7 @@ export function sanitizeLookupTraits(lookup: any, lang: "en_us" | "vi_vn" = "vi_
   return lookup;
 }
 
-export function fetchMetatftLookup(lang: "en_us" | "vi_vn"): Promise<any> {
+export function fetchMetatftLookup(lang: "en_us" | "vi_vn" | "ko_kr"): Promise<any> {
   const pending = lookupInFlight.get(lang);
   if (pending) return pending;
   const req = fetch(`https://data.metatft.com/lookups/TFTSet19_latest_${lang}.json`)
@@ -359,13 +359,15 @@ function loadDDragonAssetsInternal(): Promise<DDragonAssets> {
       // Fallback to 16.23.1
     }
 
-    const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/${locale === "en" ? "en_US" : "vi_VN"}`;
+    const ddLocale = locale === "ko" ? "ko_KR" : locale === "en" ? "en_US" : "vi_VN";
+    const metaLocale = locale === "ko" ? "ko_kr" : locale === "en" ? "en_us" : "vi_vn";
+    const base = `https://ddragon.leagueoflegends.com/cdn/${version}/data/${ddLocale}`;
     const [champRes, itemRes, traitRes, tacticianRes, lookupRes, augRes] = await Promise.all([
       fetch(`${base}/tft-champion.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-item.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-trait.json`).then((r) => r.json()).catch(() => ({ data: {} })),
       fetch(`${base}/tft-tactician.json`).then((r) => r.json()).catch(() => ({ data: {} })),
-      fetchMetatftLookup(locale === "en" ? "en_us" : "vi_vn").catch(() =>
+      fetchMetatftLookup(metaLocale).catch(() =>
         // The English lookup is the long-standing fallback when the localized one is missing.
         fetchMetatftLookup("en_us").catch(() => ({ units: [] }))
       ),

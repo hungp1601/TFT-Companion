@@ -232,6 +232,7 @@ pub(in crate::round_tracker) async fn verify_pick_from_icon_strip(app: &AppHandl
         choice.picked_api_name = Some(opt.api_name.clone());
         choice.picked_name_vi = Some(opt.name_vi.clone());
         choice.picked_name_en = Some(opt.name_en.clone());
+        choice.picked_name_ko = Some(opt.name_ko.clone());
         choice.picked_source = Some("icon".to_string());
         let stage_now = stage.clone();
         let choice_now = choice.clone();
