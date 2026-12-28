@@ -118,7 +118,7 @@ What differs between languages sits in three tables, one for each part of the ap
 
 | Table | Holds |
 |-------|-------|
-| `src/i18n/languages.ts` | Label, date format, Data Dragon folder, order of names to show, how the level is written |
+| `src/i18n/languages.ts` | Label, flag, date format, Data Dragon folder, order of names to show, how the level is written |
 | `src-tauri/src/language.rs` | Data Dragon folder, level words, words near the shop that are no champion, whether scans must be told to read it |
 | `src-tauri/macos-helper/Languages.swift` | Vision languages, titles of the augment and item choices, whether names can be one or two characters |
 

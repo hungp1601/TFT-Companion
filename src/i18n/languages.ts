@@ -8,6 +8,7 @@ export const LANGUAGES = {
     code: "ko",
     label: "KO",
     name: "한국어",
+    flag: "🇰🇷",
     /** Riot's Data Dragon folder. MetaTFT uses the same in lower case. */
     ddragon: "ko_KR",
     /** How dates and times are written. */
@@ -21,6 +22,7 @@ export const LANGUAGES = {
     code: "en",
     label: "EN",
     name: "English",
+    flag: "🇺🇸",
     ddragon: "en_US",
     dates: "en-GB",
     names: ["en", "vi"],
@@ -30,6 +32,7 @@ export const LANGUAGES = {
     code: "vi",
     label: "VI",
     name: "Tiếng Việt",
+    flag: "🇻🇳",
     ddragon: "vi_VN",
     dates: "vi-VN",
     names: ["vi", "en"],
