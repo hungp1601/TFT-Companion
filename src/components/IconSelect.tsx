@@ -4,6 +4,8 @@ import { IconCheck, IconChevronDown } from "./icons";
 export interface IconSelectOption<T extends string | number> {
   value: T;
   label: string;
+  /** Shown instead of the label while the list is closed, where room is tight. */
+  shortLabel?: string;
   icon?: ReactNode;
 }
 
@@ -102,7 +104,7 @@ export function IconSelect<T extends string | number>({
         onKeyDown={onButtonKey}
       >
         {selected?.icon && <span className="hex-icon-select-icon">{selected.icon}</span>}
-        <span className="hex-icon-select-label">{selected?.label}</span>
+        <span className="hex-icon-select-label">{selected?.shortLabel ?? selected?.label}</span>
         <IconChevronDown size={13} className="hex-icon-select-chevron" />
       </button>
       {open && (
