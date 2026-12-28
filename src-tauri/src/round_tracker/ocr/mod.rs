@@ -24,6 +24,11 @@ fn fold_latin_char(c: char) -> char {
     }
 }
 
+/// A Korean syllable ("진").
+pub(in crate::round_tracker) fn is_hangul(c: char) -> bool {
+    ('\u{AC00}'..='\u{D7A3}').contains(&c)
+}
+
 pub(in crate::round_tracker) fn norm_name(s: &str) -> String {
     s.chars()
         .flat_map(|c| c.to_lowercase())
@@ -252,10 +257,20 @@ pub(in crate::round_tracker) fn score_lobby_name_match(nn: &str, pn: &str) -> Op
     None
 }
 
+/// Whether two shop names are one champion read twice. Korean names are too short for the usual
+/// leeway: one syllable apart is another champion ("세나" and "세트", "나서스" and "카서스").
+fn shop_names_similar(a: &str, b: &str) -> bool {
+    if !a.chars().chain(b.chars()).any(is_hangul) {
+        return tokens_similar(a, b);
+    }
+    let (ac, bc): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    a == b || (ac.len().min(bc.len()) >= 4 && bounded_levenshtein(&ac, &bc, 1).is_some())
+}
+
 pub(in crate::round_tracker) fn count_truly_new_tokens(current: &[String], baseline: &[String]) -> usize {
     current
         .iter()
-        .filter(|t| !baseline.iter().any(|b| tokens_similar(t, b)))
+        .filter(|t| !baseline.iter().any(|b| shop_names_similar(t, b)))
         .count()
 }
 

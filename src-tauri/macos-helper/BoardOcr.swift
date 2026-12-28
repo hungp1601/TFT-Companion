@@ -414,7 +414,7 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                 // 2: Bottom-center gold badge (tight crop for crisp 32x16 fingerprint on an enlarged margin, instant during roll-downs)
                 (CropBox(x: 0.39, y: 0.79, w: 0.15, h: 0.09), false, ["en-US"], 0.0),
                 // 3: Bottom shop champion names (generous margin; Rust filters bottom shop row)
-                (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), false, ["en-US"], 0.0),
+                (CropBox(x: 0.20, y: 0.935, w: 0.68, h: 0.065), false, readsKorean(languages) ? languages : ["en-US"], 0.0),
                 // 4: Right lobby HP sidebar (include vi-VN + en-US for Vietnamese player names)
                 (CropBox(x: 0.73, y: 0.09, w: 0.27, h: 0.82), false, languages, 1.2),
             ]
@@ -459,6 +459,9 @@ private func scanBoardOcrImage(_ image: CGImage, languages: [String], fast: Bool
                             framedForOcr: idx == goldStripIdx ? (height: 256, margin: 60) : nil,
                             out: &stripOut
                         )
+                        if idx == shopStripIdx, readsKorean(languages) {
+                            stripOut = try addMissedShopNames(to: stripOut, strip: strip, languages: languages)
+                        }
                         // Vision often skips the small stage text in this wide, mostly scenery
                         // strip: read the badge on its own before giving up on the stage.
                         if idx == stageStripIdx, !stripOut.contains(where: { looksLikeStage($0.text) }),
