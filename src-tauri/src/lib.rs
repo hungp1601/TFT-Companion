@@ -16,6 +16,7 @@ mod lobby;
 mod logger;
 mod drag_ghost;
 mod hotkey;
+mod language;
 mod match_recorder;
 mod meta_data;
 pub mod ocr_helper;
@@ -307,7 +308,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 ocr_helper::enable(std::env::current_exe().ok(), &app_data_dir.join("logs").join("ocr-stuck.txt"));
-                augment_scanner::warm_up_ocr(false);
+                augment_scanner::warm_up_ocr(None);
             }
 
             // Start optional background augment auto-scanner

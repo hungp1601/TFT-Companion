@@ -3,7 +3,7 @@ import type { AugmentScanPayload } from "./AugmentTierOverlay";
 import { IconMonitor } from "./icons";
 import { HudTipsSample, INGAME_GUIDE_KEY, previewHudTips, SHOP_MARKERS_KEY, STAGE_TIPS_KEY, STREAK_TIPS_KEY } from "./app/HudTips";
 import { usePreference } from "../hooks/usePreference";
-import { useI18n } from "../i18n";
+import { localizedName, useI18n } from "../i18n";
 import { ReplayList } from "./replays/ReplayList";
 import type { ReplayFile } from "./replays/replayUtils";
 
@@ -276,7 +276,7 @@ export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: Repl
                 <div>
                   <b>OCR ({scanResult.elapsed_ms}ms):</b>{" "}
                   {scanResult.slots
-                    .map((s) => `[${s.tier}] ${(locale === "ko" ? s.name_ko : locale === "vi" ? s.name_vi : s.name_en) || s.raw_text || "—"}`)
+                    .map((s) => `[${s.tier}] ${localizedName(s, locale) || s.raw_text || "—"}`)
                     .join("  |  ")}
                 </div>
               ) : (

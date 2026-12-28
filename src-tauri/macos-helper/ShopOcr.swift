@@ -393,9 +393,10 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 /// changed (a roll or a buy). Reuses the window filter the board pass resolved; until that
 /// exists, or while the stream starts, it fails fast and the caller retries.
 @_cdecl("hexforge_capture_shop_ocr")
-public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ korean: Bool) -> UnsafeMutablePointer<CChar>? {
+public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
     let startTime = Date()
-    let languages = korean ? ["ko-KR", "en-US"] : ["en-US"]
+    let language = ScreenLanguage.named(langC)
+    let shortNames = language.shortNames != nil
     func failure(_ message: String) -> UnsafeMutablePointer<CChar>? {
         encodeBoardOcrOutput(BoardOcrOutput(
             ok: false, error: message, lines: [], portrait_patches: [],
@@ -437,20 +438,20 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ korean: Bool) -> Uns
     case .settled:
         do {
             // `.accurate`: `.fast` drops or garbles names ("Renata Glasc", "Zoe").
-            lines = korean ? try readKoreanNames(strip, region, languages) : try readShopBand(bandImage, region, languages)
+            lines = shortNames ? try readShortNames(strip, region, language) : try readShopBand(bandImage, region, language)
             if let band, lines.filter(isShopName).count >= 2 {
                 lines = cache.keepingUnchanged(lines, thumb: thumb, area: band)
             }
-            if korean, let band {
-                lines = try addMissedShopNames(to: lines, strip: strip, languages: languages, cards: band)
+            if shortNames, let band {
+                lines = try addMissedShopNames(to: lines, strip: strip, language: language, cards: band)
             }
             var learned = band
             if band == nil || lines.filter(isShopName).count < 2 {
                 // First read, or the names left the band: read the whole strip and learn the band.
                 if band != nil, let full = cropStripBand(strip, .whole) {
-                    lines = try readShopBand(full, .whole, languages)
+                    lines = try readShopBand(full, .whole, language)
                 }
-                if korean { lines = try addMissedShopNames(to: lines, strip: strip, languages: languages) }
+                if shortNames { lines = try addMissedShopNames(to: lines, strip: strip, language: language) }
                 learned = namesBand(lines)
             }
             let storedThumb = learned.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
@@ -481,41 +482,36 @@ private func cropStripBand(_ strip: CGImage, _ area: StripArea) -> CGImage? {
 }
 
 /// OCR an area of the strip; line boxes come back in whole-window units.
-private func readShopBand(_ image: CGImage, _ area: StripArea, _ languages: [String]) throws -> [BoardOcrLine] {
+private func readShopBand(_ image: CGImage, _ area: StripArea, _ language: ScreenLanguage) throws -> [BoardOcrLine] {
     let box = CropBox(x: shopNamesBox.x + area.x0 * shopNamesBox.w, y: shopNamesBox.y + area.y0 * shopNamesBox.h,
                       w: (area.x1 - area.x0) * shopNamesBox.w, h: (area.y1 - area.y0) * shopNamesBox.h)
     var lines: [BoardOcrLine] = []
-    try runVisionOnCroppedStrip(image, box: box, languages: languages, fast: false,
+    try runVisionOnCroppedStrip(image, box: box, languages: language.shopVision, fast: false,
                                 usesLanguageCorrection: false, out: &lines)
     return lines
 }
 
-/// Korean names are misread in the thin names row ("사미라" as "리머Y") and right in the whole
+/// Short names are misread in the thin names row ("사미라" as "리머Y") and right in the whole
 /// height of the strip: read that, and keep what is in the row.
-private func readKoreanNames(_ strip: CGImage, _ area: StripArea, _ languages: [String]) throws -> [BoardOcrLine] {
+private func readShortNames(_ strip: CGImage, _ area: StripArea, _ language: ScreenLanguage) throws -> [BoardOcrLine] {
     let tall = StripArea(x0: area.x0, x1: area.x1)
     guard let image = cropStripBand(strip, tall) else { return [] }
     let row = (shopNamesBox.y + area.y0 * shopNamesBox.h)...(shopNamesBox.y + area.y1 * shopNamesBox.h)
-    return try readShopBand(image, tall, languages).filter { row.contains($0.y + $0.h / 2) }
+    return try readShopBand(image, tall, language).filter { row.contains($0.y + $0.h / 2) }
 }
 
 private func isShopName(_ line: BoardOcrLine) -> Bool {
-    line.text.filter(\.isLetter).count >= 3 || line.text.contains(where: isHangul)
+    line.text.filter(\.isLetter).count >= 3 || ScreenLanguage.all.contains { $0.hasShortNameLetters(line.text) }
 }
 
-/// Korean names can be a single letter block ("진", "멜").
-private func isHangul(_ c: Character) -> Bool {
-    c.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
-}
-
-/// Vision skips one-syllable Korean names ("멜") in the wide strip but reads them in a crop of one
+/// Vision skips one-syllable names ("멜") in the wide strip but reads them in a crop of one
 /// card: look again at each card with no name. The names found tell where the cards are. `cards` is
 /// the learned area, five cards wide once it leaves out the scenery.
-func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, languages: [String], cards: StripArea? = nil) throws -> [BoardOcrLine] {
+func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, language: ScreenLanguage, cards: StripArea? = nil) throws -> [BoardOcrLine] {
     // A lone syllable read with little confidence is often a lookalike ("멯"): look at that card again
-    let unsure = read.filter { $0.confidence < 0.45 && $0.text.filter(isHangul).count == 1 }
+    let unsure = read.filter { $0.confidence < 0.45 && $0.text.filter(language.isShortName).count == 1 }
     let lines = read.filter { line in !unsure.contains { $0.x == line.x && $0.y == line.y } }
-    let names = lines.filter { $0.text.contains(where: isHangul) }
+    let names = lines.filter { language.hasShortNameLetters($0.text) }
     guard let lowest = names.map(\.y).max() else { return read }
     let row = names.filter { $0.y >= lowest - 0.025 }.sorted { $0.x < $1.x }
     let middle = row.map { $0.y + $0.h / 2 }.reduce(0, +) / Double(row.count)
@@ -536,11 +532,11 @@ func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, languages: [Str
         let area = StripArea(x0: left, x1: right)
         guard left >= 0, right <= 1, let card = cropStripBand(strip, area) else { continue }
         // The traits are above the name, the cost to its right
-        out += try readShopBand(card, area, languages).filter {
-            $0.text.contains(where: isHangul) && abs($0.y + $0.h / 2 - middle) < 0.012
+        out += try readShopBand(card, area, language).filter {
+            language.hasShortNameLetters($0.text) && abs($0.y + $0.h / 2 - middle) < 0.012
         }
     }
-    return out + unsure.filter { line in !out.contains { $0.text.contains(where: isHangul) && abs($0.x - line.x) < spacing / 2 } }
+    return out + unsure.filter { line in !out.contains { language.hasShortNameLetters($0.text) && abs($0.x - line.x) < spacing / 2 } }
 }
 
 /// The area of the names: the lowest text row of the strip (trait rows sit above it). With names

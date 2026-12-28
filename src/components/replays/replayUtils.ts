@@ -1,3 +1,4 @@
+import { LANGUAGES, type Locale } from "../../i18n/languages.ts";
 import type { MatchRoundRecord } from "../round-detail/roundDetailUtils";
 
 export interface ReplayFile {
@@ -86,10 +87,10 @@ export function replayStart(name: string): number | null {
   return new Date(year, month - 1, day, hour, minute, second).getTime();
 }
 
-export function replayTitle(name: string, locale: string): string {
+export function replayTitle(name: string, locale: Locale): string {
   const start = replayStart(name);
   if (start === null) return name.replace(/\.mp4$/i, "");
-  return new Intl.DateTimeFormat(locale === "ko" ? "ko-KR" : locale === "vi" ? "vi-VN" : "en-GB", {
+  return new Intl.DateTimeFormat(LANGUAGES[locale].dates, {
     weekday: "long", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
   }).format(start);
 }

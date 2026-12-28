@@ -4,7 +4,7 @@ import { matchesRecipe } from "./meta-comps/guideUtils";
 import { GameTooltip } from "./GameTooltip";
 import { useDraggable } from "../hooks/useDraggable";
 import { usePersistentState } from "../hooks/usePersistentState";
-import { useI18n } from "../i18n";
+import { allNames, localizedName, useI18n } from "../i18n";
 import { normalizeViSearch } from "../utils/vietnameseSearch";
 import { CHAMPION_COST_COLORS, META_TIER_COLORS } from "../styles/colorTokens";
 import { MetaMessage, MetaPanelHeader } from "./meta-comps/MetaPanelHeader";
@@ -91,9 +91,7 @@ export function MetaItemsPanel({
       .map((it) => {
         const parts = [
           normalizeViSearch(assets?.items[it.item_name]?.name ?? ""),
-          normalizeViSearch(it.name_ko ?? ""),
-          normalizeViSearch(it.name_vi ?? ""),
-          normalizeViSearch(it.name_en ?? ""),
+          ...allNames(it).map(normalizeViSearch),
           normalizeViSearch(it.item_name),
         ];
         for (const u of it.popular_units) {
@@ -202,7 +200,7 @@ export function MetaItemsPanel({
                 const iAsset = assets?.items[it.item_name];
                 const displayName =
                   iAsset?.name ||
-                  (locale === "ko" ? it.name_ko || it.name_en : locale === "vi" ? it.name_vi : it.name_en) ||
+                  localizedName(it, locale) ||
                   cleanItemToken(it.item_name);
                 const iconUrl =
                   assets && iAsset?.image?.full

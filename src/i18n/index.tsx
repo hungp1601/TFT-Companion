@@ -10,8 +10,9 @@ import {
 import vi from "./locales/vi.json";
 import en from "./locales/en.json";
 import ko from "./locales/ko.json";
+import { isLocale, type Locale } from "./languages";
 
-export type Locale = "ko" | "en" | "vi";
+export * from "./languages";
 
 const STORAGE_KEY = "hexforge_locale";
 
@@ -20,6 +21,12 @@ const DICT: Record<Locale, Record<string, string>> = {
   vi,
   en,
 };
+
+/** The text for `locale` out of the ones `tx` gets; English for a language that has none there. */
+function pickText(locale: Locale, vi: string, en: string, ko?: string): string {
+  const texts: Partial<Record<Locale, string>> = { vi, en, ko };
+  return texts[locale] ?? en;
+}
 
 type TranslateVars = Record<string, string | number>;
 
@@ -62,21 +69,17 @@ export function tNow(key: string, vars?: TranslateVars): string {
  * and include `locale` in any useMemo deps that capture its result.
  */
 export function txNow(vi: string, en: string, ko?: string): string {
-  const loc = resolveLocale();
-  if (loc === "ko") return ko ?? en;
-  return loc === "vi" ? vi : en;
+  return pickText(resolveLocale(), vi, en, ko);
 }
 
-/** Korean or Vietnamese when the OS/WebView prefers it, otherwise English. */
+/** The first language the OS/WebView prefers that the app has, otherwise English. */
 export function detectSystemLocale(): Locale {
   try {
     const prefs =
       navigator.languages?.length ? navigator.languages : [navigator.language];
     for (const tag of prefs) {
       const base = tag?.toLowerCase().split(/[-_]/)[0];
-      if (base === "ko") return "ko";
-      if (base === "vi") return "vi";
-      if (base === "en") return "en";
+      if (isLocale(base)) return base;
     }
   } catch {
     // ignore
@@ -88,7 +91,7 @@ export function detectSystemLocale(): Locale {
 export function resolveLocale(): Locale {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "ko" || saved === "vi" || saved === "en") return saved;
+    if (isLocale(saved)) return saved;
   } catch {
     // ignore
   }
@@ -110,7 +113,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // Keep Dashboard and Overlay WebViews in sync when language changes in either window
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && (e.newValue === "ko" || e.newValue === "vi" || e.newValue === "en")) {
+      if (e.key === STORAGE_KEY && isLocale(e.newValue)) {
         setLocaleState(e.newValue);
       }
     };
@@ -133,8 +136,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
 
   const tx = useCallback(
-    (viText: string, enText: string, koText?: string) =>
-      locale === "ko" ? (koText ?? enText) : locale === "vi" ? viText : enText,
+    (viText: string, enText: string, koText?: string) => pickText(locale, viText, enText, koText),
     [locale]
   );
 

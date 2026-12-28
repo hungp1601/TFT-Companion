@@ -159,28 +159,39 @@ extern "C" {
         fast: bool,
         burst: bool,
     ) -> *mut std::ffi::c_char;
-    fn hexforge_capture_shop_ocr(window_id: u32, korean: bool) -> *mut std::ffi::c_char;
+    fn hexforge_capture_shop_ocr(window_id: u32, lang: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn hexforge_stop_shop_stream();
-    fn hexforge_warm_up_ocr(korean: bool) -> bool;
+    fn hexforge_warm_up_ocr(lang: *const std::ffi::c_char) -> bool;
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
 }
 
 /// Get macOS to load its text model now: the first read of a new app build takes ~30s, which
 /// would otherwise blind the overlay at the start of the first match after an update.
 #[cfg(target_os = "macos")]
-pub fn warm_up_ocr(korean: bool) {
+pub fn warm_up_ocr(lang: Option<&'static str>) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
-        // SAFETY: takes no pointers and only blocks this thread.
-        let ok = unsafe { hexforge_warm_up_ocr(korean) };
-        crate::hlog!("OCR: text model ready={} korean={} in {:.1}s", ok, korean, started.elapsed().as_secs_f32());
+        let ok = load_text_model(lang);
+        crate::hlog!("OCR: text model ready={} language={} in {:.1}s", ok, lang.unwrap_or("default"), started.elapsed().as_secs_f32());
     });
 }
 
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn load_korean_text_model() {
-    // SAFETY: takes no pointers and only blocks this thread.
-    unsafe { hexforge_warm_up_ocr(true) };
+#[cfg(target_os = "macos")]
+pub(crate) fn load_text_model(lang: Option<&str>) -> bool {
+    let lang = c_language(lang);
+    // SAFETY: the string outlives the call, which only blocks this thread.
+    unsafe { hexforge_warm_up_ocr(as_c(&lang)) }
+}
+
+#[cfg(target_os = "macos")]
+fn c_language(lang: Option<&str>) -> Option<std::ffi::CString> {
+    lang.and_then(|l| std::ffi::CString::new(l).ok())
+}
+
+/// Null for none.
+#[cfg(target_os = "macos")]
+fn as_c(text: &Option<std::ffi::CString>) -> *const std::ffi::c_char {
+    text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr())
 }
 
 /// Release the live shop strip stream that `capture_tft_shop_ocr` started.
@@ -211,7 +222,8 @@ pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
         let Some(window_id) = process_watcher::get_tft_game_window_id() else {
             return failed("No TFT game window".into());
         };
-        let ptr = unsafe { hexforge_capture_shop_ocr(window_id, ui_ocr_lang().is_some()) };
+        let lang = c_language(crate::language::scan_language());
+        let ptr = unsafe { hexforge_capture_shop_ocr(window_id, as_c(&lang)) };
         if ptr.is_null() {
             return failed("Shop OCR returned null".into());
         }
@@ -244,25 +256,16 @@ pub fn capture_tft_board_ocr_with_mode(
     capture_tft_board_ocr_with_opts(image_path, lang, fast, false)
 }
 
-/// Whether the app is shown in Korean. The background scans have no window to ask.
-static KOREAN_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
+/// The app is now shown in this language, and its background scans read the screen in it.
 pub fn set_ui_locale(locale: &str) {
-    let korean = locale == "ko";
-    let was_korean = KOREAN_UI.swap(korean, std::sync::atomic::Ordering::Relaxed);
-    // Korean text has a model of its own: load it now rather than in the middle of a match
+    // Tests load the models themselves
     #[cfg(all(target_os = "macos", not(test)))]
-    if korean && !was_korean {
-        warm_up_ocr(true);
+    if let Some(lang) = crate::language::set_shown(locale).filter(|l| l.scan_in) {
+        // It has a text model of its own: load it now rather than in the middle of a match
+        warm_up_ocr(Some(lang.code));
     }
     #[cfg(not(all(target_os = "macos", not(test))))]
-    let _ = was_korean;
-}
-
-/// The language to read the screen in when the caller names none. Only Korean needs asking for:
-/// the default reads Vietnamese and English.
-pub(super) fn ui_ocr_lang() -> Option<&'static str> {
-    KOREAN_UI.load(std::sync::atomic::Ordering::Relaxed).then_some("ko")
+    crate::language::set_shown(locale);
 }
 
 pub fn capture_tft_board_ocr_with_opts(
@@ -287,7 +290,7 @@ pub fn capture_tft_board_ocr_with_opts(
             0
         };
         let c_img = image_path.and_then(|s| CString::new(s).ok());
-        let c_lang = lang.or(ui_ocr_lang()).and_then(|s| CString::new(s).ok());
+        let c_lang = c_language(lang.or(crate::language::scan_language()));
 
         let ptr = unsafe {
             hexforge_capture_board_ocr(
@@ -465,8 +468,7 @@ mod fast_path_tests {
     fn unchanged_modal_reuses_ocr_and_closing_is_still_detected() {
         // A new build's first read waits ~30s for macOS to load the text model and can miss the
         // header: load it first, as the app does at startup.
-        // SAFETY: takes no arguments and only blocks this thread.
-        unsafe { super::hexforge_warm_up_ocr(false) };
+        super::load_text_model(None);
         let aug = fixture("augments-2-1.jpg");
         let first = scan_in_process(Some(&aug), 0, 0.0, true, false, None, Some("vi")).expect("scan");
         if !first.ok {
@@ -498,8 +500,7 @@ mod fast_path_tests {
     /// Cards in plain sight whose header the quick read misses (from a real match, names covered).
     #[test]
     fn a_header_the_quick_read_misses_is_found_when_an_offer_is_due() {
-        // SAFETY: takes no arguments and only blocks this thread.
-        unsafe { super::hexforge_warm_up_ocr(false) };
+        super::load_text_model(None);
         let scan = |name: &str| {
             scan_in_process(Some(&fixture(name)), 0, 0.0, true, true, None, Some("vi")).expect("scan")
         };
@@ -518,12 +519,12 @@ mod fast_path_tests {
     /// A drawn Korean screen: the quick read cannot see its header, and "초월" is only read up close.
     #[test]
     fn korean_cards_are_read_when_the_app_is_in_korean() {
-        super::load_korean_text_model();
+        super::load_text_model(Some("ko"));
         super::set_ui_locale("ko");
-        let lang = super::ui_ocr_lang();
+        let lang = crate::language::scan_language();
         super::set_ui_locale("vi");
         assert_eq!(lang, Some("ko"));
-        assert_eq!(super::ui_ocr_lang(), None);
+        assert_eq!(crate::language::scan_language(), None);
 
         let cards = scan_in_process(Some(&fixture("augments-ko-drawn.png")), 0, 0.0, true, false, None, lang).expect("scan");
         if !cards.ok {

@@ -5,6 +5,7 @@ mod sources;
 mod storage;
 mod sync;
 
+use crate::language;
 use serde::{Deserialize, Serialize};
 
 pub use matcher::*;
@@ -15,7 +16,7 @@ pub use sources::*;
 pub use storage::*;
 pub use sync::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AugmentDictEntry {
     pub api_name: String,
     pub name_en: String,
@@ -28,6 +29,26 @@ pub struct AugmentDictEntry {
     pub desc_ko: String,
     pub icon: String,
     pub tier_type: String, // "Silver" | "Gold" | "Prismatic" | "Unknown"
+}
+
+impl AugmentDictEntry {
+    /// In the order of `LANGUAGES`, like all names here.
+    pub fn names(&self) -> [&str; language::COUNT] {
+        [&self.name_en, &self.name_vi, &self.name_ko]
+    }
+
+    pub fn descs(&self) -> [&str; language::COUNT] {
+        [&self.desc_en, &self.desc_vi, &self.desc_ko]
+    }
+
+    /// The name and the description, to fill in.
+    fn texts_mut(&mut self) -> [(&mut String, &mut String); language::COUNT] {
+        [
+            (&mut self.name_en, &mut self.desc_en),
+            (&mut self.name_vi, &mut self.desc_vi),
+            (&mut self.name_ko, &mut self.desc_ko),
+        ]
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +109,16 @@ pub struct MetaItem {
     pub top4_rate: f64,
     pub frequency: i64,
     pub popular_units: Vec<String>,
+}
+
+impl MetaItem {
+    pub fn names(&self) -> [&str; language::COUNT] {
+        [&self.name_en, &self.name_vi, &self.name_ko]
+    }
+
+    fn names_mut(&mut self) -> [&mut String; language::COUNT] {
+        [&mut self.name_en, &mut self.name_vi, &mut self.name_ko]
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

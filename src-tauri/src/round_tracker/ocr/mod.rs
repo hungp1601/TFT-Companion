@@ -8,6 +8,7 @@ pub use shop::ShopSlot;
 pub(in crate::round_tracker) use shop::*;
 
 use crate::augment_scanner::BoardOcrLine;
+use crate::language::{is_short_name, LANGUAGES};
 
 fn fold_latin_char(c: char) -> char {
     match c {
@@ -22,11 +23,6 @@ fn fold_latin_char(c: char) -> char {
         'ç' => 'c',
         _ => c,
     }
-}
-
-/// A Korean syllable ("진").
-pub(in crate::round_tracker) fn is_hangul(c: char) -> bool {
-    ('\u{AC00}'..='\u{D7A3}').contains(&c)
 }
 
 pub(in crate::round_tracker) fn norm_name(s: &str) -> String {
@@ -115,17 +111,18 @@ pub(in crate::round_tracker) fn extract_level(lines: &[BoardOcrLine]) -> Option<
             continue;
         }
         let lower = line.text.to_lowercase();
-        // Korean puts the number first: "4레벨"
-        if let Some((before, _)) = lower.split_once("레벨") {
+        // Some languages put the number first: "4레벨"
+        for (before, _) in LANGUAGES.iter().flat_map(|l| l.level_after).filter_map(|kw| lower.split_once(*kw)) {
             let before = before.trim_end();
             let digits = &before[before.trim_end_matches(|c: char| c.is_ascii_digit()).len()..];
             if let Some(lv) = digits.parse::<i64>().ok().filter(|lv| (1..=10).contains(lv)) {
                 return Some(lv);
             }
         }
-        let after = ["level", "cấp", "cap", "lv"]
+        let after = LANGUAGES
             .iter()
-            .find_map(|kw| lower.find(kw).map(|idx| &lower[idx + kw.len()..]));
+            .flat_map(|l| l.level_before)
+            .find_map(|kw| lower.find(*kw).map(|idx| &lower[idx + kw.len()..]));
         if let Some(rest) = after {
             // Take only the first contiguous digit token after the keyword so merged lines
             // like "Cấp 4 2/48" or "Lv. 6 8/24" don't concatenate XP digits onto the level.
@@ -257,10 +254,10 @@ pub(in crate::round_tracker) fn score_lobby_name_match(nn: &str, pn: &str) -> Op
     None
 }
 
-/// Whether two shop names are one champion read twice. Korean names are too short for the usual
-/// leeway: one syllable apart is another champion ("세나" and "세트", "나서스" and "카서스").
+/// Whether two shop names are one champion read twice. Some scripts have names too short
+/// for the usual leeway: one syllable apart is another champion ("세나" and "세트", "나서스" and "카서스").
 fn shop_names_similar(a: &str, b: &str) -> bool {
-    if !a.chars().chain(b.chars()).any(is_hangul) {
+    if !a.chars().chain(b.chars()).any(is_short_name) {
         return tokens_similar(a, b);
     }
     let (ac, bc): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());

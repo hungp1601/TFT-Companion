@@ -12,7 +12,7 @@ use hexforge_companion_lib as _;
 extern "C" {
     fn hexforge_ocr_use_helper(command: *const c_char, report: *const c_char, first: f64, log: extern "C" fn(*const c_char));
     fn hexforge_ocr_stalls() -> i32;
-    fn hexforge_warm_up_ocr() -> bool;
+    fn hexforge_warm_up_ocr(lang: *const c_char) -> bool;
     fn hexforge_capture_board_ocr(path: *const c_char, window: u32, lang: *const c_char, fast: bool, burst: bool) -> *mut c_char;
     fn hexforge_free_string(text: *mut c_char);
 }
@@ -60,7 +60,7 @@ fn a_hung_text_reader_is_replaced() {
     let (report, pid) = (dir.join("stuck.txt"), dir.join("pid"));
     let app = env!("CARGO_BIN_EXE_hexforge-companion");
 
-    if !unsafe { hexforge_warm_up_ocr() } {
+    if !unsafe { hexforge_warm_up_ocr(std::ptr::null()) } {
         eprintln!("skip: Vision unavailable");
         return;
     }
@@ -81,13 +81,13 @@ fn a_hung_text_reader_is_replaced() {
     // A new build's text model may still have to be compiled for the app binary
     use_helper(&format!("/bin/sh\n-c\n{script}"), &report, 2.0);
     let begun = Instant::now();
-    assert!(!unsafe { hexforge_warm_up_ocr() });
+    assert!(!unsafe { hexforge_warm_up_ocr(std::ptr::null()) });
     assert!(begun.elapsed() < Duration::from_secs(5), "{:?}", begun.elapsed());
     assert_eq!(unsafe { hexforge_ocr_stalls() }, 1);
     assert!(LOG.lock().unwrap()[0].contains("never ended"));
 
     use_helper(&format!("/bin/sh\n-c\n{script}"), &report, 180.0);
-    assert!(unsafe { hexforge_warm_up_ocr() }, "{:?}", LOG.lock().unwrap());
+    assert!(unsafe { hexforge_warm_up_ocr(std::ptr::null()) }, "{:?}", LOG.lock().unwrap());
     assert_eq!(read_board(), here, "a helper reads the same as the app itself");
     timed("through the helper");
     assert_eq!(unsafe { hexforge_ocr_stalls() }, 1);
