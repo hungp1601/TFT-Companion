@@ -14,7 +14,31 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.5.4 (Latest)
+## What's New in v1.6.0 (Latest)
+
+- **Korean**: pick 한국어 in the language menu. The app, champion, item and augment names are in Korean, and augments, items, the shop and levels are read from the Korean game client. Thanks to lee-ji-hoon for starting this.
+- **Flex suggests more kinds of teams**: the list no longer fills up with variants of one or two S-tier comps. With 6 or 7 champions already on the board, it now shows several boards to choose from instead of often just one.
+- **Better use of emblems in Flex**:
+  - Emblems that open no breakpoint earn little or nothing, so with several emblems more of them end up useful.
+  - An emblem whose trait is not active is no longer placed on a champion, and "Uses x/y emblems" counts only those that help.
+- **Fixes**:
+  - All Team Builder modes no longer take points off for opening a trait's first breakpoint, such as 2 Jazz.
+  - Flex shows a whole meta comp unless swapping one champion is clearly better.
+
+### Ghi chú phát hành v1.6.0 (VI)
+
+- **Tiếng Hàn**: chọn 한국어 trong menu ngôn ngữ. Giao diện, tên tướng, trang bị và lõi hiện bằng tiếng Hàn; app đọc được lõi, trang bị, cửa hàng và cấp từ game tiếng Hàn. Cảm ơn lee-ji-hoon đã khởi đầu phần này.
+- **Flex gợi ý nhiều kiểu đội hơn**: danh sách không còn toàn biến thể của một, hai đội tier S. Khi đã có sẵn 6–7 tướng trên sân, Flex đưa ra nhiều bài để chọn thay vì thường chỉ có một.
+- **Flex dùng ấn hợp lý hơn**:
+  - Ấn không mở thêm mốc nào được rất ít hoặc không có điểm, nên khi cầm nhiều ấn, số ấn có tác dụng tăng lên.
+  - Ấn của hệ chưa kích hoạt không còn gán cho tướng, và dòng "Dùng x/y ấn" chỉ đếm ấn có tác dụng.
+- **Sửa lỗi**:
+  - Mọi chế độ ghép bài không còn trừ điểm khi mở mốc đầu của một hệ, ví dụ 2 Jazz.
+  - Flex hiện đội meta nguyên vẹn, trừ khi đổi một tướng tốt hơn rõ ràng.
+
+---
+
+## What's New in v1.5.4
 
 - **Screen reading recovers by itself (macOS)**: when the macOS text reader stops responding, HexForge restarts it within about 10 seconds. Before, augment tiers, round tracking and the search for rounds in a video stayed stuck until you restarted the app.
 - **Fixes**:
