@@ -110,6 +110,14 @@ pub(in crate::round_tracker) fn extract_level(lines: &[BoardOcrLine]) -> Option<
             continue;
         }
         let lower = line.text.to_lowercase();
+        // Korean puts the number first: "4레벨"
+        if let Some((before, _)) = lower.split_once("레벨") {
+            let before = before.trim_end();
+            let digits = &before[before.trim_end_matches(|c: char| c.is_ascii_digit()).len()..];
+            if let Some(lv) = digits.parse::<i64>().ok().filter(|lv| (1..=10).contains(lv)) {
+                return Some(lv);
+            }
+        }
         let after = ["level", "cấp", "cap", "lv"]
             .iter()
             .find_map(|kw| lower.find(kw).map(|idx| &lower[idx + kw.len()..]));

@@ -136,7 +136,7 @@ export function MetaAugmentsPanel({
                           ? aug.name_vi || aug.name_en
                           : aug.name_en || aug.name_vi;
                     const secondaryName =
-                      locale === "en" ? aug.name_ko || aug.name_vi : aug.name_en;
+                      locale === "en" ? aug.name_vi : aug.name_en;
                     const iconUrl = toCachedCdnUrl(aug.icon);
 
                     return (

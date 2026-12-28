@@ -120,6 +120,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
+    // Background scans read the screen in this language. In a plain browser there is no app to tell.
+    import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("set_ui_locale", { locale }))
+      .catch(() => {});
   }, [locale]);
 
   const t = useCallback(

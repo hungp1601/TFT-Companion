@@ -30,7 +30,7 @@ async function invokeCmd<T>(cmd: string, args?: Record<string, unknown>): Promis
 }
 
 export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: ReplayFile) => Promise<void> }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [ingameGuide, toggleIngameGuide] = usePreference(INGAME_GUIDE_KEY);
   const [stageTips, toggleStageTips] = usePreference(STAGE_TIPS_KEY);
   const [shopMarkers, toggleShopMarkers] = usePreference(SHOP_MARKERS_KEY);
@@ -276,7 +276,7 @@ export function MacOsSetupCard({ onWatchReplay }: { onWatchReplay: (replay: Repl
                 <div>
                   <b>OCR ({scanResult.elapsed_ms}ms):</b>{" "}
                   {scanResult.slots
-                    .map((s) => `[${s.tier}] ${s.name_ko || s.name_vi || s.raw_text || "—"}`)
+                    .map((s) => `[${s.tier}] ${(locale === "ko" ? s.name_ko : locale === "vi" ? s.name_vi : s.name_en) || s.raw_text || "—"}`)
                     .join("  |  ")}
                 </div>
               ) : (

@@ -120,7 +120,7 @@ fn run_augment_scan_opts(
             fast_gate,
             careful_header,
             prev_hash,
-            lang,
+            lang.or(super::ui_ocr_lang()),
         ) {
             Ok(parsed) => parsed,
             Err(e) => {
