@@ -315,7 +315,10 @@ fn run_augment_scan_opts(
         })
         .collect();
 
-    drop_stray_text(&mut enriched_slots);
+    // Not for items: a real item card can come without a match, and must keep its place.
+    if !is_item_mode {
+        drop_stray_text(&mut enriched_slots);
+    }
 
     if let Ok(mut guard) = ENRICH_MEMO.lock() {
         *guard = Some(EnrichMemo {

@@ -131,6 +131,8 @@
   "settings.updateDownload": "Tải bản mới",
   "settings.updateReleaseNotes": "Xem chi tiết",
   "settings.updateIdleHint": "Tự động kiểm tra bản mới từ GitHub Releases.",
+  "settings.autoUpdateLabel": "Tự động kiểm tra cập nhật",
+  "settings.updateOffHint": "Đã tắt tự động kiểm tra. Bấm nút bên cạnh để tự kiểm tra.",
   "settings.updateError": "Không kiểm tra được cập nhật",
   "settings.language": "Ngôn ngữ giao diện",
   "profile.queueAll": "Tất cả",

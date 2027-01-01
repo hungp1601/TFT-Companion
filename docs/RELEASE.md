@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.6.0 (Latest)
+## What's New in v1.6.1 (Latest)
+
+- **Faster reading on macOS**: the board and the augment or item cards no longer wait for each other to be read. Thanks to lee-ji-hoon for this.
+- **Steadier item and shop reading**: item choices are shown correctly for longer, and fewer champion names go missing in the shop.
+- **Switch for update checks**: in Settings → App Updates, choose whether the app looks for a new version when it opens. It is on by default, and the button to check yourself always works.
+
+### Ghi chú phát hành v1.6.1 (VI)
+
+- **Đọc màn hình nhanh hơn trên macOS**: việc đọc bàn cờ và đọc thẻ lõi, trang bị không còn phải chờ nhau. Cảm ơn lee-ji-hoon đã làm phần này.
+- **Đọc trang bị và cửa hàng ổn định hơn**: thẻ chọn trang bị hiện đúng lâu hơn, và cửa hàng ít bị thiếu tên tướng hơn.
+- **Công tắc kiểm tra cập nhật**: vào Cài đặt → Cập nhật ứng dụng để chọn app có tự tìm bản mới khi mở hay không. Mặc định bật, và nút tự kiểm tra luôn dùng được.
+
+---
+
+## What's New in v1.6.0
 
 - **Korean**: pick 한국어 in the language menu. The app, champion, item and augment names are in Korean, and augments, items, the shop and levels are read from the Korean game client. Thanks to lee-ji-hoon for starting this.
 - **Flex suggests more kinds of teams**: the list no longer fills up with variants of one or two S-tier comps. With 6 or 7 champions already on the board, it now shows several boards to choose from instead of often just one.

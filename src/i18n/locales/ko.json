@@ -131,6 +131,8 @@
   "settings.updateDownload": "업데이트 다운로드",
   "settings.updateReleaseNotes": "릴리스 노트",
   "settings.updateIdleHint": "GitHub Releases에서 새 버전을 자동으로 확인합니다.",
+  "settings.autoUpdateLabel": "업데이트 자동 확인",
+  "settings.updateOffHint": "자동 확인이 꺼져 있습니다. 버튼을 눌러 직접 확인하세요.",
   "settings.updateError": "업데이트 확인 실패",
   "settings.language": "언어 설정",
   "profile.queueAll": "전체",

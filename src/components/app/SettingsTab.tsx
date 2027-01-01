@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { useGlassLevel } from "../../hooks/useGlass";
-import type { UpdateInfo } from "../../hooks/useAppUpdater";
+import { AUTO_UPDATE_KEY, type UpdateInfo } from "../../hooks/useAppUpdater";
+import { usePreference } from "../../hooks/usePreference";
 import { useI18n } from "../../i18n";
 import { IconActivity, IconRefresh, IconSun } from "../icons";
 import { MacOsSetupCard } from "../MacOsSetupCard";
@@ -89,6 +90,7 @@ function DeleteDataCard({ player }: { player: PlayerInfo | null }) {
 export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player, onWatchReplay }: SettingsTabProps) {
   const { t } = useI18n();
   const [glass, setGlass] = useGlassLevel();
+  const [autoUpdate, toggleAutoUpdate] = usePreference(AUTO_UPDATE_KEY);
 
   return (
     <div className="hex-tab-pane hex-settings-pane">
@@ -134,6 +136,14 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player, onWa
           <h3><IconRefresh size={16} />{t("settings.updatesTitle")}</h3>
           {updateInfo.currentVersion && <span className="hex-diag-pill">v{updateInfo.currentVersion}</span>}
         </div>
+        {inTauri && (
+          <div className="hex-macos-controls">
+            <label className="hex-macos-toggle">
+              <input type="checkbox" role="switch" checked={autoUpdate} onChange={toggleAutoUpdate} />
+              <span>{t("settings.autoUpdateLabel")}</span>
+            </label>
+          </div>
+        )}
         <div className="hex-update-row">
           <div className="hex-update-status" role="status">
             {updateInfo.status === "checking" && (
@@ -163,7 +173,7 @@ export function SettingsTab({ inTauri, apiMode, dbPath, updateInfo, player, onWa
               </span>
             )}
             {updateInfo.status === "idle" && (
-              <span className="hex-diag-lbl">{t(inTauri ? "settings.updateIdleHint" : "settings.previewHint")}</span>
+              <span className="hex-diag-lbl">{t(!inTauri ? "settings.previewHint" : autoUpdate ? "settings.updateIdleHint" : "settings.updateOffHint")}</span>
             )}
           </div>
           <div className="hex-update-actions">
