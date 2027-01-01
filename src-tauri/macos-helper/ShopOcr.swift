@@ -27,6 +27,9 @@ final class ShopStripCache: @unchecked Sendable {
     /// Larger delta required to treat a multi-card change as a full reroll (clears marks immediately),
     /// preventing shimmer/hover/pulse noise from blinking the whole shop to empty.
     static let rerollBlockDiff = 16
+    /// Delta required to drop a single bought card's highlight on the first moving frame without
+    /// triggering on 4/5-cost card shimmer animations.
+    static let buyBlockDiff = 26
 
     enum Check { case unchanged([BoardOcrLine]), moving([BoardOcrLine]), settled }
 
@@ -165,16 +168,21 @@ final class ShopStripCache: @unchecked Sendable {
             return .moving([])
         }
         // Single/two-card buy: drop the bought card's highlight immediately on the first frame
-        // instead of waiting for settle + OCR, while keeping untouched slots steady.
+        // instead of waiting for settle + OCR, while ignoring 4/5-cost card shimmer.
         if strongChanged > 0 {
             let area = band ?? .whole
+            var droppedAny = false
             let remaining = lines.filter { line in
                 guard isShopName(line),
                       let col = Self.nameColumns([line], area: area).first else { return true }
-                return Self.same(thumb, readThumb, columns: [col], threshold: Self.rerollBlockDiff)
+                let bought = !Self.same(thumb, readThumb, columns: [col], threshold: Self.buyBlockDiff)
+                if bought { droppedAny = true }
+                return !bought
             }
-            checkedLines = remaining
-            return .moving(remaining)
+            if droppedAny {
+                checkedLines = remaining
+                return .moving(remaining)
+            }
         }
         return .moving(lines)
     }
@@ -195,6 +203,17 @@ final class ShopStripCache: @unchecked Sendable {
         return out
     }
 
+    /// Vision occasionally returns 0 lines on an unchanged shop (e.g. cursor/effect overlap).
+    /// Keep the last names when the strip pixels did not meaningfully change, avoiding `[]` blinks.
+    func keepPreviousOnTransientEmpty(_ fresh: [BoardOcrLine], thumb: [UInt8]) -> [BoardOcrLine] {
+        lock.lock(); defer { lock.unlock() }
+        guard fresh.isEmpty, !lines.isEmpty, !readThumb.isEmpty else { return fresh }
+        if Self.same(thumb, readThumb, columns: nameCols.isEmpty ? columns : nameCols, threshold: Self.rerollBlockDiff) {
+            return lines
+        }
+        return fresh
+    }
+
     func store(_ thumb: [UInt8], lines: [BoardOcrLine], band: StripArea?) {
         lock.lock()
         // A read after the row moved starts a new count; a confirming read continues it.
@@ -212,9 +231,13 @@ final class ShopStripCache: @unchecked Sendable {
         seenSeq = -1
         self.lines = lines
         checkedLines = lines
-        self.band = band
-        nameCols = Self.nameColumns(lines, area: band ?? .whole)
-        columns = nameCols + Self.emptySlotColumns(nameCols, area: band ?? .whole)
+        // Do not discard a learned names band just because a transient read returned empty.
+        if let band {
+            self.band = band
+        }
+        let activeBand = self.band ?? .whole
+        nameCols = Self.nameColumns(lines, area: activeBand)
+        columns = nameCols + Self.emptySlotColumns(nameCols, area: activeBand)
         lock.unlock()
     }
 
@@ -503,7 +526,9 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer
                 if shortNames { lines = try addMissedShopNames(to: lines, strip: strip, language: language) }
                 learned = namesBand(lines)
             }
-            let storedThumb = learned.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
+            lines = cache.keepPreviousOnTransientEmpty(lines, thumb: thumb)
+            let activeBand = learned ?? band
+            let storedThumb = activeBand.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
             cache.store(storedThumb, lines: lines, band: learned)
         } catch {
             return failure(error.localizedDescription)
@@ -595,6 +620,9 @@ func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, language: Scree
 private func namesBand(_ lines: [BoardOcrLine]) -> StripArea? {
     let names = lines.filter(isShopName)
     guard let lowest = names.map(\.y).max() else { return nil }
+    // Champion names sit in the lower half of the shop strip; the upper half holds trait labels.
+    // Ignore reads that only caught trait rows after a window resize or transition.
+    guard lowest >= shopNamesBox.y + shopNamesBox.h * 0.45 else { return nil }
     let row = names.filter { $0.y >= lowest - 0.025 }
     let localY = { (y: Double) in (y - shopNamesBox.y) / shopNamesBox.h }
     let localX = { (x: Double) in (x - shopNamesBox.x) / shopNamesBox.w }

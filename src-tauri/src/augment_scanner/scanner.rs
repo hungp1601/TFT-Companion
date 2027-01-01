@@ -380,6 +380,8 @@ struct CardTracker {
     /// Stabilized (anchor_x, anchor_y) per slot while the same modal stays open so rerolls
     /// and minor OCR bounding-box jitter do not shift the overlay badges by a few pixels.
     locked_anchors: Vec<(f64, f64)>,
+    /// Number of matched slots last shown, used to ignore single-frame partial unmatched glitches.
+    last_matched: usize,
 }
 
 impl CardTracker {
@@ -392,6 +394,7 @@ impl CardTracker {
             last_confirmed: now,
             tracked: false,
             locked_anchors: Vec::new(),
+            last_matched: 0,
         }
     }
 
@@ -405,6 +408,7 @@ impl CardTracker {
         self.misses = 0;
         self.tracked = false;
         self.locked_anchors.clear();
+        self.last_matched = 0;
         std::mem::take(&mut self.kind)
     }
 
@@ -469,9 +473,16 @@ impl CardTracker {
                 self.tiers = tiers;
                 return if retier { CardAction::Retier } else { CardAction::Nothing };
             }
+            // If cards are already shown and a single frame degrades a matched slot to unmatched
+            // (e.g. cursor/animation flicker), hold the previous clean cards instead of flashing `?`.
+            let has_unmatched = p.slots.iter().any(|s| s.matched_api_name.is_none());
+            if shown && self.kind == p.kind && has_unmatched && matched < self.last_matched {
+                return CardAction::Nothing;
+            }
             self.signature = sig;
             self.tiers = tiers;
             self.kind = p.kind.clone();
+            self.last_matched = matched;
             return CardAction::Show;
         }
         if !(shown || self.has_cards() || pending) {
