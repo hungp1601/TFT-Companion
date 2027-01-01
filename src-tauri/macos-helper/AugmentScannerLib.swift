@@ -510,7 +510,10 @@ private func scanCGImage(_ image: CGImage, yOffset: Double, language: ScreenLang
                     language: language,
                     isBottomArmory: true,
                     useFullNormalized: true,
-                    armoryBadgeNormY: badgeY
+                    armoryBadgeNormY: badgeY,
+                    // Small Korean titles read best at their own size, so go by the screen's width:
+                    // the narrower band alone must not make a 1600-wide screen count as small.
+                    enlarge: Double(image.width) * 0.76 < 1200
                 )
                 if headerMatched && language.shortNames != nil {
                     parsed = addMissedItems(to: parsed, image: image, bandBox: bandBox, badgeY: badgeY, language: language)

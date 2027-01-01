@@ -238,10 +238,9 @@ final class ShopStripCache: @unchecked Sendable {
         seenSeq = -1
         self.lines = lines
         checkedLines = lines
-        // Do not discard a learned names band just because a transient read returned empty.
-        if let band {
-            self.band = band
-        }
+        // Nil after a read that found no names area: the next read then takes the whole strip again
+        // instead of staying on an area the names may have left.
+        self.band = band
         let activeBand = self.band ?? .whole
         nameCols = Self.nameColumns(lines, area: activeBand)
         columns = nameCols + Self.emptySlotColumns(nameCols, area: activeBand)
@@ -534,8 +533,7 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer
                 learned = namesBand(lines)
             }
             lines = cache.keepPreviousOnTransientEmpty(lines, thumb: thumb)
-            let activeBand = learned ?? band
-            let storedThumb = activeBand.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
+            let storedThumb = learned.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
             cache.store(storedThumb, lines: lines, band: learned)
         } catch {
             return failure(error.localizedDescription)
