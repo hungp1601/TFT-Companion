@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { LegalFooter } from "./components/LegalFooter";
-import { useAppUpdater, UpdateBadge } from "./hooks/useAppUpdater";
+import { AUTO_UPDATE_KEY, useAppUpdater, UpdateBadge } from "./hooks/useAppUpdater";
+import { usePreference } from "./hooks/usePreference";
 import { PinnedWidget } from "./components/PinnedWidget";
 import { RankingsTab } from "./components/app/RankingsTab";
 import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
@@ -50,7 +51,8 @@ function App() {
   const isOverlay = windowLabel === "overlay";
   const labelReady = !inTauri || windowLabel !== "unknown";
   const tftState = useTftWatcher(inTauri && labelReady && !isOverlay);
-  const updateInfo = useAppUpdater(labelReady && !isOverlay);
+  const [autoUpdate] = usePreference(AUTO_UPDATE_KEY);
+  const updateInfo = useAppUpdater(labelReady && !isOverlay && autoUpdate);
   const wasInGameRef = useRef(false);
 
   // Team Builder needs ~30 requests on first open; fetch them while the user is on another tab.

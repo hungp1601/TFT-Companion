@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { isTauri } from "../utils/tauri";
 
+/** Whether to look for a new version by itself on startup; on by default. */
+export const AUTO_UPDATE_KEY = "hexforge_auto_update_check";
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
@@ -69,7 +72,7 @@ async function openExternal(url: string) {
 }
 
 /**
- * Hook that checks for app updates on startup and on manual user trigger.
+ * Hook that checks for app updates on startup (when `autoCheck` is on) and on manual user trigger.
  *
  * Strategy:
  * 1. Try Tauri's signed updater plugin (`latest.json`) for one-click in-app install.

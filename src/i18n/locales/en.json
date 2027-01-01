@@ -131,6 +131,8 @@
   "settings.updateDownload": "Download Update",
   "settings.updateReleaseNotes": "Release Notes",
   "settings.updateIdleHint": "Automatically checks GitHub Releases for newer versions.",
+  "settings.autoUpdateLabel": "Check for updates automatically",
+  "settings.updateOffHint": "Automatic checks are off. Use the button to check yourself.",
   "settings.updateError": "Update check failed",
   "settings.language": "Interface Language",
   "profile.queueAll": "All",
