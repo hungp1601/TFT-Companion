@@ -143,7 +143,12 @@ final class ShopStripCache: @unchecked Sendable {
         checkedSeq = seq
         checkedSize = size
         checkedLines = lines
-        if Self.same(thumb, readThumb, columns: columns) {
+        // Compare occupied name columns with `sameBlockDiff`, and empty slots with `rerollBlockDiff`
+        // so combat VFX shining through an already-bought empty slot doesn't re-trigger Vision OCR.
+        let namesSame = Self.same(thumb, readThumb, columns: nameCols.isEmpty ? columns : nameCols, threshold: Self.sameBlockDiff)
+        let emptyCols = columns.dropFirst(nameCols.count)
+        let emptySame = emptyCols.isEmpty || Self.same(thumb, readThumb, columns: Array(emptyCols), threshold: Self.rerollBlockDiff)
+        if namesSame && emptySame {
             if let at = confirmAt, Date() >= at {
                 confirmAt = nil
                 confirming = true
@@ -203,11 +208,13 @@ final class ShopStripCache: @unchecked Sendable {
         return out
     }
 
-    /// Vision occasionally returns 0 lines on an unchanged shop (e.g. cursor/effect overlap).
-    /// Keep the last names when the strip pixels did not meaningfully change, avoiding `[]` blinks.
+    /// Vision occasionally returns no shop names on an unchanged shop (e.g. cursor/effect overlap
+    /// leaving only stray cost digits or upper trait text). Keep the last names when the occupied
+    /// card columns did not meaningfully change, avoiding `shop []` blinks.
     func keepPreviousOnTransientEmpty(_ fresh: [BoardOcrLine], thumb: [UInt8]) -> [BoardOcrLine] {
         lock.lock(); defer { lock.unlock() }
-        guard fresh.isEmpty, !lines.isEmpty, !readThumb.isEmpty else { return fresh }
+        let freshNames = fresh.filter { isShopName($0) && $0.y >= 0.960 }
+        guard freshNames.isEmpty, !lines.isEmpty, !readThumb.isEmpty else { return fresh }
         if Self.same(thumb, readThumb, columns: nameCols.isEmpty ? columns : nameCols, threshold: Self.rerollBlockDiff) {
             return lines
         }
