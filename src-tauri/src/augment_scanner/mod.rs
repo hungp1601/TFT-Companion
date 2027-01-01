@@ -113,6 +113,10 @@ pub struct BoardOcrPayload {
     /// Sidebar numbers with the portrait fingerprint left of each (see `round_tracker::unit_damage`).
     #[serde(default)]
     pub damage_rows: Vec<DamageMeterRow>,
+    #[serde(default)]
+    pub seq: Option<i64>,
+    #[serde(default)]
+    pub unchanged: bool,
     pub image_width: u32,
     pub image_height: u32,
     pub elapsed_ms: u64,
@@ -152,14 +156,15 @@ extern "C" {
         prev_hash: *const std::ffi::c_char,
         lang: *const std::ffi::c_char,
     ) -> *mut std::ffi::c_char;
-    fn hexforge_capture_board_ocr(
+    fn hexforge_capture_board_ocr_opts(
         image_path: *const std::ffi::c_char,
         window_id: u32,
         lang: *const std::ffi::c_char,
         fast: bool,
         burst: bool,
+        include_augment_strip: bool,
     ) -> *mut std::ffi::c_char;
-    fn hexforge_capture_shop_ocr(window_id: u32, lang: *const std::ffi::c_char) -> *mut std::ffi::c_char;
+    fn hexforge_capture_shop_ocr(window_id: u32, lang: *const std::ffi::c_char, last_seq: i64) -> *mut std::ffi::c_char;
     fn hexforge_stop_shop_stream();
     fn hexforge_warm_up_ocr(lang: *const std::ffi::c_char) -> bool;
     fn hexforge_free_string(ptr: *mut std::ffi::c_char);
@@ -203,8 +208,8 @@ pub fn stop_tft_shop_stream() {
 }
 
 /// Read the shop's champion names from a live stream of just that strip (OCR only when the strip
-/// changed). Lines are in whole-window units, like the board pass. macOS only.
-pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
+/// changed). Passing the last seen `seq` skips JSON serialization when no newer frame arrived.
+pub fn capture_tft_shop_ocr_since(last_seq: i64) -> BoardOcrPayload {
     let failed = |error: String| BoardOcrPayload {
         ok: false,
         error: Some(error),
@@ -212,6 +217,8 @@ pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
         portrait_patches: vec![],
         augment_strip: None,
         damage_rows: Vec::new(),
+        seq: None,
+        unchanged: false,
         image_width: 0,
         image_height: 0,
         elapsed_ms: 0,
@@ -223,7 +230,7 @@ pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
             return failed("No TFT game window".into());
         };
         let lang = c_language(crate::language::scan_language());
-        let ptr = unsafe { hexforge_capture_shop_ocr(window_id, as_c(&lang)) };
+        let ptr = unsafe { hexforge_capture_shop_ocr(window_id, as_c(&lang), last_seq) };
         if ptr.is_null() {
             return failed("Shop OCR returned null".into());
         }
@@ -237,8 +244,14 @@ pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = last_seq;
         failed("Shop OCR is macOS only".into())
     }
+}
+
+#[allow(dead_code)]
+pub fn capture_tft_shop_ocr() -> BoardOcrPayload {
+    capture_tft_shop_ocr_since(-1)
 }
 
 pub fn capture_tft_board_ocr_sync(
@@ -274,6 +287,16 @@ pub fn capture_tft_board_ocr_with_opts(
     fast: bool,
     burst: bool,
 ) -> BoardOcrPayload {
+    capture_tft_board_ocr_full(image_path, lang, fast, burst, true)
+}
+
+pub fn capture_tft_board_ocr_full(
+    image_path: Option<&str>,
+    lang: Option<&str>,
+    fast: bool,
+    burst: bool,
+    include_augment_strip: bool,
+) -> BoardOcrPayload {
     #[cfg(target_os = "macos")]
     {
         use std::ffi::{CStr, CString};
@@ -293,12 +316,13 @@ pub fn capture_tft_board_ocr_with_opts(
         let c_lang = c_language(lang.or(crate::language::scan_language()));
 
         let ptr = unsafe {
-            hexforge_capture_board_ocr(
+            hexforge_capture_board_ocr_opts(
                 c_img.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
                 window_id,
                 c_lang.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null()),
                 fast,
                 burst,
+                include_augment_strip,
             )
         };
         if ptr.is_null() {
@@ -309,6 +333,8 @@ pub fn capture_tft_board_ocr_with_opts(
                 portrait_patches: vec![],
                 augment_strip: None,
                 damage_rows: Vec::new(),
+                seq: None,
+                unchanged: false,
                 image_width: 0,
                 image_height: 0,
                 elapsed_ms: 0,
@@ -328,6 +354,8 @@ pub fn capture_tft_board_ocr_with_opts(
                 portrait_patches: vec![],
                 augment_strip: None,
                 damage_rows: Vec::new(),
+                seq: None,
+                unchanged: false,
                 image_width: 0,
                 image_height: 0,
                 elapsed_ms: 0,
@@ -337,7 +365,7 @@ pub fn capture_tft_board_ocr_with_opts(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (image_path, lang, fast, burst);
+        let _ = (image_path, lang, fast, burst, include_augment_strip);
         BoardOcrPayload {
             ok: false,
             error: Some(
@@ -346,8 +374,10 @@ pub fn capture_tft_board_ocr_with_opts(
             ),
             lines: vec![],
             portrait_patches: vec![],
-                augment_strip: None,
-                damage_rows: Vec::new(),
+            augment_strip: None,
+            damage_rows: Vec::new(),
+            seq: None,
+            unchanged: false,
             image_width: 0,
             image_height: 0,
             elapsed_ms: 0,

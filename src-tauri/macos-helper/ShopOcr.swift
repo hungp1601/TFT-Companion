@@ -277,14 +277,43 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
         return stream != nil && key.hasPrefix("\(windowID)|") && latest != nil
     }
 
-    /// The whole newest frame, when the stream runs for this window and is fresh. The board pass
-    /// uses it instead of a one-off screenshot (each of those sets up a capture of its own).
-    func frame(windowID: UInt32, maxAge: TimeInterval) -> CGImage? {
+    /// Latest raw pixel buffer when the stream is fresh, so callers can copy only their sub-regions
+    /// without allocating a full 1600px BGRA copy.
+    func latestBuffer(windowID: UInt32, maxAge: TimeInterval) -> CVPixelBuffer? {
         lock.lock()
         let pixels = key.hasPrefix("\(windowID)|") && Date().timeIntervalSince(latestAt) <= maxAge ? latest : nil
         lock.unlock()
-        guard let pixels else { return nil }
-        return Self.copyStrip(pixels, box: CropBox(x: 0, y: 0, w: 1, h: 1))
+        return pixels
+    }
+
+    /// The whole newest frame, when the stream runs for this window and is fresh. The board pass
+    /// uses it instead of a one-off screenshot (each of those sets up a capture of its own).
+    func frame(windowID: UInt32, maxAge: TimeInterval) -> CGImage? {
+        guard let pixels = latestBuffer(windowID: windowID, maxAge: maxAge) else { return nil }
+        return Self.copyRegion(pixels, box: CropBox(x: 0, y: 0, w: 1, h: 1))
+    }
+
+    /// Copy only a normalized sub-region out of a BGRA frame (e.g. ~250KB instead of 6.4MB).
+    static func copyRegion(_ pixels: CVPixelBuffer, box: CropBox) -> CGImage? {
+        copyStrip(pixels, box: box)
+    }
+
+    /// Copy a 16:9 UI-centered sub-region out of a BGRA frame without copying the full frame.
+    static func copyUiCenteredRegion(_ pixels: CVPixelBuffer, box: CropBox) -> CGImage? {
+        let imgW = Double(CVPixelBufferGetWidth(pixels))
+        let imgH = Double(CVPixelBufferGetHeight(pixels))
+        guard imgW > 0, imgH > 0 else { return nil }
+        let uiW = min(imgW, imgH * (16.0 / 9.0))
+        let uiH = min(imgH, imgW * (9.0 / 16.0))
+        let uiLeft = (imgW - uiW) * 0.5
+        let uiTop = (imgH - uiH) * 0.5
+        let fullBox = CropBox(
+            x: (uiLeft + box.x * uiW) / imgW,
+            y: (uiTop + box.y * uiH) / imgH,
+            w: (box.w * uiW) / imgW,
+            h: (box.h * uiH) / imgH
+        )
+        return copyStrip(pixels, box: fullBox)
     }
 
     /// Copy only the strip's bytes out of a BGRA frame (~250KB instead of the whole frame).
@@ -393,7 +422,7 @@ final class ShopStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
 /// changed (a roll or a buy). Reuses the window filter the board pass resolved; until that
 /// exists, or while the stream starts, it fails fast and the caller retries.
 @_cdecl("hexforge_capture_shop_ocr")
-public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
+public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer<CChar>?, _ lastSeq: Int64) -> UnsafeMutablePointer<CChar>? {
     let startTime = Date()
     let language = ScreenLanguage.named(langC)
     let shortNames = language.shortNames != nil
@@ -410,12 +439,16 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer
         return failure("No TFT window filter yet")
     }
     let cache = ShopStripCache.shared
-    // The watcher asks ~20 times a second and the stream brings ~12 frames: a read of a frame
-    // already read returns its names (copying and comparing it again would give the same).
+    // The watcher asks ~20 times a second and the stream brings ~12 frames: if the caller already
+    // holds this exact frame's result, skip JSON encoding the full line list altogether.
     if let seq = ShopStream.shared.latestSeq(windowID: windowId, cached: cached),
        let last = cache.linesIfChecked(seq: seq) {
+        if lastSeq >= 0 && Int64(seq) == lastSeq {
+            return strdup("{\"ok\":true,\"unchanged\":true,\"seq\":\(seq),\"lines\":[],\"portrait_patches\":[],\"image_width\":0,\"image_height\":0,\"elapsed_ms\":0}")
+        }
         return encodeBoardOcrOutput(BoardOcrOutput(
             ok: true, error: nil, lines: last.lines, portrait_patches: [],
+            seq: seq,
             image_width: last.size.0, image_height: last.size.1,
             elapsed_ms: Int(Date().timeIntervalSince(startTime) * 1000)
         ))
@@ -462,6 +495,7 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer
     }
     return encodeBoardOcrOutput(BoardOcrOutput(
         ok: true, error: nil, lines: lines, portrait_patches: [],
+        seq: seq,
         image_width: strip.width, image_height: strip.height,
         elapsed_ms: Int(Date().timeIntervalSince(startTime) * 1000)
     ))
@@ -482,12 +516,12 @@ private func cropStripBand(_ strip: CGImage, _ area: StripArea) -> CGImage? {
 }
 
 /// OCR an area of the strip; line boxes come back in whole-window units.
-private func readShopBand(_ image: CGImage, _ area: StripArea, _ language: ScreenLanguage) throws -> [BoardOcrLine] {
+private func readShopBand(_ image: CGImage, _ area: StripArea, _ language: ScreenLanguage, lane: Ocr.Lane = .realtime) throws -> [BoardOcrLine] {
     let box = CropBox(x: shopNamesBox.x + area.x0 * shopNamesBox.w, y: shopNamesBox.y + area.y0 * shopNamesBox.h,
                       w: (area.x1 - area.x0) * shopNamesBox.w, h: (area.y1 - area.y0) * shopNamesBox.h)
     var lines: [BoardOcrLine] = []
     try runVisionOnCroppedStrip(image, box: box, languages: language.shopVision, fast: false,
-                                usesLanguageCorrection: false, out: &lines)
+                                usesLanguageCorrection: false, lane: lane, out: &lines)
     return lines
 }
 
@@ -507,7 +541,7 @@ private func isShopName(_ line: BoardOcrLine) -> Bool {
 /// Vision skips one-syllable names ("멜") in the wide strip but reads them in a crop of one
 /// card: look again at each card with no name. The names found tell where the cards are. `cards` is
 /// the learned area, five cards wide once it leaves out the scenery.
-func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, language: ScreenLanguage, cards: StripArea? = nil) throws -> [BoardOcrLine] {
+func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, language: ScreenLanguage, cards: StripArea? = nil, lane: Ocr.Lane = .realtime) throws -> [BoardOcrLine] {
     // A lone syllable read with little confidence is often a lookalike ("멯"): look at that card again
     let unsure = read.filter { $0.confidence < 0.45 && $0.text.filter(language.isShortName).count == 1 }
     let lines = read.filter { line in !unsure.contains { $0.x == line.x && $0.y == line.y } }
@@ -532,7 +566,7 @@ func addMissedShopNames(to read: [BoardOcrLine], strip: CGImage, language: Scree
         let area = StripArea(x0: left, x1: right)
         guard left >= 0, right <= 1, let card = cropStripBand(strip, area) else { continue }
         // The traits are above the name, the cost to its right
-        out += try readShopBand(card, area, language).filter {
+        out += try readShopBand(card, area, language, lane: lane).filter {
             language.hasShortNameLetters($0.text) && abs($0.y + $0.h / 2 - middle) < 0.012
         }
     }

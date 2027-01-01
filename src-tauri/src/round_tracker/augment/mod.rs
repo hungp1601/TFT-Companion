@@ -479,6 +479,15 @@ pub fn discard_pending_augment_selection() {
     }
 }
 
+/// Whether an augment pick icon check is currently waiting for a board icon strip.
+pub(in crate::round_tracker) fn needs_augment_icon_check() -> bool {
+    ACTIVE_STATE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|s| s.augment_icon_check.is_some()))
+        .unwrap_or(false)
+}
+
 /// Finalize the active augment selection when the augment cards disappear, taking the pick from
 /// the card the player clicked (see `infer_pick_from_clicks`).
 pub fn finalize_augment_selection(app: &AppHandle) {

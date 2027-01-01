@@ -69,18 +69,53 @@ func readTextHere(in image: CGImage, _ options: TextOptions) throws -> [TextLine
 
 // ── Pictures and messages on the socket ─────────────────────────────────────
 
-private let pixelLayout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+let ocrPixelLayout = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+private final class IccCache: @unchecked Sendable {
+    static let shared = IccCache()
+    private let lock = NSLock()
+    private var cache: [String: Data] = [:]
+
+    func iccData(for space: CGColorSpace) -> Data? {
+        if let name = space.name as String? {
+            lock.lock()
+            let hit = cache[name]
+            lock.unlock()
+            if let hit { return hit }
+            guard let data = space.copyICCData() as Data? else { return nil }
+            lock.lock()
+            cache[name] = data
+            lock.unlock()
+            return data
+        }
+        return space.copyICCData() as Data?
+    }
+}
 
 /// Tightly packed BGRA in the picture's own colors, so both processes hand Vision the same thing.
 private func pixels(of image: CGImage) -> (bytes: Data, icc: Data?)? {
     let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
     let (w, h) = (image.width, image.height)
-    var bytes = Data(count: w * h * 4)
+    let expectedBytes = w * h * 4
+
+    // Fast path: images already laid out as tightly-packed 32-bit BGRA (e.g. our own 2x upscales,
+    // framed strips, and ShopStream copies) avoid an extra CGContext.draw pass.
+    if image.bitsPerComponent == 8,
+       image.bitsPerPixel == 32,
+       image.bytesPerRow == w * 4,
+       image.bitmapInfo.rawValue == ocrPixelLayout,
+       let raw = image.dataProvider?.data as Data?,
+       raw.count == expectedBytes {
+        let icc = own.flatMap { IccCache.shared.iccData(for: $0) }
+        return (raw, icc)
+    }
+
+    var bytes = Data(count: expectedBytes)
     func draw(_ space: CGColorSpace) -> Bool {
         bytes.withUnsafeMutableBytes { buffer in
             guard let ctx = CGContext(
                 data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: space, bitmapInfo: pixelLayout
+                space: space, bitmapInfo: ocrPixelLayout
             ) else { return false }
             ctx.interpolationQuality = .none
             ctx.setBlendMode(.copy)
@@ -88,7 +123,7 @@ private func pixels(of image: CGImage) -> (bytes: Data, icc: Data?)? {
             return true
         }
     }
-    if let own, let icc = own.copyICCData() as Data?, draw(own) { return (bytes, icc) }
+    if let own, let icc = IccCache.shared.iccData(for: own), draw(own) { return (bytes, icc) }
     return draw(CGColorSpaceCreateDeviceRGB()) ? (bytes, nil) : nil
 }
 
@@ -97,7 +132,7 @@ private func picture(_ bytes: Data, _ request: ReadRequest) -> CGImage? {
     let space = request.icc.flatMap { CGColorSpace(iccData: $0 as CFData) } ?? CGColorSpaceCreateDeviceRGB()
     return CGImage(
         width: request.width, height: request.height, bitsPerComponent: 8, bitsPerPixel: 32,
-        bytesPerRow: request.width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: pixelLayout),
+        bytesPerRow: request.width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: ocrPixelLayout),
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
     )
 }
