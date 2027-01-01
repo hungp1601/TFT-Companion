@@ -24,6 +24,9 @@ final class ShopStripCache: @unchecked Sendable {
     /// A row is the same when no block (about half a card) has a mean per-pixel difference
     /// (0...255) this high. One new name changes its block by far more; shimmer stays below.
     static let sameBlockDiff = 8
+    /// Larger delta required to treat a multi-card change as a full reroll (clears marks immediately),
+    /// preventing shimmer/hover/pulse noise from blinking the whole shop to empty.
+    static let rerollBlockDiff = 16
 
     enum Check { case unchanged([BoardOcrLine]), moving([BoardOcrLine]), settled }
 
@@ -67,7 +70,7 @@ final class ShopStripCache: @unchecked Sendable {
     /// Compares the columns under each name of the last read (a roll or a buy changes those;
     /// board scenery and card shine beside them do not count), or, with no names yet, the whole
     /// row in blocks of about half a card.
-    static func same(_ a: [UInt8], _ b: [UInt8], columns: [Range<Int>]) -> Bool {
+    static func same(_ a: [UInt8], _ b: [UInt8], columns: [Range<Int>], threshold: Int = sameBlockDiff) -> Bool {
         guard !a.isEmpty, a.count == b.count else { return false }
         let blockW = thumbW / blocks
         let spans = columns.isEmpty ? (0..<blocks).map { ($0 * blockW)..<(($0 + 1) * blockW) } : columns
@@ -89,7 +92,7 @@ final class ShopStripCache: @unchecked Sendable {
                     total += abs(Int(a[y * thumbW + x]) - Int(b[y * thumbW + x]) - shift)
                 }
             }
-            if total / count >= sameBlockDiff { return false }
+            if total / count >= threshold { return false }
         }
         return true
     }
@@ -152,13 +155,26 @@ final class ShopStripCache: @unchecked Sendable {
             seenThumb = thumb
             seenSeq = seq
         }
-        // Most names changed: a roll. The last names belong to the old cards, so marking them
-        // on the new ones would be wrong until the row settles. Fewer changed (a buy, a hovered
-        // card lifting) keeps them, so the other marks do not blink.
-        let changed = nameCols.filter { !Self.same(thumb, readThumb, columns: [$0]) }.count
-        if nameCols.count >= 3 && changed * 2 > nameCols.count {
+        // Most names changed strongly: a real reroll. Clear old marks immediately so they don't
+        // sit on the new cards. Requiring `rerollBlockDiff` avoids blinking to empty on shimmer.
+        let strongChanged = nameCols.filter {
+            !Self.same(thumb, readThumb, columns: [$0], threshold: Self.rerollBlockDiff)
+        }.count
+        if nameCols.count >= 3 && strongChanged * 2 > nameCols.count {
             checkedLines = []
             return .moving([])
+        }
+        // Single/two-card buy: drop the bought card's highlight immediately on the first frame
+        // instead of waiting for settle + OCR, while keeping untouched slots steady.
+        if strongChanged > 0 {
+            let area = band ?? .whole
+            let remaining = lines.filter { line in
+                guard isShopName(line),
+                      let col = Self.nameColumns([line], area: area).first else { return true }
+                return Self.same(thumb, readThumb, columns: [col], threshold: Self.rerollBlockDiff)
+            }
+            checkedLines = remaining
+            return .moving(remaining)
         }
         return .moving(lines)
     }

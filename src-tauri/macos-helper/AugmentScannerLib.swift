@@ -400,7 +400,8 @@ private func armoryBandGeometry(armoryHeaderY: Double?) -> (CropBox, Double) {
     let bandY = max(0.74, min(0.86, baseArmoryY + 0.040))
     let bandH = min(0.145, max(0.08, 0.99 - bandY))
     let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
-    return (CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH), badgeY)
+    // Keep x within 0.19..0.81 to exclude the bottom-left "Buy XP (4)" button from armory OCR.
+    return (CropBox(x: 0.19, y: bandY, w: 0.62, h: bandH), badgeY)
 }
 
 private func scanCGImage(_ image: CGImage, yOffset: Double, language: ScreenLanguage, fastGate: Bool, carefulHeader: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {

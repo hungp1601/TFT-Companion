@@ -98,7 +98,12 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
                 hold.reset();
                 Vec::new()
             } else if payload.unchanged {
-                last_slots.clone()
+                if let Some(pending) = hold.confirm_pending() {
+                    last_slots = pending.clone();
+                    pending
+                } else {
+                    last_slots.clone()
+                }
             } else {
                 match hold.accept(extract_shop_slots(&payload.lines)) {
                     Some(slots) => {
@@ -134,18 +139,24 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
 #[derive(Default)]
 pub(crate) struct ShopHold {
     shown: Vec<String>,
-    pending: Option<Vec<String>>,
+    pending: Option<(Vec<String>, Vec<ocr::ShopSlot>)>,
 }
 
 impl ShopHold {
     pub(crate) fn accept(&mut self, slots: Vec<ocr::ShopSlot>) -> Option<Vec<ocr::ShopSlot>> {
         let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
         let only_lost = tokens.len() < self.shown.len() && tokens.iter().all(|t| self.shown.contains(t));
-        if only_lost && self.pending.as_ref() != Some(&tokens) {
-            self.pending = Some(tokens);
+        if only_lost && self.pending.as_ref().map(|(t, _)| t) != Some(&tokens) {
+            self.pending = Some((tokens, slots));
             return None;
         }
         self.pending = None;
+        self.shown = tokens;
+        Some(slots)
+    }
+
+    fn confirm_pending(&mut self) -> Option<Vec<ocr::ShopSlot>> {
+        let (tokens, slots) = self.pending.take()?;
         self.shown = tokens;
         Some(slots)
     }
