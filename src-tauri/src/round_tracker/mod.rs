@@ -256,9 +256,16 @@ async fn capture_round_tick_internal(
 
     // Run macOS OCR snapshot on blocking thread (skip if TFT game window is off-screen during background ticks)
     let should_ocr = !fast_ocr || process_watcher::is_tft_game_window_on_screen();
+    let include_augment_strip = !fast_ocr || augment::needs_augment_icon_check();
     let ocr_payload = if should_ocr {
         tokio::task::spawn_blocking(move || {
-            augment_scanner::capture_tft_board_ocr_with_opts(None, None, fast_ocr, burst_mode)
+            augment_scanner::capture_tft_board_ocr_full(
+                None,
+                None,
+                fast_ocr,
+                burst_mode,
+                include_augment_strip,
+            )
         })
         .await
         .ok()

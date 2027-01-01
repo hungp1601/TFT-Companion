@@ -8,6 +8,18 @@ import ImageIO
 /// replaced when a read never ends. Scans run on threads of their own: on the system's shared ones,
 /// several at once could take the threads Vision itself was waiting for.
 enum Ocr {
+    /// Separate helper lanes so background round-tracker HUD strips never block interactive
+    /// augment or shop reads behind a single mutex.
+    enum Lane {
+        case realtime
+        case background
+    }
+
+    private final class HelperLane: @unchecked Sendable {
+        let turn = NSLock()
+        var helper: OcrHelper?
+    }
+
     static let boardQueue = DispatchQueue(label: "hexforge.board-ocr", qos: .userInitiated)
     static let augmentQueue = DispatchQueue(label: "hexforge.augment-ocr", qos: .userInitiated)
     /// How long a scan's caller waits. A scan still queued by then is skipped: nobody wants it.
@@ -19,8 +31,8 @@ enum Ocr {
     /// A helper whose reads fail is replaced, but not more often than this.
     private static let failedHelperAge: TimeInterval = 30.0
 
-    private static let turn = NSLock()
-    // Guarded by `turn`
+    private static let configLock = NSLock()
+    // Guarded by `configLock`
     private static var command: [String] = []
     private static var report = ""
     private static var log: (String) -> Void = { _ in }
@@ -28,14 +40,16 @@ enum Ocr {
     /// and over a minute on a busy Neural Engine. Cutting that short only makes it start again.
     private static var firstReadLimit: TimeInterval = 180.0
     private static var modelsReady: Set<String> = []
-    private static var helper: OcrHelper?
+
+    private static let realtimeLane = HelperLane()
+    private static let backgroundLane = HelperLane()
 
     private static let stallLock = NSLock()
     private static var stalls: Int32 = 0
     static var stallCount: Int32 { stallLock.withLock { stalls } }
 
     static func useHelper(command: [String], report: String, firstReadLimit: TimeInterval, log: @escaping (String) -> Void) {
-        turn.withLock {
+        configLock.withLock {
             self.command = command
             self.report = report
             self.firstReadLimit = firstReadLimit
@@ -43,44 +57,51 @@ enum Ocr {
         }
     }
 
-    static func read(_ image: CGImage, _ options: TextOptions) throws -> [TextLine] {
-        turn.lock()
-        defer { turn.unlock() }
-        if command.isEmpty { return try readTextHere(in: image, options) }
+    static func read(_ image: CGImage, _ options: TextOptions, lane: Lane = .realtime) throws -> [TextLine] {
+        let slot = (lane == .background) ? backgroundLane : realtimeLane
+        slot.turn.lock()
+        defer { slot.turn.unlock() }
+
+        let (cmd, rep, firstLimit, logFn, ready) = configLock.withLock {
+            (command, report, firstReadLimit, log, modelsReady.contains(options.model))
+        }
+        if cmd.isEmpty { return try readTextHere(in: image, options) }
 
         let current: OcrHelper
-        if let helper {
+        if let helper = slot.helper {
             current = helper
         } else {
-            current = try OcrHelper(command: command)
-            helper = current
+            current = try OcrHelper(command: cmd)
+            slot.helper = current
         }
-        let limit = current.hasRead.contains(options.model) ? readLimit : modelsReady.contains(options.model) ? min(reloadLimit, firstReadLimit) : firstReadLimit
+        let limit = current.hasRead.contains(options.model) ? readLimit : ready ? min(reloadLimit, firstLimit) : firstLimit
         do {
             let lines = try current.read(image, options, limit: limit)
-            modelsReady.insert(options.model)
+            configLock.withLock { _ = modelsReady.insert(options.model) }
             return lines
         } catch OcrError.timedOut(let limit) {
             stallLock.withLock { stalls += 1 }
             // A new helper that is too slow may still be compiling the model: give the next one longer
-            if !current.hasRead.contains(options.model) { modelsReady.remove(options.model) }
-            log("WARN OCR: a \(image.width)x\(image.height) read never ended (\(Int(limit))s), text reader restarted. Its threads: \(report)")
-            current.stop(report: report)
-            helper = nil
+            if !current.hasRead.contains(options.model) {
+                configLock.withLock { _ = modelsReady.remove(options.model) }
+            }
+            logFn("WARN OCR: a \(image.width)x\(image.height) read never ended (\(Int(limit))s), text reader restarted. Its threads: \(rep)")
+            current.stop(report: rep)
+            slot.helper = nil
             throw OcrError.timedOut(limit)
         } catch OcrError.helperGone {
-            log("WARN OCR: the text reader stopped by itself")
+            logFn("WARN OCR: the text reader stopped by itself")
             current.stop(report: nil)
-            helper = nil
+            slot.helper = nil
             throw OcrError.helperGone
         } catch OcrError.badPicture {
             throw OcrError.badPicture
         } catch {
             // Once macOS failed to load the model (a nearly full disk), it keeps failing in that process
             if Date().timeIntervalSince(current.started) > failedHelperAge {
-                log("WARN OCR: read failed, text reader restarted: \(error.localizedDescription)")
+                logFn("WARN OCR: read failed, text reader restarted: \(error.localizedDescription)")
                 current.stop(report: nil)
-                helper = nil
+                slot.helper = nil
             }
             throw error
         }
@@ -90,8 +111,8 @@ enum Ocr {
     static func warmUp(_ language: ScreenLanguage) throws {
         let (w, h) = (320, 80)
         guard let ctx = CGContext(
-            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: ocrPixelLayout
         ) else { return }
         ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
@@ -101,7 +122,7 @@ enum Ocr {
         ctx.textPosition = CGPoint(x: 20, y: 25)
         CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
         guard let image = ctx.makeImage() else { return }
-        _ = try read(image, TextOptions(languages: language.vision, correction: false))
+        _ = try read(image, TextOptions(languages: language.vision, correction: false), lane: .realtime)
     }
 
     /// Runs `scan` on `queue`, or returns nil when its caller stopped waiting before its turn came.

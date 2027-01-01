@@ -34,6 +34,10 @@ struct BoardOcrOutput: Codable {
     /// Numbers read in the right-hand sidebar, each with the portrait fingerprint just left of it.
     /// Rust keeps them only under the Damage Meter's "Damage Dealt" header (see `unit_damage`).
     var damage_rows: [DamageMeterRow] = []
+    /// Live shop stream sequence number, when returned by `hexforge_capture_shop_ocr`.
+    var seq: Int? = nil
+    /// True when the shop stream has no newer frame than the caller's `lastSeq`.
+    var unchanged: Bool? = nil
     let image_width: Int
     let image_height: Int
     let elapsed_ms: Int
@@ -313,8 +317,8 @@ private func frameForOcr(_ strip: CGImage, height: Int, margin: Int) -> (image: 
     let (w, h) = (Int(Double(strip.width) * scale), Int(Double(strip.height) * scale))
     let (fullW, fullH) = (w + 2 * margin, h + 2 * margin)
     guard let ctx = CGContext(
-        data: nil, width: fullW, height: fullH, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        data: nil, width: fullW, height: fullH, bitsPerComponent: 8, bytesPerRow: fullW * 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: ocrPixelLayout
     ) else { return nil }
     ctx.setFillColor(CGColor(red: 0.07, green: 0.12, blue: 0.13, alpha: 1))
     ctx.fill(CGRect(x: 0, y: 0, width: fullW, height: fullH))
@@ -334,6 +338,7 @@ func runVisionOnCroppedStrip(
     fast: Bool,
     usesLanguageCorrection: Bool,
     framedForOcr: (height: Int, margin: Int)? = nil,
+    lane: Ocr.Lane = .realtime,
     out: inout [BoardOcrLine]
 ) throws {
     let framed = framedForOcr.flatMap { frameForOcr(cropped, height: $0.height, margin: $0.margin) }
@@ -358,7 +363,7 @@ func runVisionOnCroppedStrip(
             bitsPerComponent: 8,
             bytesPerRow: upW * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: ocrPixelLayout
         ) {
             ctx.interpolationQuality = .high
             ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: upW, height: upH))
@@ -371,7 +376,7 @@ func runVisionOnCroppedStrip(
     }
 
     let options = TextOptions(languages: languages, fast: fast, correction: usesLanguageCorrection, minHeight: 0.006)
-    for line in try Ocr.read(ocrImg, options) {
+    for line in try Ocr.read(ocrImg, options, lane: lane) {
         // Relative to the strip itself, without the margin around it
         let localX = Double((line.box.minX - area.minX) / area.width)
         let localH = Double(line.box.height / area.height)
@@ -394,7 +399,7 @@ private func looksLikeStage(_ text: String) -> Bool {
     text.range(of: "[1-8]-[1-7]", options: .regularExpression) != nil
 }
 
-private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast: Bool, burst: Bool, useCache: Bool, cacheContext: String, startTime: Date) -> BoardOcrOutput {
+private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast: Bool, burst: Bool, useCache: Bool, cacheContext: String, includeAugmentStrip: Bool = true, startTime: Date) -> BoardOcrOutput {
     return autoreleasepool {
         var lines: [BoardOcrLine] = []
 
@@ -457,10 +462,11 @@ private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast:
                             // a digit (0 -> 50, 4 -> 94) or sees nothing. On 41 frames of a 720p
                             // match: 4 wrong / 15 right before, 0 wrong / 21 right with it.
                             framedForOcr: idx == goldStripIdx ? (height: 256, margin: 60) : nil,
+                            lane: .background,
                             out: &stripOut
                         )
                         if idx == shopStripIdx, language.shortNames != nil {
-                            stripOut = try addMissedShopNames(to: stripOut, strip: strip, language: language)
+                            stripOut = try addMissedShopNames(to: stripOut, strip: strip, language: language, lane: .background)
                         }
                         // Vision often skips the small stage text in this wide, mostly scenery
                         // strip: read the badge on its own before giving up on the stage.
@@ -473,6 +479,7 @@ private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast:
                                 languages: cfg.langs,
                                 fast: false,
                                 usesLanguageCorrection: false,
+                                lane: .background,
                                 out: &badgeOut
                             )
                             stripOut.append(contentsOf: badgeOut.filter { looksLikeStage($0.text) })
@@ -524,7 +531,7 @@ private func scanBoardOcrImage(_ image: CGImage, language: ScreenLanguage, fast:
                 patches = fresh
             }
             let augmentStrip: String? =
-                (!burst && AugmentStripThrottle.shared.shouldCapture(now: now, minInterval: 1.0))
+                (includeAugmentStrip && !burst && AugmentStripThrottle.shared.shouldCapture(now: now, minInterval: 1.0))
                 ? extractAugmentStrip(image) : nil
             let damageRows = freshDamageRows
             let elapsed = Int(Date().timeIntervalSince(startTime) * 1000)
@@ -591,6 +598,29 @@ public func hexforge_capture_board_ocr(
     _ fast: Bool,
     _ burst: Bool
 ) -> UnsafeMutablePointer<CChar>? {
+    captureBoardOcrInternal(imagePathC, windowId, langC, fast, burst, includeAugmentStrip: true)
+}
+
+@_cdecl("hexforge_capture_board_ocr_opts")
+public func hexforge_capture_board_ocr_opts(
+    _ imagePathC: UnsafePointer<CChar>?,
+    _ windowId: UInt32,
+    _ langC: UnsafePointer<CChar>?,
+    _ fast: Bool,
+    _ burst: Bool,
+    _ includeAugmentStrip: Bool
+) -> UnsafeMutablePointer<CChar>? {
+    captureBoardOcrInternal(imagePathC, windowId, langC, fast, burst, includeAugmentStrip: includeAugmentStrip)
+}
+
+private func captureBoardOcrInternal(
+    _ imagePathC: UnsafePointer<CChar>?,
+    _ windowId: UInt32,
+    _ langC: UnsafePointer<CChar>?,
+    _ fast: Bool,
+    _ burst: Bool,
+    includeAugmentStrip: Bool
+) -> UnsafeMutablePointer<CChar>? {
     let startTime = Date()
     let imagePath = imagePathC.map { String(cString: $0) }
     let language = ScreenLanguage.named(langC)
@@ -607,7 +637,7 @@ public func hexforge_capture_board_ocr(
                 elapsed_ms: 0
             ))
         }
-        return encodeBoardOcrOutput(scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: false, cacheContext: "", startTime: startTime))
+        return encodeBoardOcrOutput(scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: false, cacheContext: "", includeAugmentStrip: includeAugmentStrip, startTime: startTime))
     }
 
     if #available(macOS 14.0, *) {
@@ -624,7 +654,7 @@ public func hexforge_capture_board_ocr(
                 let frameAge: TimeInterval = burst ? 0.20 : 0.75
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fast, maxFrameAge: frameAge, allowDisplayFallback: !fast)
                 guard let scanned = await Ocr.run(on: Ocr.boardQueue, since: startTime, {
-                    scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: true, cacheContext: cacheContext, startTime: startTime)
+                    scanBoardOcrImage(img, language: language, fast: fast, burst: burst, useCache: true, cacheContext: cacheContext, includeAugmentStrip: includeAugmentStrip, startTime: startTime)
                 }) else { return }
                 res = scanned
             } catch {

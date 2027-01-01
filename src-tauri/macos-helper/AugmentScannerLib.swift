@@ -118,7 +118,7 @@ private func recognizeCardSlotsSinglePass(
             bitsPerComponent: 8,
             bytesPerRow: upW * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: ocrPixelLayout
         ) {
             ctx.interpolationQuality = .high
             ctx.draw(bandImg, in: CGRect(x: 0, y: 0, width: upW, height: upH))
@@ -400,7 +400,8 @@ private func armoryBandGeometry(armoryHeaderY: Double?) -> (CropBox, Double) {
     let bandY = max(0.74, min(0.86, baseArmoryY + 0.040))
     let bandH = min(0.145, max(0.08, 0.99 - bandY))
     let badgeY = max(0.55, min(0.74, baseArmoryY - 0.075))
-    return (CropBox(x: 0.12, y: bandY, w: 0.76, h: bandH), badgeY)
+    // Keep x within 0.19..0.81 to exclude the bottom-left "Buy XP (4)" button from armory OCR.
+    return (CropBox(x: 0.19, y: bandY, w: 0.62, h: bandH), badgeY)
 }
 
 private func scanCGImage(_ image: CGImage, yOffset: Double, language: ScreenLanguage, fastGate: Bool, carefulHeader: Bool, prevHash: UInt64?, startTime: Date) -> ScanOutput {
@@ -603,6 +604,30 @@ public func hexforge_scan_augments(
                 // Reuse only a recent shared board capture, never the preceding
                 // scanner tick (400 ms in game, 180 ms while choosing).
                 let frameAge: TimeInterval = prevHash == nil ? 0.06 : 0.12
+                // Fast path when ShopStream is live: copy only the two header regions (~300KB)
+                // instead of the full 1600px frame (~6.4MB). Only copy the full frame if a header
+                // actually matches or changed and needs a full scan.
+                if fastGate, let prev = prevHash,
+                   let liveBuf = ShopStream.shared.latestBuffer(windowID: windowId, maxAge: frameAge) {
+                    let topHeaderBox = CropBox(x: 0.28, y: max(0.02, 0.05 + yOffset), w: 0.44, h: 0.25)
+                    let armoryHeaderBox = CropBox(x: 0.30, y: 0.68, w: 0.40, h: 0.16)
+                    let topImg = ShopStream.copyUiCenteredRegion(liveBuf, box: topHeaderBox)
+                    let armoryImg = ShopStream.copyRegion(liveBuf, box: armoryHeaderBox)
+                    let topHash: UInt64 = topImg.map { computeRegionFingerprint($0) } ?? 0
+                    let armoryHash: UInt64 = armoryImg.map { computeRegionFingerprint($0) } ?? 0
+                    let curHash: UInt64 = topHash ^ (armoryHash &* 11400714819323198485)
+                    if curHash == prev {
+                        let elapsed = Int(Date().timeIntervalSince(startTime) * 1000.0)
+                        res = ScanOutput(
+                            ok: true, error: nil, is_augment_screen: false, is_bottom_armory: false,
+                            skipped_unchanged: true, header_hash: String(format: "%016llx", curHash),
+                            header_text: "", slots: [], elapsed_ms: elapsed
+                        )
+                        box.lock.withLock { box.output = res }
+                        sem.signal()
+                        return
+                    }
+                }
                 let img = try await captureWindowOrDisplay(windowID: windowId, allowFrameReuse: fastGate, maxFrameAge: frameAge, allowDisplayFallback: !fastGate)
                 guard let scanned = await Ocr.run(on: Ocr.augmentQueue, since: startTime, {
                     scanCGImage(img, yOffset: yOffset, language: language, fastGate: fastGate, carefulHeader: carefulHeader, prevHash: prevHash, startTime: startTime)

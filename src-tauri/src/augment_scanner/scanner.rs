@@ -315,9 +315,7 @@ fn run_augment_scan_opts(
         })
         .collect();
 
-    if !is_item_mode {
-        drop_stray_text(&mut enriched_slots);
-    }
+    drop_stray_text(&mut enriched_slots);
 
     if let Ok(mut guard) = ENRICH_MEMO.lock() {
         *guard = Some(EnrichMemo {
@@ -379,11 +377,25 @@ struct CardTracker {
     /// Whether the previous scan saw cards shown: cards shown by Alt+A on another thread start
     /// their stale timer when this scanner first notices them.
     tracked: bool,
+    /// Stabilized (anchor_x, anchor_y) per slot while the same modal stays open so rerolls
+    /// and minor OCR bounding-box jitter do not shift the overlay badges by a few pixels.
+    locked_anchors: Vec<(f64, f64)>,
+    /// Number of matched slots last shown, used to ignore single-frame partial unmatched glitches.
+    last_matched: usize,
 }
 
 impl CardTracker {
     fn new(now: Instant) -> Self {
-        Self { signature: String::new(), tiers: String::new(), kind: String::new(), misses: 0, last_confirmed: now, tracked: false }
+        Self {
+            signature: String::new(),
+            tiers: String::new(),
+            kind: String::new(),
+            misses: 0,
+            last_confirmed: now,
+            tracked: false,
+            locked_anchors: Vec::new(),
+            last_matched: 0,
+        }
     }
 
     fn has_cards(&self) -> bool {
@@ -395,7 +407,32 @@ impl CardTracker {
         self.signature.clear();
         self.misses = 0;
         self.tracked = false;
+        self.locked_anchors.clear();
+        self.last_matched = 0;
         std::mem::take(&mut self.kind)
+    }
+
+    /// Keep card badge anchors steady while the same choice modal stays open.
+    fn stabilize_anchors(&mut self, slots: &mut [DetectedAugmentSlot], kind: &str) {
+        const DEADZONE: f64 = 0.035;
+        let same_layout = self.kind == kind && self.locked_anchors.len() == slots.len();
+        if same_layout {
+            let all_near = slots.iter().zip(&self.locked_anchors).all(|(s, &(lx, ly))| {
+                s.anchor_x.is_some_and(|x| (x - lx).abs() <= DEADZONE)
+                    && s.anchor_y.is_some_and(|y| (y - ly).abs() <= DEADZONE)
+            });
+            if all_near {
+                for (s, &(lx, ly)) in slots.iter_mut().zip(&self.locked_anchors) {
+                    s.anchor_x = Some(lx);
+                    s.anchor_y = Some(ly);
+                }
+                return;
+            }
+        }
+        self.locked_anchors = slots
+            .iter()
+            .filter_map(|s| Some((s.anchor_x?, s.anchor_y?)))
+            .collect();
     }
 
     fn close(&mut self, reason: &'static str) -> CardAction {
@@ -436,9 +473,16 @@ impl CardTracker {
                 self.tiers = tiers;
                 return if retier { CardAction::Retier } else { CardAction::Nothing };
             }
+            // If cards are already shown and a single frame degrades a matched slot to unmatched
+            // (e.g. cursor/animation flicker), hold the previous clean cards instead of flashing `?`.
+            let has_unmatched = p.slots.iter().any(|s| s.matched_api_name.is_none());
+            if shown && self.kind == p.kind && has_unmatched && matched < self.last_matched {
+                return CardAction::Nothing;
+            }
             self.signature = sig;
             self.tiers = tiers;
             self.kind = p.kind.clone();
+            self.last_matched = matched;
             return CardAction::Show;
         }
         if !(shown || self.has_cards() || pending) {
@@ -566,7 +610,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
             }
             let prev_hash_arg = if shown { None } else { last_header_hash.as_deref() };
             let stage = crate::round_tracker::augment_offer_stage();
-            let payload = run_augment_scan_opts(&state.db, None, None, true, offer_expected, prev_hash_arg, stage.as_deref());
+            let mut payload = run_augment_scan_opts(&state.db, None, None, true, offer_expected, prev_hash_arg, stage.as_deref());
             let (wait, hash) = next_poll(&payload, started.elapsed(), offer_expected);
             delay = wait;
             last_header_hash = hash.map(str::to_owned);
@@ -597,6 +641,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                 CardAction::Nothing => {}
                 CardAction::Recheck => delay = delay.min(CARD_INTERVAL),
                 CardAction::Retier => {
+                    cards.stabilize_anchors(&mut payload.slots, &payload.kind);
                     hlog!(
                         "Auto-scan RETIERED (stage={:?}): {:?}",
                         stage,
@@ -605,6 +650,7 @@ pub fn spawn_auto_scanner(app_handle: AppHandle, running: Arc<AtomicBool>) {
                     let _ = app_handle.emit("augments-detected", &payload);
                 }
                 CardAction::Show => {
+                    cards.stabilize_anchors(&mut payload.slots, &payload.kind);
                     hlog!(
                         "Auto-scan DETECTED ({}ms, stage={:?}, kind={}, header='{}'): {:?}",
                         payload.elapsed_ms,

@@ -34,6 +34,8 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
         let mut sent = ShopSent::default();
         let mut logged: Option<Vec<String>> = None;
         let mut streaming = false;
+        let mut last_seq: i64 = -1;
+        let mut last_slots: Vec<ocr::ShopSlot> = Vec::new();
         // Since when reads fail, and why (logged once per reason).
         let mut failing_since: Option<std::time::Instant> = None;
         let mut fail_reason = String::new();
@@ -51,6 +53,8 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
                     }
                     sent = ShopSent::default();
                     logged = None;
+                    last_seq = -1;
+                    last_slots.clear();
                     failing_since = None;
                     let _ = tokio::task::spawn_blocking(augment_scanner::stop_tft_shop_stream).await;
                 }
@@ -59,9 +63,12 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
             }
             streaming = true;
             let started = std::time::Instant::now();
-            let payload = tokio::task::spawn_blocking(augment_scanner::capture_tft_shop_ocr)
-                .await
-                .ok();
+            let req_seq = last_seq;
+            let payload = tokio::task::spawn_blocking(move || {
+                augment_scanner::capture_tft_shop_ocr_since(req_seq)
+            })
+            .await
+            .ok();
             let took_ms = started.elapsed().as_millis() as u64;
             let payload = match payload {
                 Some(p) if p.ok => p,
@@ -71,6 +78,7 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
                         hlog!("ShopWatch: read failed: {}", reason);
                         fail_reason = reason;
                     }
+                    last_seq = -1;
                     // A short hiccup (the stream restarting, a capture refused once) keeps the
                     // marks the shop last had; only a longer one lets them go.
                     let since = *failing_since.get_or_insert_with(std::time::Instant::now);
@@ -83,25 +91,40 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
             };
             failing_since = None;
             fail_reason.clear();
+            if let Some(seq) = payload.seq {
+                last_seq = seq;
+            }
             let slots = if augment_scanner::is_overlay_cards_shown() {
                 hold.reset();
                 Vec::new()
+            } else if payload.unchanged {
+                if let Some(pending) = hold.confirm_pending() {
+                    last_slots = pending.clone();
+                    pending
+                } else {
+                    last_slots.clone()
+                }
             } else {
                 match hold.accept(extract_shop_slots(&payload.lines)) {
-                    Some(slots) => slots,
+                    Some(slots) => {
+                        last_slots = slots.clone();
+                        slots
+                    }
                     None => {
                         tokio::time::sleep(Duration::from_millis(SHOP_WATCH_INTERVAL_MS.saturating_sub(took_ms).max(20))).await;
                         continue;
                     }
                 }
             };
-            let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
-            if logged.as_ref() != Some(&tokens) {
-                // What the overlay is told, and the raw names row it came from: enough to tell a
-                // misread (raw) from a dropped or held read (tokens) when a mark goes missing.
-                let raw: Vec<&str> = payload.lines.iter().filter(|l| l.y >= 0.965).map(|l| l.text.as_str()).collect();
-                hlog!("ShopWatch: shop {:?} raw {:?} ({}ms)", tokens, raw, took_ms);
-                logged = Some(tokens);
+            if !payload.unchanged {
+                let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
+                if logged.as_ref() != Some(&tokens) {
+                    // What the overlay is told, and the raw names row it came from: enough to tell a
+                    // misread (raw) from a dropped or held read (tokens) when a mark goes missing.
+                    let raw: Vec<&str> = payload.lines.iter().filter(|l| l.y >= 0.965).map(|l| l.text.as_str()).collect();
+                    hlog!("ShopWatch: shop {:?} raw {:?} ({}ms)", tokens, raw, took_ms);
+                    logged = Some(tokens);
+                }
             }
             if sent.should_send(&slots, std::time::Instant::now()) {
                 let _ = app.emit_to("overlay", "shop-visible", &slots);
@@ -116,18 +139,24 @@ pub(super) fn spawn_shop_watcher(app: AppHandle, running: Arc<AtomicBool>) {
 #[derive(Default)]
 pub(crate) struct ShopHold {
     shown: Vec<String>,
-    pending: Option<Vec<String>>,
+    pending: Option<(Vec<String>, Vec<ocr::ShopSlot>)>,
 }
 
 impl ShopHold {
     pub(crate) fn accept(&mut self, slots: Vec<ocr::ShopSlot>) -> Option<Vec<ocr::ShopSlot>> {
         let tokens: Vec<String> = slots.iter().map(|s| s.token.clone()).collect();
         let only_lost = tokens.len() < self.shown.len() && tokens.iter().all(|t| self.shown.contains(t));
-        if only_lost && self.pending.as_ref() != Some(&tokens) {
-            self.pending = Some(tokens);
+        if only_lost && self.pending.as_ref().map(|(t, _)| t) != Some(&tokens) {
+            self.pending = Some((tokens, slots));
             return None;
         }
         self.pending = None;
+        self.shown = tokens;
+        Some(slots)
+    }
+
+    fn confirm_pending(&mut self) -> Option<Vec<ocr::ShopSlot>> {
+        let (tokens, slots) = self.pending.take()?;
         self.shown = tokens;
         Some(slots)
     }

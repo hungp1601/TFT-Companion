@@ -114,6 +114,12 @@ pub fn normalize_for_match(input: &str) -> String {
         })
         .collect::<String>()
         .split_whitespace()
+        .map(|tok| match tok {
+            // Vision frequently misreads Roman numeral II/III as 1I/I1/1II in augment titles.
+            "1i" | "i1" => "ii",
+            "1ii" | "i1i" | "ii1" => "iii",
+            other => other,
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
