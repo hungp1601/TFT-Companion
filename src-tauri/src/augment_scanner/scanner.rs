@@ -62,6 +62,37 @@ fn drop_stray_text(slots: &mut Vec<DetectedAugmentSlot>) {
     }
 }
 
+/// Armory cards sit on an evenly spaced grid (~0.14 width pitch). A stray emblem/tooltip read
+/// right beside the edge of a 3- or 4-card armory breaks that spacing; drop only clear edge
+/// outliers so evenly spaced 3/4/5-card armories stay untouched.
+fn drop_armory_edge_outliers(slots: &mut Vec<DetectedAugmentSlot>) {
+    while slots.len() >= 4 {
+        let xs: Vec<f64> = slots.iter().filter_map(|s| s.anchor_x).collect();
+        if xs.len() != slots.len() {
+            break;
+        }
+        let mut gaps: Vec<f64> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+        let mut sorted = gaps.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let median = sorted[sorted.len() / 2];
+        if median <= 0.05 {
+            break;
+        }
+        let min_gap = median * 0.55;
+        let max_gap = median * 1.25;
+        let last_gap = *gaps.last().unwrap();
+        let first_gap = gaps[0];
+        if last_gap < min_gap || last_gap > max_gap {
+            slots.pop();
+        } else if first_gap < min_gap || first_gap > max_gap {
+            slots.remove(0);
+        } else {
+            break;
+        }
+        gaps.clear();
+    }
+}
+
 /// Run a single OCR scan (either against live TFT window or a provided test image path)
 /// and enrich results with CommunityDragon names, Curated Tiers, and MetaTFT related comps.
 pub fn run_augment_scan(
@@ -318,6 +349,8 @@ fn run_augment_scan_opts(
     // Not for items: a real item card can come without a match, and must keep its place.
     if !is_item_mode {
         drop_stray_text(&mut enriched_slots);
+    } else {
+        drop_armory_edge_outliers(&mut enriched_slots);
     }
 
     if let Ok(mut guard) = ENRICH_MEMO.lock() {
@@ -385,6 +418,8 @@ struct CardTracker {
     locked_anchors: Vec<(f64, f64)>,
     /// Number of matched slots last shown, used to ignore single-frame partial unmatched glitches.
     last_matched: usize,
+    /// Matched API names last shown, used to ignore transient subset drops in item armories.
+    last_apis: Vec<String>,
 }
 
 impl CardTracker {
@@ -398,6 +433,7 @@ impl CardTracker {
             tracked: false,
             locked_anchors: Vec::new(),
             last_matched: 0,
+            last_apis: Vec::new(),
         }
     }
 
@@ -412,6 +448,7 @@ impl CardTracker {
         self.tracked = false;
         self.locked_anchors.clear();
         self.last_matched = 0;
+        self.last_apis.clear();
         std::mem::take(&mut self.kind)
     }
 
@@ -482,10 +519,26 @@ impl CardTracker {
             if shown && self.kind == p.kind && has_unmatched && matched < self.last_matched {
                 return CardAction::Nothing;
             }
+            // Item armories cannot be rerolled: if a frame drops a short title (e.g. 2-char Korean
+            // item) leaving a strict subset of already-shown items, keep the fuller set.
+            let matched_apis: Vec<String> = p
+                .slots
+                .iter()
+                .filter_map(|s| s.matched_api_name.clone())
+                .collect();
+            if shown
+                && self.kind == "item"
+                && p.kind == "item"
+                && matched_apis.len() < self.last_apis.len()
+                && matched_apis.iter().all(|a| self.last_apis.contains(a))
+            {
+                return CardAction::Nothing;
+            }
             self.signature = sig;
             self.tiers = tiers;
             self.kind = p.kind.clone();
             self.last_matched = matched;
+            self.last_apis = matched_apis;
             return CardAction::Show;
         }
         if !(shown || self.has_cards() || pending) {

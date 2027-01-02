@@ -479,3 +479,60 @@ fn augment_titles_match_by_the_whole_name() {
     assert_eq!(read("Đò Mua S"), Some("DA_Shopper"));
     assert_eq!(read("lịch Chuôi Nh"), Some("DA_Streak"));
 }
+
+#[test]
+fn armory_edge_outliers_are_dropped_without_touching_regular_grids() {
+    let at = |idx: usize, api: &str, x: f64| {
+        let mut s = slot(idx, api, Some(api));
+        s.anchor_x = Some(x);
+        s.anchor_y = Some(0.71);
+        s
+    };
+
+    // 4-card armory + tight right-edge tooltip outlier (0.762 vs 0.140 pitch)
+    let mut five_with_tight_edge = vec![
+        at(0, "Bow", 0.290),
+        at(1, "Belt", 0.430),
+        at(2, "Gloves", 0.570),
+        at(3, "Cloak", 0.710),
+        at(4, "StrayEmblem", 0.762),
+    ];
+    drop_armory_edge_outliers(&mut five_with_tight_edge);
+    assert_eq!(five_with_tight_edge.len(), 4);
+    assert!(five_with_tight_edge.iter().all(|s| s.raw_text != "StrayEmblem"));
+
+    // 3-card armory + wide right-edge stray text (0.801 vs 0.137 pitch)
+    let mut four_with_wide_edge = vec![
+        at(0, "Gloves", 0.352),
+        at(1, "Tear", 0.489),
+        at(2, "Cloak", 0.626),
+        at(3, "StraySlayer", 0.801),
+    ];
+    drop_armory_edge_outliers(&mut four_with_wide_edge);
+    assert_eq!(four_with_wide_edge.len(), 3);
+    assert!(four_with_wide_edge.iter().all(|s| s.raw_text != "StraySlayer"));
+
+    // Evenly spaced 5-card completed-item armory stays intact
+    let mut regular_five = vec![
+        at(0, "Bramble", 0.220),
+        at(1, "Gunblade", 0.361),
+        at(2, "Nashors", 0.500),
+        at(3, "DClaw", 0.640),
+        at(4, "BT", 0.780),
+    ];
+    drop_armory_edge_outliers(&mut regular_five);
+    assert_eq!(regular_five.len(), 5);
+}
+
+#[test]
+fn armory_subset_frame_does_not_flicker_shown_cards() {
+    let item_offer = |apis: &[&str]| {
+        let mut p = offer(apis);
+        p.kind = "item".into();
+        p
+    };
+    let full = item_offer(&["Bramble", "QSS", "Void", "Visage", "GS"]);
+    let missing_short = item_offer(&["Bramble", "Void", "Visage", "GS"]);
+    let actions = replay(vec![full.clone(), missing_short, full]);
+    assert_eq!(actions, vec![(0, CardAction::Show)]);
+}
