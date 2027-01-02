@@ -211,14 +211,14 @@ final class ShopStripCache: @unchecked Sendable {
     /// Vision occasionally returns no shop names on an unchanged shop (e.g. cursor/effect overlap
     /// leaving only stray cost digits or upper trait text). Keep the last names when the occupied
     /// card columns did not meaningfully change, avoiding `shop []` blinks.
-    func keepPreviousOnTransientEmpty(_ fresh: [BoardOcrLine], thumb: [UInt8]) -> [BoardOcrLine] {
+    func keepPreviousOnTransientEmpty(_ fresh: [BoardOcrLine], thumb: [UInt8]) -> (lines: [BoardOcrLine], restored: Bool) {
         lock.lock(); defer { lock.unlock() }
         let freshNames = fresh.filter { isShopName($0) && $0.y >= 0.960 }
-        guard freshNames.isEmpty, !lines.isEmpty, !readThumb.isEmpty else { return fresh }
+        guard freshNames.isEmpty, !lines.isEmpty, !readThumb.isEmpty else { return (fresh, false) }
         if Self.same(thumb, readThumb, columns: nameCols.isEmpty ? columns : nameCols, threshold: Self.rerollBlockDiff) {
-            return lines
+            return (lines, true)
         }
-        return fresh
+        return (fresh, false)
     }
 
     func store(_ thumb: [UInt8], lines: [BoardOcrLine], band: StripArea?) {
@@ -532,7 +532,11 @@ public func hexforge_capture_shop_ocr(_ windowId: UInt32, _ langC: UnsafePointer
                 if shortNames { lines = try addMissedShopNames(to: lines, strip: strip, language: language) }
                 learned = namesBand(lines)
             }
-            lines = cache.keepPreviousOnTransientEmpty(lines, thumb: thumb)
+            let (finalLines, restored) = cache.keepPreviousOnTransientEmpty(lines, thumb: thumb)
+            lines = finalLines
+            if restored, learned == nil {
+                learned = band
+            }
             let storedThumb = learned.flatMap { cropStripBand(strip, $0) }.map(ShopStripCache.thumbnail) ?? thumb
             cache.store(storedThumb, lines: lines, band: learned)
         } catch {
