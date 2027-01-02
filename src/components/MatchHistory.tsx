@@ -43,7 +43,7 @@ interface MatchHistoryProps {
   loadingMore?: boolean;
   /** The last page failed: wait for the user to retry instead of asking again on scroll. */
   loadMoreFailed?: boolean;
-  /** The user's own games: the videos recorded on this computer belong to them. */
+  /** The user's own profile: gets the videos of this computer unless they show another account. */
   ownGames?: boolean;
   /** Open the game this video was recorded in, at the video. */
   openReplay?: ReplayFile | null;
@@ -87,7 +87,8 @@ export function MatchHistory({
     observer.observe(el);
     return () => observer.disconnect();
   }, [canLoadMore, onLoadMore]);
-  const roundSessions = useRoundSessions();
+  const loadedSessions = useRoundSessions();
+  const roundSessions = useMemo(() => loadedSessions ?? [], [loadedSessions]);
   const [expandedScoreboardId, setExpandedScoreboardId] = useState<string | null>(null);
   const [detailTabByMatch, setDetailTabByMatch] = useState<Record<string, MatchDetailTab>>({});
   const [scoreboards, setScoreboards] = useState<Record<string, MatchScoreboard>>({});
@@ -154,11 +155,16 @@ export function MatchHistory({
   );
 
   const { replays, recordingPath } = useReplays();
+  // Waits for the sessions: without them a video could show up in a match of the wrong account.
+  const accountReplays = useMemo(
+    () => (replays && loadedSessions
+      ? replaysOfAccount(replays.filter((r) => r.path !== recordingPath), loadedSessions, riotId, ownGames)
+      : null),
+    [ownGames, replays, recordingPath, loadedSessions, riotId]
+  );
   const replaysByMatchId = useMemo(
-    () => (ownGames && replays
-      ? matchReplaysToMatches(matches ?? [], replaysOfAccount(replays.filter((r) => r.path !== recordingPath), roundSessions, riotId))
-      : {}),
-    [ownGames, matches, replays, recordingPath, roundSessions, riotId]
+    () => matchReplaysToMatches(matches ?? [], accountReplays ?? []),
+    [matches, accountReplays]
   );
   const [focus, setFocus] = useState<{ matchId: string; path: string } | null>(null);
 
@@ -169,19 +175,20 @@ export function MatchHistory({
 
   // A video picked in Settings: open its game, paging back through the history until it shows up.
   useEffect(() => {
-    if (!openReplay || !replays || loading || loadingMore) return;
+    if (!openReplay || !accountReplays || loading || loadingMore) return;
     const matchId = Object.keys(replaysByMatchId).find((id) => replaysByMatchId[id].some((r) => r.path === openReplay.path));
     if (matchId) {
       setQueueFilter("ALL");
       setFocus({ matchId, path: openReplay.path });
       showReplay(matchId);
       onReplayOpened?.(true);
-    } else if (canLoadMore && onLoadMore && matches && startedBefore(openReplay, matches)) {
+    } else if (accountReplays.some((r) => r.path === openReplay.path)
+      && canLoadMore && onLoadMore && matches && startedBefore(openReplay, matches)) {
       onLoadMore();
     } else {
       onReplayOpened?.(false);
     }
-  }, [openReplay, replays, replaysByMatchId, loading, loadingMore, canLoadMore, onLoadMore]);
+  }, [openReplay, accountReplays, replaysByMatchId, loading, loadingMore, canLoadMore, onLoadMore]);
 
   useEffect(() => {
     if (focus) document.getElementById(`match-${focus.matchId}`)?.scrollIntoView({ block: "start" });

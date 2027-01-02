@@ -47,11 +47,38 @@ export function matchSessionsToMatches(
   return found;
 }
 
-/** Without the videos known to show another account: only that one had rounds tracked while recording. */
-export function replaysOfAccount(replays: ReplayFile[], sessions: MatchRoundSession[], riotId: string): ReplayFile[] {
+/** The sessions with rounds tracked while the video was recorded. */
+function sessionsDuring(replay: ReplayFile, sessions: MatchRoundSession[]): MatchRoundSession[] {
+  const span = replaySpan(replay);
+  return span ? sessions.filter((s) => roundsWithin(s, ...span) > 0) : [];
+}
+
+/** The account (Name#TAG) a video was played on, by the rounds tracked meanwhile. Null when unknown. */
+export function replayAccount(replay: ReplayFile, sessions: MatchRoundSession[]): string | null {
+  const span = replaySpan(replay);
+  if (!span) return null;
+  const rounds = (s: MatchRoundSession) => roundsWithin(s, ...span);
+  const named = sessionsDuring(replay, sessions).filter((s) => s.self_riot_id.includes("#"));
+  return named.sort((a, b) => rounds(b) - rounds(a))[0]?.self_riot_id ?? null;
+}
+
+/**
+ * The videos that can show `riotId`'s matches. On the user's own profile (`ownGames`), all but those
+ * known to show another account. On any other, only those known to be played on it: the user may have
+ * several accounts, and a stranger must not get a video for having played at the same time.
+ */
+export function replaysOfAccount(
+  replays: ReplayFile[],
+  sessions: MatchRoundSession[],
+  riotId: string,
+  ownGames: boolean
+): ReplayFile[] {
   return replays.filter((replay) => {
-    const span = replaySpan(replay);
-    const during = span ? sessions.filter((s) => roundsWithin(s, ...span) > 0) : [];
+    if (!ownGames) {
+      const account = replayAccount(replay, sessions);
+      return account !== null && sameAccount(account, riotId);
+    }
+    const during = sessionsDuring(replay, sessions);
     return during.length === 0 || during.some((s) => isPlayedBy(s, riotId));
   });
 }

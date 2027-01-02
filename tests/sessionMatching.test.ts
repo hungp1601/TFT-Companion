@@ -2,7 +2,8 @@ import "./helpers/resolveTs.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { matchSessionsToMatches, replaysOfAccount } = await import("../src/components/match-history/sessionMatching.ts");
+const { matchSessionsToMatches, replayAccount, replaysOfAccount } = await import("../src/components/match-history/sessionMatching.ts");
+const { arrivedSince } = await import("../src/components/replays/replayUtils.ts");
 
 const at = (h: number, m: number) => new Date(2026, 11, 21, h, m).getTime();
 const match = (match_id: string, from: number, to: number) => ({ match_id, game_datetime: to, game_duration: (to - from) / 1000 });
@@ -59,6 +60,30 @@ test("a video of another account is left out, one nothing was tracked in stays",
   const tracked = video("10-00-00", at(10, 38));
   const untracked = video("12-00-00", at(12, 38));
   const sessions = [session("s", "A#1", [at(10, 5)])];
-  assert.deepEqual(replaysOfAccount([tracked, untracked], sessions, "A#1"), [tracked, untracked]);
-  assert.deepEqual(replaysOfAccount([tracked, untracked], sessions, "B#1"), [untracked]);
+  assert.deepEqual(replaysOfAccount([tracked, untracked], sessions, "A#1", true), [tracked, untracked]);
+  assert.deepEqual(replaysOfAccount([tracked, untracked], sessions, "B#1", true), [untracked]);
+});
+
+test("a video played on a second account goes to that account, never to an opponent or a stranger", () => {
+  const video = { name: "TFT_2026-12-21_10-00-00.mp4", path: "v", size_bytes: 1, created_at: at(10, 38) / 1000 };
+  const sessions = [session("s", "Second#1", [at(10, 5), at(10, 30)], ["Second#1", "Foe#2"])];
+  assert.equal(replayAccount(video, sessions), "Second#1");
+  assert.deepEqual(replaysOfAccount([video], sessions, "second#1", false), [video]);
+  assert.deepEqual(replaysOfAccount([video], sessions, "Main#1", true), []);
+  assert.deepEqual(replaysOfAccount([video], sessions, "Foe#2", false), []);
+  // Nothing says whose it is: only the user's own profile may show it
+  const unnamed = [session("s", "", [at(10, 5)], ["Second#1", "Foe#2"])];
+  assert.equal(replayAccount(video, unnamed), null);
+  assert.deepEqual(replaysOfAccount([video], unnamed, "Foe#2", false), []);
+  assert.deepEqual(replaysOfAccount([video], [], "Foe#2", false), []);
+  assert.deepEqual(replaysOfAccount([video], [], "Main#1", true), [video]);
+});
+
+test("the history is complete once it has the match that was left, which can end much later", () => {
+  const before = { game_datetime: at(13, 6) };
+  const leftAt = at(13, 24);
+  assert.equal(arrivedSince([before], leftAt), false);
+  assert.equal(arrivedSince([{ game_datetime: at(13, 41) }, before], leftAt), true);
+  assert.equal(arrivedSince([{ game_datetime: leftAt - 5_000 }], leftAt), true);
+  assert.equal(arrivedSince([{ game_datetime: at(13, 41) / 1000 }], leftAt), true);
 });

@@ -7,6 +7,7 @@ import { RankingsTab } from "./components/app/RankingsTab";
 import { TeamBuilderPanel } from "./components/TeamBuilderPanel";
 import { useTftWatcher, useWindowLabel } from "./hooks/useTftWatcher";
 import { useGlass } from "./hooks/useGlass";
+import { hasMatchOf, useMatchArrival } from "./hooks/useMatchArrival";
 import { useTheme } from "./hooks/useTheme";
 import { tNow } from "./i18n";
 import { isTeamBuilderEnabled } from "./config/features";
@@ -24,7 +25,9 @@ import { DashboardHeader } from "./components/app/DashboardHeader";
 import { OverlayView } from "./components/app/OverlayView";
 import { ProfileTab } from "./components/app/ProfileTab";
 import { SettingsTab } from "./components/app/SettingsTab";
-import type { ReplayFile } from "./components/replays/replayUtils";
+import { replayAccount } from "./components/match-history/sessionMatching";
+import type { MatchRoundSession } from "./components/MatchRoundDetail";
+import { replaySpan, type ReplayFile } from "./components/replays/replayUtils";
 import "./styles/tokens.css";
 import "./styles/main.scss";
 
@@ -54,6 +57,8 @@ function App() {
   const [autoUpdate] = usePreference(AUTO_UPDATE_KEY);
   const updateInfo = useAppUpdater(labelReady && !isOverlay && autoUpdate);
   const wasInGameRef = useRef(false);
+  const lastInGameRef = useRef(0);
+  const awaitMatch = useMatchArrival(inTauri && labelReady && !isOverlay, () => setRefreshCounter((c) => c + 1));
 
   // Team Builder needs ~30 requests on first open; fetch them while the user is on another tab.
   useEffect(() => {
@@ -118,10 +123,15 @@ function App() {
         setPinnedInGame(isInGame);
 
         if (wasInGameRef.current && !isInGame) {
-          await tauriInvoke<any>("refresh_matches", { count: 20 });
-          if (cancelled) return;
-          setRefreshCounter((c) => c + 1);
+          if (isOverlay) {
+            await tauriInvoke<any>("refresh_matches", { count: 20 });
+            if (cancelled) return;
+            setRefreshCounter((c) => c + 1);
+          } else {
+            awaitMatch(lastInGameRef.current);
+          }
         }
+        if (isInGame) lastInGameRef.current = Date.now();
         wasInGameRef.current = isInGame;
 
         if (pinned) {
@@ -140,7 +150,7 @@ function App() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [labelReady, pinned, player, isOverlay]);
+  }, [labelReady, pinned, player, isOverlay, awaitMatch]);
 
   const refreshRef = useRef<Promise<unknown> | null>(null);
   const handleRefreshMatches = useCallback(async () => {
@@ -219,14 +229,10 @@ function App() {
     }
   };
 
-  const handleLoadFollowedProfile = useCallback(async (fp: FollowedProfile) => {
+  const openProfile = useCallback(async (gameName: string, tagLine: string, platform: string) => {
     try {
-      setActivePlatform(fp.platform || "vn2");
-      const resolved = await tauriInvoke<PlayerInfo>("resolve_player", {
-        gameName: fp.game_name,
-        tagLine: fp.tag_line,
-        platform: fp.platform || "vn2",
-      });
+      setActivePlatform(platform);
+      const resolved = await tauriInvoke<PlayerInfo>("resolve_player", { gameName, tagLine, platform });
       setPlayer(resolved);
       if (resolved.platform) setActivePlatform(resolved.platform.toLowerCase());
       setError(null);
@@ -236,12 +242,26 @@ function App() {
     }
   }, [handleRefreshMatches]);
 
-  // Videos are watched in the match they were recorded in, in the history of the user's own profile.
+  const handleLoadFollowedProfile = useCallback(
+    (fp: FollowedProfile) => openProfile(fp.game_name, fp.tag_line, fp.platform || "vn2"),
+    [openProfile]
+  );
+
+  // Videos are watched in the match they were recorded in, in the history of the account that played it.
   const handleWatchReplay = async (replay: ReplayFile) => {
+    const sessions = await tauriInvoke<MatchRoundSession[]>("get_round_sessions", { limit: 50 }).catch(() => []);
+    const followedId = followedProfile && `${followedProfile.game_name}#${followedProfile.tag_line}`;
+    const account = replayAccount(replay, sessions ?? []) ?? followedId;
+    const openId = player && `${player.game_name}#${player.tag_line}`;
     // First, so that the profile tab never searches the games of the player open before
-    if (followedProfile && !isViewingFollowed) await handleLoadFollowedProfile(followedProfile);
+    if (account && account.toLowerCase() !== openId?.toLowerCase()) {
+      const tagAt = account.lastIndexOf("#");
+      await openProfile(account.slice(0, tagAt), account.slice(tagAt + 1), followedProfile?.platform || activePlatform);
+    }
     // The match is looked up in the history, which is empty or old until this is done
     await refreshRef.current?.catch(() => {});
+    const endedAt = replaySpan(replay)?.[1];
+    if (endedAt && !(await hasMatchOf(endedAt).catch(() => true))) await handleRefreshMatches();
     setOpenReplay(replay);
     setActiveTab("profile");
   };

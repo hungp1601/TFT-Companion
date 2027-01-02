@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import type { MatchRoundSession } from "../MatchRoundDetail";
 
-/** Matches recorded by the round tracker, kept up to date while one is being played. */
-export function useRoundSessions(): MatchRoundSession[] {
-  const [roundSessions, setRoundSessions] = useState<MatchRoundSession[]>([]);
+/** Matches recorded by the round tracker, kept up to date while one is being played. Null while loading. */
+export function useRoundSessions(): MatchRoundSession[] | null {
+  const [roundSessions, setRoundSessions] = useState<MatchRoundSession[] | null>(null);
 
   // Load recorded local round sessions (SQLite) + listen for live updates
   useEffect(() => {
     let alive = true;
     let unlisten: (() => void) | undefined;
     let reqSeq = 0;
+    let loaded = false;
     const loadSessions = async () => {
       const seq = ++reqSeq;
       try {
@@ -17,10 +18,11 @@ export function useRoundSessions(): MatchRoundSession[] {
         const { invoke } = await import("@tauri-apps/api/core");
         const list = await invoke<MatchRoundSession[]>("get_round_sessions", { limit: 50 });
         if (alive && seq === reqSeq) {
+          loaded = true;
           setRoundSessions(Array.isArray(list) ? list : []);
         }
       } catch {
-        // Ignore in browser preview
+        if (alive && seq === reqSeq) setRoundSessions((prev) => prev ?? []);
       }
     };
     const syncActiveSession = async () => {
@@ -30,11 +32,13 @@ export function useRoundSessions(): MatchRoundSession[] {
         const { invoke } = await import("@tauri-apps/api/core");
         const active = await invoke<MatchRoundSession | null>("get_active_round_session");
         if (!alive || seq !== reqSeq) return;
-        if (!active) {
+        // Before the full list is there, this call has replaced the one loading it.
+        if (!active || !loaded) {
           void loadSessions();
           return;
         }
-        setRoundSessions((prev) => {
+        setRoundSessions((list) => {
+          const prev = list ?? [];
           const idx = prev.findIndex((s) => s.session_id === active.session_id);
           if (idx >= 0) {
             const next = prev.slice();

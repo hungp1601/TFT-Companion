@@ -119,6 +119,12 @@ export function replaySpan(replay: ReplayFile): [number, number] | null {
   return [start, end > start && end - start < 90 * MINUTE ? end : start + USUAL_MATCH];
 }
 
+/** Whether `matches` has the one left at `leftAt`, or a later one. A match ends when you leave it or after. */
+export function arrivedSince(matches: Pick<PlayedMatch, "game_datetime">[], leftAt: number): boolean {
+  // You see the end of a match a little after Riot's clock does
+  return matches.some((m) => matchSpan({ ...m, match_id: "", game_duration: 0 })[1] >= leftAt - 2 * MINUTE);
+}
+
 /** The videos of each match, oldest first. A video belongs to the match that most of it was recorded during. */
 export function matchReplaysToMatches(matches: PlayedMatch[], replays: ReplayFile[]): Record<string, ReplayFile[]> {
   const found: Record<string, ReplayFile[]> = {};
