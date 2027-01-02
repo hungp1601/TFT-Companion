@@ -14,7 +14,21 @@ shasum -a 256 HexForge.Companion_<version>_aarch64.dmg
 
 ---
 
-## What's New in v1.6.1 (Latest)
+## What's New in v1.6.2 (Latest)
+
+- **Videos open in the right match**:
+  - A video played on another of your accounts now opens in that account's history, even while you follow a different one.
+  - If you leave a match before it ends, the app keeps checking for it for up to 30 minutes, so its video shows up in the match by itself.
+
+### Ghi chú phát hành v1.6.2 (VI)
+
+- **Video được gắn vào đúng trận**:
+  - Video chơi bằng tài khoản khác của bạn giờ mở đúng lịch sử của tài khoản đó, kể cả khi bạn đang theo dõi tài khoản khác.
+  - Nếu bạn rời trận trước khi trận kết thúc, app tiếp tục kiểm tra trong tối đa 30 phút, nên video sẽ tự hiện trong trận.
+
+---
+
+## What's New in v1.6.1
 
 - **Faster reading on macOS**: the board and the augment or item cards no longer wait for each other to be read. Thanks to lee-ji-hoon for this.
 - **Steadier item and shop reading**: item choices are shown correctly for longer, and fewer champion names go missing in the shop.

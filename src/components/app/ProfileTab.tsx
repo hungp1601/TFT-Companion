@@ -74,7 +74,7 @@ export function ProfileTab({
   const ownGames = !followedProfile || isViewingFollowed;
   const [unlistedReplay, setUnlistedReplay] = useState<ReplayFile | null>(null);
   useEffect(() => {
-    if (!openReplay || (player && ownGames)) return; // the match history looks for it
+    if (!openReplay || player) return; // the match history looks for it
     setUnlistedReplay(openReplay);
     onReplayOpened();
   }, [openReplay]);
